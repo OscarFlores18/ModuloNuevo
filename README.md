@@ -1,485 +1,120 @@
-# Control de Facturas
+# Instalador de Control de Facturas
 
-Automatización de la descarga de comprobantes desde **ARCA (ex AFIP)** y
-**Xubio**, y cruce de ambos Libros IVA para detectar partidas faltantes.
+`ControlFCT-Setup.exe` instala **Control de Facturas** en Windows como cualquier
+programa: doble clic, siguiente y listo. Queda un ícono en el Escritorio y en el
+menú Inicio.
 
-El proyecto está en **migración de app de escritorio a sitio web**:
-
-- `backend/` — motor (bots + auditoría) expuesto como API HTTP con **FastAPI**.
-  Es la parte activa del proyecto.
-- `frontend/` — Angular 22 (mismo front que el módulo de ContadorWeb). Consume
-  `/api/clientes`, `/api/ajustes` y `/api/ejecuciones`.
-- `main_control.py` — app de escritorio original (Tkinter/customtkinter).
-  Se conserva como referencia y reutiliza el mismo motor del backend.
-
-> Guía técnica del backend: [`backend/README.md`](backend/README.md)
-
----
-
-## Qué hace
-
-Para cada cliente seleccionado ejecuta tres pasos encadenados:
-
-1. **ARCA** — entra a `auth.afip.gob.ar`, abre "Mis Comprobantes" y descarga el
-   Excel de **Emitidos** (ventas) y/o **Recibidos** (compras).
-2. **Xubio** — entra por `connect.visma.com`, cambia a la empresa del cliente y
-   descarga el **Libro IVA Ventas** y/o **Compras**.
-3. **Auditoría** — cruza los dos Excel y genera un libro de trabajo con:
-   - hoja **Mis Comprobantes** (ARCA) con IVA/Total ajustados,
-   - hoja **Libro Iva** (Xubio) con totales, diferencias y conciliación,
-   - hoja **Faltantes en Libro IVA**,
-   - fórmulas `VLOOKUP`, detección de duplicados, notas de crédito con signo,
-     conversión de comprobantes en USD por tipo de cambio y formato condicional.
-
-La clave de conciliación es `LETRA-PTOVTA-NUMERO` (ej. `A-00012-00000123`).
-
----
-
-## Requisitos
-
-| Requisito | Detalle |
+| | |
 |---|---|
-| Sistema | Windows 10/11 en local; Linux en Docker/Render |
-| Python | 3.11 o superior (verificado con **3.13.17**) |
-| Google Chrome | Instalado en local. Los bots abren Chrome real (`channel="chrome"`). En Docker/Render usan el Chromium de Playwright en modo headless |
-| Tcl/Tk | Solo para la app de escritorio (`main_control.py`) |
+| Versión | 1.3.9 (se ve al lado del título de la app y en el pie, con la fecha en que se armó) |
+| Tamaño | 90,7 MB |
+| SHA-256 | `D53AF6E6CFA8F991EB40CA800E23956F19DE9EC10292E6F1B5BC07DBE8A412DD` |
 
-Dependencias:
-
-- backend: `fastapi`, `uvicorn`, `pydantic`, `playwright`, `openpyxl`, `pandas`, `numpy`
-- escritorio: además `customtkinter`
+**[Descargar ControlFCT-Setup.exe](https://github.com/OscarFlores18/ModuloNuevo/raw/App/instalador/ControlFCT-Setup.exe)** — Windows 10/11 de 64 bits, sin Python ni Node.
 
 ---
 
-## Instalación
+## Qué necesita la PC
 
-```powershell
-cd ModuloNuevo
+- **Windows 10 u 11 de 64 bits.** No funciona en Windows 7/8, Mac ni Linux.
+- **Google Chrome instalado.** Los bots entran a ARCA y Xubio con Chrome. Si no
+  está, la app lo avisa arriba en rojo. Se baja de <https://www.google.com/chrome>.
+- **Internet**, para que los bots entren a ARCA y Xubio.
 
-# 1. Entorno virtual (recomendado)
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-En Linux/macOS:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-> Si PowerShell bloquea la activación:
-> `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
-
-```powershell
-# 2. Backend (activo)
-pip install -r backend/requirements-dev.txt
-
-# 3. App de escritorio (legacy, opcional)
-pip install -r requirements.txt
-```
-
-En Windows no hace falta `playwright install`: los bots usan el Chrome del
-sistema (`channel="chrome"`). En un servidor sin pantalla hay que instalar el
-Chromium de Playwright y configurar `MODULONUEVO_HEADLESS=1` con
-`MODULONUEVO_CHROME_CHANNEL` vacío (el `Dockerfile` ya lo hace).
+No hace falta instalar Python, Node ni nada más, ni tener permisos de administrador.
 
 ---
 
-## Ejecutar el backend
+## Cómo instalarlo
 
-Desde la raíz del repositorio:
+1. Bajá **[ControlFCT-Setup.exe](https://github.com/OscarFlores18/ModuloNuevo/raw/App/instalador/ControlFCT-Setup.exe)**
+   (o abrí `instalador/ControlFCT-Setup.exe` en GitHub y tocá **Download raw
+   file**, la flecha hacia abajo).
+2. Hacé doble clic en el archivo.
+3. Si aparece **«Windows protegió su PC»**: tocá **Más información** →
+   **Ejecutar de todas formas**. Sale porque el programa no tiene firma digital
+   paga; no es un virus.
+4. Dejá tildado **«Crear un ícono en el Escritorio (atajo Ctrl+Alt+F)»** si lo
+   querés en el Escritorio, y tocá **Siguiente** → **Instalar**.
+5. Al terminar, dejá tildado **«Abrir Control de Facturas»** y tocá **Finalizar**.
 
-```powershell
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
-```
-
-- API: <http://127.0.0.1:8000>
-- Health: <http://127.0.0.1:8000/health>
-- La documentación interactiva (`/docs`) está desactivada en `main.py`.
-
-En un servidor (Render y similares) tiene que escuchar en todas las interfaces
-y usar el puerto que da la plataforma:
-
-```bash
-uvicorn backend.app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
-```
-
-El backend usa **un único hilo de trabajo** porque los scrapers abren Chrome
-visible y no son seguros en paralelo. Los jobs se encolan y se cancelan de
-forma cooperativa entre pasos.
-
-### Frontend
-
-Para que el backend sirva la web en `/`, hay que compilar Angular una vez:
-
-```powershell
-cd frontend
-npm ci
-npm run build
-cd ..
-```
-
-El resultado queda en `frontend/dist/control-fct-frontend/browser` y el backend
-lo detecta al arrancar (si no existe, sigue sirviendo solo la API).
-
-Para desarrollar el front con recarga en caliente, en otra terminal:
-
-```powershell
-cd frontend
-npm start
-```
-
-Queda en <http://localhost:4210> y consume la API de `http://localhost:8000/api`
-(definido en `src/environments/environment.ts`). El build de producción usa
-`apiUrl: '/api'`, porque backend y front comparten dominio.
-
-### Variables de entorno
-
-| Variable | Default | Uso |
-|---|---|---|
-| `MODULONUEVO_DATA_DIR` | `backend/data` | `config.json` y `xubio_credenciales.json` |
-| `MODULONUEVO_OUTPUT_DIR` | `backend/salidas` | carpeta raíz de las salidas |
-| `MODULONUEVO_LOG_DIR` | `backend/logs` | `backend.log` |
-| `MODULONUEVO_FRONT_DIST` | `frontend/dist/control-fct-frontend/browser` | build de Angular que sirve el backend |
-| `MODULONUEVO_CORS` | `http://localhost:4200,4210,...` | orígenes permitidos (Angular) |
-| `MODULONUEVO_PAUSA_S` | `3` | pausa entre clientes (para cancelar o seguir) |
-| `MODULONUEVO_ARCA_PING_MIN` | `9` | cada cuántos minutos se consulta ARCA para no perder la sesión |
-| `MODULONUEVO_ARCA_RENOVAR_MIN` | `50` | a los cuántos minutos se renueva el login de ARCA |
-| `MODULONUEVO_HEADLESS` | `1` | los bots corren sin ventana; `0` muestra Chrome («Cargar en Xubio» siempre lo muestra) |
-| `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
-| `MODULONUEVO_ESPERA_S` | `30` | cuánto esperan los bots a que ARCA o Xubio carguen una página o abran una pestaña (las descargas, hasta 90 s) |
-| `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío usa el que instala Playwright |
-| `MODULONUEVO_BASIC_AUTH` | vacío | `usuario:clave` para proteger un despliegue público |
-| `MODULONUEVO_DIALOGOS` | `1` en Windows local; `0` con `HEADLESS` o `BASIC_AUTH` | `1`: «Descargar» abre ventanas de Windows en la PC del backend. `0` (servidor): se baja por el navegador y «Descargar todos» da un `.zip` con `<Cliente>/<MMAAAA>/(Ventas\|Compras)` |
-| `PORT` | `8000` | puerto que usa el comando de arranque en Render |
-
-### API (resumen)
-
-Contrato del frontend web:
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET/POST` | `/api/clientes` | listar / crear (la clave fiscal nunca se devuelve) |
-| `GET/PUT/DELETE` | `/api/clientes/{nombre}` | detalle / editar / borrar |
-| `POST` | `/api/clientes/{nombre}/renombrar` | renombrar cliente |
-| `GET` | `/api/ajustes` | carpeta de salida, pausa y credencial de Xubio |
-| `DELETE` | `/api/ajustes/xubio` | olvidar la credencial guardada de Xubio |
-| `GET/POST` | `/api/ejecuciones` | historial / iniciar un control |
-| `GET` | `/api/ejecuciones/activa` | la ejecución en curso (o `null`) |
-| `GET` | `/api/ejecuciones/{id}` | detalle, pasos, archivos y log (`?log_desde=N`) |
-| `POST` | `/api/ejecuciones/{id}/respuesta` | responder la pausa (`continuar`, `cancelar`, `no_preguntar`) |
-| `POST` | `/api/ejecuciones/{id}/cancelar` | cancelar |
-| `GET` | `/api/ejecuciones/{id}/clientes/{i}/archivos/{nombre}` | descargar un resultado |
-| `GET` | `/api/yo` | identidad del usuario (encabezados `X-Usuario-*`) |
-| `POST` | `/api/sesion/entrar` | canje del pase de ContadorWeb (modo local) |
-
-Rutas de uso programático (se mantienen):
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET` | `/health` | estado del backend |
-| `GET/PUT` | `/api/xubio/credenciales` | credenciales del operador |
-| `POST` | `/api/jobs` | encolar control de facturas |
-| `GET` | `/api/jobs[/{id}]` | listar / detallar jobs |
-| `GET` | `/api/jobs/{id}/logs` | logs (soporta `?desde=N`) |
-| `GET` | `/api/jobs/{id}/files[/{nombre}]` | listar / descargar resultados |
-| `POST` | `/api/jobs/{id}/cancel` | cancelar |
-| `DELETE` | `/api/jobs/{id}` | borrar job terminado |
-
-Ejemplo:
-
-```powershell
-$body = @{
-  clientes      = @("Cliente Ejemplo SRL")
-  fecha_desde   = "01/03/2025"
-  fecha_hasta   = "31/03/2025"
-  ventas        = $true
-  compras       = $false
-  pasos         = @("arca", "xubio", "auditoria")
-} | ConvertTo-Json
-
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/jobs `
-  -ContentType "application/json" -Body $body
-```
-
-Estados: `queued` → `running` → `succeeded` | `partial` | `failed` | `cancelled`.
-`partial` significa que se generaron archivos pero algún paso falló; el detalle
-queda en `errores`.
+> La **primera vez** que se abre puede tardar entre 30 segundos y un minuto,
+> mientras Windows revisa los archivos nuevos. Después abre en unos segundos.
 
 ---
 
-## Ejecutar la web (Angular + backend)
+## Cómo se usa
 
-En desarrollo, dos terminales:
+- **Abrir:** doble clic en el ícono **Control de Facturas** del Escritorio o del
+  menú Inicio, o el atajo **Ctrl+Alt+F** desde cualquier lado.
+- **Si ya está abierta**, volver a abrirla no crea otra ventana: trae al frente
+  la que ya está.
+- **Cerrar:** con la X de la ventana. Se cierra todo, también los bots que
+  estuvieran corriendo.
 
-```powershell
-# 1. API
-python -m uvicorn backend.app.main:app --port 8000
+La primera vez la app arranca vacía:
 
-# 2. Frontend (http://localhost:4210)
-cd frontend
-npm ci
-npm start
-```
-
-El front en desarrollo apunta a `http://localhost:8000/api`
-(`src/environments/environment.ts`).
-
-En producción el backend sirve el build del front en el mismo dominio:
-
-```powershell
-cd frontend
-npm run build
-cd ..
-python -m uvicorn backend.app.main:app --port 8000
-```
-
-Abrí <http://127.0.0.1:8000>: la API queda en `/api` y el `dist` de Angular se
-sirve desde la raíz (`MODULONUEVO_FRONT_DIST`).
-
-### Docker (mismo entorno que Render)
-
-El `Dockerfile` compila Angular en una etapa Node y lo sirve desde FastAPI:
-
-```bash
-docker build -t control-facturas .
-docker run --rm -p 8000:8000 control-facturas
-```
-
-Abrí <http://127.0.0.1:8000>. La imagen ya trae Chromium para los bots en modo
-headless. Los datos (`config.json`, salidas y logs) quedan en `/data` dentro del
-contenedor; para conservarlos entre reinicios montá un volumen:
-
-```bash
-docker run --rm -p 8000:8000 -v control-datos:/data control-facturas
-```
+1. Entrá a **Clientes**. La primera vez te pide **elegir una contraseña** (mínimo
+   8 caracteres) que protege esa sección. Se pide **una sola vez en cada
+   computadora**: después entra directo, aunque cierres la app. Se vuelve a pedir
+   solo si tocás **Bloquear** o si cambia la contraseña.
+2. Cargá los clientes con sus datos de ARCA.
+3. En **Nuevo control**, cargá tu usuario y contraseña de Xubio.
 
 ---
 
-## Desplegar en Render
+## Dónde quedan las cosas
 
-El repositorio incluye `render.yaml` y un `Dockerfile`, así que se puede crear
-el servicio como **Blueprint** (detecta `render.yaml`) o como **Web Service**
-con runtime **Docker** y `Dockerfile` en la raíz.
-
-Configuración que ya queda en `render.yaml`:
-
-| Ajuste | Valor |
+| Qué | Dónde |
 |---|---|
-| Health check | `/health` |
-| Arranque | `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT` |
-| Frontend | se compila en la imagen y se sirve en `/` |
-| API | `/api` en el mismo dominio (sin CORS) |
-| Navegador | Chromium headless (`MODULONUEVO_HEADLESS=1`) |
-| Datos | `/data` (efímero) |
-
-Pasos:
-
-1. Subir la rama a GitHub (Render despliega `main` por defecto).
-2. En Render: **New > Blueprint** y elegir el repositorio, o **New > Web
-   Service** con runtime Docker.
-3. Definir `MODULONUEVO_BASIC_AUTH` con `usuario:clave` en el panel. Si queda
-   vacío, la URL es pública y cualquiera puede cargar clientes y lanzar jobs.
-4. Esperar el build (instala dependencias, Chromium y compila Angular).
-5. Abrir la URL del servicio: el navegador pide usuario y clave una sola vez.
-
-Advertencias para el testeo en Render:
-
-- El disco de Render es **efímero**: cada deploy borra `config.json`, las
-  salidas y los logs. Para conservarlos hay que montar un disco en `/data`
-  (plan pago).
-- Los bots abren Chromium en el servidor. ARCA y Xubio pueden pedir doble
-  factor o captcha y bloquear IPs de datacenter: la UI y la API se pueden
-  probar en Render, pero las corridas reales conviene hacerlas en la máquina
-  con Chrome visible.
-- No cargar credenciales reales en un despliegue público de prueba.
-
-### Cómo corre un control
-
-- Un solo control a la vez. Los bots abren Chrome visible en la máquina del
-  servidor (doble factor de ARCA, captcha de Xubio).
-- **Un login por credencial**: la sesión de ARCA se comparte entre clientes y
-  entre Emitidos/Recibidos; la de Xubio se comparte entre clientes (solo cambia
-  de empresa). Antes se hacía login por cada paso.
-- ARCA cierra la sesión por inactividad (~15 min). Antes de cada operación se
-  consulta el portal con las cookies de la sesión (`context.request.get`) y, si
-  venció, se vuelve a entrar sin cerrar el navegador y se reintenta el paso.
-- Entre clientes hay una pausa (`MODULONUEVO_PAUSA_S`) con cuenta regresiva:
-  «Continuar», «Cancelar todo» o «No preguntar más».
-- Cada control terminado queda en el **historial** de «Ejecuciones»
-  (`MODULONUEVO_DATA_DIR/ejecuciones/<id>.json`, los últimos 100): sobrevive a
-  un reinicio del backend. Desde un control con clientes que fallaron,
-  «Reintentar los que fallaron» abre «Nuevo control» con esos clientes, el
-  mismo período y las mismas operaciones.
+| El programa | `C:\Users\<tu usuario>\AppData\Local\Programs\ControlFCT` |
+| Clientes, contraseñas (cifradas) e historial | `Documentos\ControlFCT\data` |
+| Excel que bajan los bots y los controles | `Documentos\ControlFCT\salidas` |
+| Registro técnico (por si hay que revisar un error) | `Documentos\ControlFCT\logs` |
 
 ---
 
-## App de Windows (un solo ícono)
+## Actualizar a una versión nueva
 
-> **¿Solo querés instalarla?** Bajá el instalador de la carpeta
-> [`instalador/`](instalador/) y seguí su [README](instalador/README.md).
+Bajá el `ControlFCT-Setup.exe` nuevo y ejecutalo igual que la primera vez: se
+instala encima de la versión anterior. Si la app está abierta, el instalador
+pide cerrarla. **Los clientes y los controles no se pierden.**
 
-La web empaquetada como programa: `desktop.py` levanta el backend y abre una
-ventana propia (WebView2, ya viene en Windows 10/11). No hace falta Python ni
-Node en la PC donde se usa; sí **Google Chrome** (los bots lo abren).
+## Desinstalar
 
-```powershell
-.\build_app.ps1 -Instalar
-```
-
-- Arma `dist\ControlFCT\` (PyInstaller) y la instala en
-  `%LOCALAPPDATA%\Programs\ControlFCT`, con ícono en el Escritorio y en el menú
-  Inicio. **Ctrl+Alt+F** la abre desde cualquier lado o la trae al frente.
-- Si está [Inno Setup 6](https://jrsoftware.org/isdl.php), arma además
-  `dist\ControlFCT-Setup.exe`: un solo archivo para otra PC, sin pedir
-  administrador y con desinstalador en «Aplicaciones instaladas».
-- Sin Inno Setup, para otra PC: copiar `dist\ControlFCT` y `instalar_app.ps1`
-  y correr `powershell -ExecutionPolicy Bypass -File .\instalar_app.ps1`.
-- Desinstalar: `.\instalar_app.ps1 -Desinstalar`. Los datos
-  (`Documentos\ControlFCT`) no se borran nunca.
-
-El `.exe` no está firmado: si llega por internet (mail, Drive), SmartScreen
-puede mostrar «Windows protegió su PC» → «Más información» → «Ejecutar de
-todas formas». Con un certificado de firma de código deja de pasar.
-
----
-
-## Ejecutar la app de escritorio (legacy)
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python main_control.py
-```
-
-La GUI importa el motor desde `backend/app/`, así que no hay lógica duplicada.
-Su flujo es el mismo que el de la API, con diálogos y selección de carpetas.
-
----
-
-## Configuración
-
-El formato es **idéntico** en la app de escritorio y en el backend, para que
-ambas puedan convivir durante la migración.
-
-### `config.json`
-
-```json
-{
-  "clientes": {
-    "Cliente Ejemplo SRL": {
-      "arca": {
-        "cuit_login": "20111111112",
-        "clave": "clave_fiscal",
-        "cuit_representado": "20222222223"
-      },
-      "xubio": {
-        "url": "/NXV/ruta/interna/de/xubio"
-      }
-    }
-  }
-}
-```
-
-- `cuit_login`: CUIT con el que se entra a ARCA.
-- `cuit_representado`: CUIT del cliente que se administra.
-- `xubio.url`: se conserva por compatibilidad; el cambio de empresa se hace
-  **por nombre**.
-- Claves heredadas (`agip`, `arba`, `categoria`, `jurisdicciones`) se preservan.
-
-### `xubio_credenciales.json`
-
-Credenciales del operador (no del cliente):
-
-```json
-{
-  "user": "usuario@ejemplo.com",
-  "pass": "********",
-  "recordar": true
-}
-```
-
-> Ambos archivos guardan credenciales **en texto plano**. No los subas al repo
-> (ya están en `.gitignore`).
-
----
-
-## Salida
-
-```
-<base>/
-└── <Cliente>/
-    └── <MMAAAA>/
-        ├── Mis comprobantes - Emitidos - <Cliente> - <MM-AA> al <MM-AA>.xlsx
-        ├── Mis comprobantes - Recibidos - <Cliente> - <MM-AA> al <MM-AA>.xlsx
-        ├── IVA VENTAS - <Cliente> - <DD-MM-AAAA> al <DD-MM-AAAA>.xlsx
-        ├── IVA COMPRAS - <Cliente> - <DD-MM-AAAA> al <DD-MM-AAAA>.xlsx
-        └── AUX - Control de facturas <Ventas|Compras> con AFIP - <MM-AA> - <Cliente>.xlsx
-```
-
-- En el backend, `<base>` es `MODULONUEVO_OUTPUT_DIR` o `carpeta_salida` del job.
-- En la app de escritorio, es la carpeta elegida en la ventana.
-- Los logs del backend van a `MODULONUEVO_LOG_DIR/backend.log`; la GUI sigue
-  escribiendo `debug_log.txt` en su carpeta de salida.
-
----
-
-## Tests
-
-```powershell
-# dentro del entorno virtual, con las dependencias de desarrollo
-python -m pytest
-```
-
-Los tests no abren Chrome: cubren rutas, storage, modelos, API (con un job
-simulado), el contrato web (con sesiones simuladas) y el auditor con Excel
-sintéticos de ARCA y Xubio. Resultado esperado: **146 passed**.
+**Configuración → Aplicaciones → Aplicaciones instaladas → Control de Facturas
+→ Desinstalar.** Se borra el programa y los íconos. La carpeta
+`Documentos\ControlFCT` (clientes y controles) **queda**: si no la querés más,
+borrala a mano.
 
 ---
 
 ## Problemas comunes
 
-| Síntoma | Causa probable | Solución |
-|---|---|---|
-| `No se encontró la empresa 'X'...` | El nombre en `config.json` no coincide con Xubio | Corregir el nombre del cliente |
-| `No se encontró el archivo de ARCA/Xubio esperado` | Falló el paso anterior (login, descarga o sin datos) | Revisar `backend/logs/backend.log` o los logs del job |
-| ARCA dice "congestionado" y segmenta fechas | AFIP limita el rango de consulta | Es automático; si falla a 15 días, reintentar más tarde |
-| El bot queda "colgado" en ARCA | Diálogo nativo del navegador | Ya se cierra solo (`manejar_dialogo`) |
-| `ModuleNotFoundError: fastapi` | Faltan dependencias del backend | `pip install -r backend/requirements-dev.txt` |
-| La ventana no abre | Falta Tcl/Tk | Reinstalar Python marcando "tcl/tk and IDLE" |
-| Chrome no encontrado | No está instalado en la ruta estándar | Instalar Chrome |
+| Problema | Qué hacer |
+|---|---|
+| «Windows protegió su PC» | **Más información** → **Ejecutar de todas formas**. |
+| «Una directiva de Control de aplicaciones bloqueó este archivo» | Es el Control inteligente de aplicaciones de Windows 11 con un programa nuevo sin firma. Volvé a abrirlo: suele pasar solo la primera vez. Si sigue, avisá. |
+| El antivirus lo bloquea o lo borra | Es un falso positivo común en programas sin firma. Agregá una excepción para la carpeta del programa o avisá para revisarlo. |
+| Aviso rojo «Falta Google Chrome» | Instalá Chrome y volvé a abrir la app. |
+| La ventana queda en «Abriendo…» mucho tiempo | Esperá hasta un minuto la primera vez. Si no abre, cerrala y abrila de nuevo; si sigue, mandá el archivo `Documentos\ControlFCT\logs\backend.log`. |
+| Ctrl+Alt+F no hace nada | El atajo solo existe si se tildó el ícono del Escritorio al instalar. Reinstalá con esa casilla tildada. |
 
 ---
 
-## Estructura
+## Para quien arma el instalador
 
-```
-ModuloNuevo/
-├── backend/
-│   ├── app/
-│   │   ├── api/            # endpoints HTTP
-│   │   ├── auditor/        # cruce FO 04-01
-│   │   ├── bots/           # ARCA, Xubio, login compartido
-│   │   ├── core/           # config, modelos, errores, storage, logging
-│   │   ├── services/       # orquestación + cola de jobs
-│   │   └── main.py         # FastAPI
-│   ├── tests/
-│   ├── requirements.txt
-│   └── README.md
-├── frontend/               # Angular 22 (web, base tomada de main)
-├── main_control.py         # GUI legacy (reutiliza backend/app)
-├── requirements.txt        # dependencias de la GUI
-├── Dockerfile              # Angular + FastAPI en una imagen (Render)
-├── render.yaml             # blueprint de Render
-├── .dockerignore
-└── README.md
+El instalador se genera desde el código con:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_app.ps1
 ```
 
-### Contrato de los bots
-
-- Reciben `log: Callable[[str], None]`; no escriben en consola ni en la GUI.
-- Devuelven `BotResult` (`archivos`, `sin_datos`, `errores`, `detalle`).
-- Fallan con errores tipados (`LoginError`, `EmpresaNoEncontrada`,
-  `TimeoutDescarga`, `ArchivoNoEncontrado`, `Cancelado`...).
-- Cierran el navegador en un `finally`.
-- Sin emojis en logs.
+Necesita Python, Node e [Inno Setup 6](https://jrsoftware.org/isdl.php) en la PC
+donde se arma (no en la de quien lo usa). Para que la app lea fotos y PDF
+escaneados (OCR), también [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki)
+instalado, mejor con el idioma español: `build_app.ps1` copia lo mínimo
+(~26 MB, ver `installer\preparar_tesseract.py`) adentro de la app, así quien la
+usa no tiene que instalar nada. Sin Tesseract, de las fotos solo se lee el QR de ARCA. Sale en
+`dist\ControlFCT-Setup.exe`; copialo a `instalador\` para publicarlo. Para el
+código y el backend, mirá [backend/README.md](backend/README.md).
