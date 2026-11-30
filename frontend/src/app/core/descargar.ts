@@ -6,6 +6,7 @@
 /** Lo mínimo de la File System Access API que se usa (no está en los tipos de TS). */
 interface CarpetaElegida {
   name: string;
+  getDirectoryHandle(nombre: string, opciones: { create: boolean }): Promise<CarpetaElegida>;
   getFileHandle(nombre: string, opciones: { create: boolean }): Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }>;
 }
 
@@ -15,10 +16,15 @@ export function puedeElegirCarpeta(): boolean {
 }
 
 /**
- * Pide una carpeta con el explorador del navegador y guarda ahí cada archivo.
- * `null` si se cerró sin elegir (no se guarda nada); si no, el nombre de la carpeta.
+ * Pide una carpeta con el explorador del navegador y guarda cada archivo dentro de
+ * `subcarpetas` (por ejemplo Cliente/mmaaaa/Control de facturas), que se crean si no
+ * están; si lo elegido ya es la primera (la del cliente), no se repite.
+ * `null` si se cerró sin elegir (no se guarda nada); si no, la ruta donde quedaron.
  */
-export async function guardarEnCarpeta(archivos: readonly { nombre: string; obtener: () => Promise<Blob> }[]): Promise<string | null> {
+export async function guardarEnCarpeta(
+  archivos: readonly { nombre: string; obtener: () => Promise<Blob> }[],
+  subcarpetas: readonly string[] = [],
+): Promise<string | null> {
   const elegir = (window as unknown as { showDirectoryPicker: (o: object) => Promise<CarpetaElegida> }).showDirectoryPicker;
   let carpeta: CarpetaElegida;
   try {
@@ -27,13 +33,24 @@ export async function guardarEnCarpeta(archivos: readonly { nombre: string; obte
     if (e instanceof DOMException && e.name === 'AbortError') return null;
     throw e;
   }
+  const ruta = [carpeta.name];
+  const yaEsLaPrimera = !!subcarpetas[0] && carpeta.name.toLocaleLowerCase() === subcarpetas[0].toLocaleLowerCase();
+  for (const nombre of yaEsLaPrimera ? subcarpetas.slice(1) : subcarpetas) {
+    carpeta = await carpeta.getDirectoryHandle(nombre, { create: true });
+    ruta.push(nombre);
+  }
   for (const a of archivos) {
     const archivo = await carpeta.getFileHandle(a.nombre, { create: true });
     const escritura = await archivo.createWritable();
     await escritura.write(await a.obtener());
     await escritura.close();
   }
-  return carpeta.name;
+  return ruta.join('/');
+}
+
+/** Como el backend (paths.nombre_carpeta): sin caracteres prohibidos ni punto o espacio al final. */
+export function nombreCarpeta(texto: string): string {
+  return texto.replace(/[\\/*?:"<>|]/g, '').trim().replace(/[. ]+$/, '') || 'Cliente';
 }
 
 export function descargarBlob(nombre: string, blob: Blob): void {

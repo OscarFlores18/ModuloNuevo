@@ -2,7 +2,7 @@ import { Component, computed, effect, inject, input, signal, untracked } from '@
 import { Router, RouterLink } from '@angular/router';
 import { periodoLegible, periodoLegibleDe, tamanoLegible } from '../../core/fechas';
 import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../../core/models';
-import { descargarBlob, guardarEnCarpeta, puedeElegirCarpeta } from '../../core/descargar';
+import { descargarBlob, guardarEnCarpeta, nombreCarpeta, puedeElegirCarpeta } from '../../core/descargar';
 import { reintentoDe } from '../../core/reintento';
 import { ApiService } from '../../core/services/api.service';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
@@ -854,9 +854,14 @@ export class EjecucionPantalla {
         if (r.copiados.length) this.toast.ok('Archivos guardados', r.carpeta);
         return;
       }
-      // En el navegador: si deja elegir carpeta, se pide y van todos ahí.
+      // En el navegador: si deja elegir carpeta, se pide y van a <elegida>/<Cliente>/<mmaaaa>/Control de facturas.
       if (puedeElegirCarpeta()) {
-        const carpeta = await guardarEnCarpeta(c.archivos.map((a) => ({ nombre: a.nombre, obtener: () => this.api.archivo(e.id, c.indice, a.nombre) })));
+        const [, mes, anio] = (e.parametros?.desde ?? '').split('/');
+        const subcarpetas = [nombreCarpeta(c.nombre), ...(mes && anio ? [`${mes}${anio}`] : []), 'Control de facturas'];
+        const carpeta = await guardarEnCarpeta(
+          c.archivos.map((a) => ({ nombre: a.nombre, obtener: () => this.api.archivo(e.id, c.indice, a.nombre) })),
+          subcarpetas,
+        );
         if (carpeta !== null) this.toast.ok('Archivos guardados', carpeta);
         return;
       }
