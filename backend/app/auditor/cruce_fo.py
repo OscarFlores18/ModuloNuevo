@@ -23,6 +23,7 @@ from openpyxl.utils.dataframe import dataframe_to_rows
 from ..core.archivos_excel import guardar_excel
 from ..core.controles import ordinal, ruta_siguiente_control
 from ..core.errors import ArchivoIlegible, ArchivoNoEncontrado
+from .resumen_general import agregar_hoja_resumen
 
 def formatear_mes_anio(fecha_str):
     partes = fecha_str.split('/')
@@ -1353,6 +1354,8 @@ def procesar_cruce(
     if arca_map['fecha']:
         df_arca[arca_map['fecha']] = df_arca[arca_map['fecha']].apply(format_to_dd_mm_yyyy)
         df_arca_temp[arca_map['fecha']] = df_arca[arca_map['fecha']]
+    # Para el «Resumen»: ARCA tal cual, antes de sumarle las partidas del Libro IVA.
+    df_arca_resumen = df_arca.copy()
 
     usa_cuit = operacion == "Compras"
     col_doc_arca = next(
@@ -2041,6 +2044,11 @@ def procesar_cruce(
         conciliar_exacto(wb)
     marcar_errores(wb, errores_diag, operacion)
     etiquetar_filas(wb, errores_diag, libro_propio)
+    # Hoja «Resumen» (formato para liquidar): si falla, el AUX sale igual.
+    try:
+        agregar_hoja_resumen(wb, operacion, df_arca_resumen, df_faltantes_arca, df_faltantes_xubio)
+    except Exception as exc:
+        log(f"      [AVISO] No se pudo armar la hoja Resumen de {operacion}: {exc}")
 
     guardar_excel(wb, ruta_salida)
     log(f"      [OK] Control de facturas generado: {ruta_salida}")
