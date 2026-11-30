@@ -903,7 +903,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             bajar_excel=True,
                             # El CSV de ARCA es el que se sube a Xubio («Subir a
                             # Xubio» deja solo las filas faltantes, sin reescribirlas).
-                            bajar_csv=True,
+                            # Los clientes sin Xubio (MATERIALES) no lo usan.
+                            bajar_csv=_cli not in p.get("libro_propio", []),
                         )
                     except (SesionVencida, FiltroNoDisponible, PlaywrightTimeout) as exc:
                         # PlaywrightTimeout: ARCA lento (no abrió la pestaña o no

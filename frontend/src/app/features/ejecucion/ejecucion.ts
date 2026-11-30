@@ -206,7 +206,24 @@ export class EjecucionPantalla {
   // --- Qué hay que hacer: los hallazgos como tareas para tildar --------------------------
 
   /** Los hallazgos y, si la hoja del Excel tiene faltantes sin hallazgo, uno armado desde la hoja. */
-  protected readonly tareas = computed(() => (this.activa() ? [] : tareasDe([...(this.ej()?.advertencias ?? []), ...this.faltantesSoloEnHoja()])));
+  protected readonly tareas = computed(() =>
+    this.activa() ? [] : tareasDe([...(this.ej()?.advertencias ?? []), ...this.faltantesSoloEnHoja()], this.esPropio),
+  );
+
+  // --- Clientes sin Xubio (MATERIALES SAN FERNANDO) -----------------------------------
+
+  /** Los que se controlaron contra el Libro IVA de su sistema: en pantalla no hay Xubio. */
+  private readonly propios = computed(() => new Set(this.ej()?.parametros?.libro_propio ?? []));
+  protected readonly esPropio = (cliente: string): boolean => this.propios().has(cliente);
+  /** Todo el control es de clientes sin Xubio. */
+  protected readonly todoPropio = computed(() => {
+    const c = this.ej()?.detalle_clientes ?? [];
+    return c.length > 0 && c.every((x) => this.esPropio(x.nombre));
+  });
+  /** Etiqueta del archivo: lo que la auditoría copió como libro es «Libro IVA», no «Xubio». */
+  protected etiquetaDe(cliente: string, tipo: string): string {
+    return tipo === 'xubio' && this.esPropio(cliente) ? 'Libro IVA' : (this.etiquetaArchivo[tipo] ?? tipo);
+  }
   /** Las tareas no se tildan a mano: desaparecen cuando el control vuelve a correr y ya no aparecen. */
   protected readonly pendientes = computed(() => this.tareas().length);
   protected readonly gruposTareas = computed(() => {
@@ -226,7 +243,10 @@ export class EjecucionPantalla {
   // --- Aplicar cambios: solo si se pide (elegir con checkbox, corregir con el botón) --
 
   /** Los pares de «Error» que se pueden corregir con el dato de ARCA. */
-  protected readonly cambios = computed(() => (this.activa() ? [] : cambiosDisponibles(this.ej()?.advertencias ?? [])));
+  // Sin Xubio (MATERIALES) no hay «Aplicar cambios»: se corrige en el sistema del cliente.
+  protected readonly cambios = computed(() =>
+    this.activa() ? [] : cambiosDisponibles(this.ej()?.advertencias ?? []).filter((c) => !this.esPropio(c.datos.cliente)),
+  );
   /** Los tildados (se guardan en este navegador, por control). */
   protected readonly seleccionados = computed(() => {
     const id = this.ej()?.id;
@@ -537,7 +557,12 @@ export class EjecucionPantalla {
     () => this.ej()?.detalle_clientes.reduce((n, c) => n + c.pasos.filter((p) => p.estado === 'error').length, 0) ?? 0,
   );
 
-  protected readonly progreso = computed(() => avanceDe(this.ej()?.detalle_clientes.flatMap((c) => c.pasos) ?? []));
+  protected readonly progreso = computed(() => avanceDe(this.ej()?.detalle_clientes.flatMap((c) => this.pasosVisibles(c)) ?? []));
+
+  /** Sin Xubio (MATERIALES), copiar el Libro IVA cargado es instantáneo: no cuenta en el avance. */
+  private pasosVisibles(c: ClienteEjecucion): PasoEjecucion[] {
+    return this.esPropio(c.nombre) ? c.pasos.filter((p) => p.id !== 'xubio' && !p.id.startsWith('xubio_')) : c.pasos;
+  }
 
   protected readonly clientes = computed<ClienteVista[]>(() =>
     (this.ej()?.detalle_clientes ?? []).map((c, indice) => {
@@ -546,8 +571,8 @@ export class EjecucionPantalla {
         indice,
         nombre: c.nombre,
         insignia: INSIGNIA_CLIENTE[c.estado],
-        etapas: etapasDe(c.pasos),
-        avance: avanceDe(c.pasos),
+        etapas: etapasDe(c.pasos, this.esPropio(c.nombre)),
+        avance: avanceDe(this.pasosVisibles(c)),
         pasoActual: c.pasos.find((p) => p.estado === 'en_curso')?.etiqueta ?? null,
         conError: c.estado === 'con_errores',
         problemas: problemasDe(c.pasos),
@@ -641,6 +666,7 @@ export class EjecucionPantalla {
     const pegarEnGmail = this.enEstaPc() ? () => this.api.pegarMail() : undefined;
     return { emails, periodo: this.ej()?.periodo ?? '', cuenta, pegarEnGmail, descargarExcelFaltantes: (c, op) => this.descargarExcelFaltantes(c, op),
       descargarHallazgos: (c) => this.descargarHallazgos(c),
+      libroPropio: this.esPropio,
     };
   }
 
@@ -676,7 +702,7 @@ export class EjecucionPantalla {
   protected verErrores(): void {
     const a = this.ej()?.advertencias;
     if (a?.length || this.hojas().sinLibro.size || this.hojas().sinArca.size)
-      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
+      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.todoPropio() ? undefined : this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
   }
 
   protected readonly siguienteCliente = computed(() => {

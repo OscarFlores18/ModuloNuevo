@@ -28,6 +28,11 @@ export interface LibroPropioSubido {
   id: string;
   nombre: string;
   filas: number;
+  /** Lo que dice el nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026»). */
+  operacion?: 'Ventas' | 'Compras';
+  /** dd/mm/aaaa */
+  desde?: string;
+  hasta?: string;
 }
 
 export interface ClienteEntrada {

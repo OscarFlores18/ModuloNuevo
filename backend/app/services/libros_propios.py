@@ -47,9 +47,47 @@ def _leer(nombre: str, contenido: bytes) -> pd.DataFrame:
     return pd.read_excel(io.BytesIO(contenido), header=None)
 
 
+def periodo_de_nombre(nombre: str) -> dict:
+    """Lo que dice el nombre del archivo que exporta el sistema, por ejemplo
+    «Libro IVA COMPRAS-msf-202611-al 24112026.xlsx»: operación «Compras» y
+    período del 01/11/2026 al 24/11/2026. Lo que no se encuentra no viene."""
+    import calendar
+    from datetime import date
+
+    base = Path(nombre or "").stem
+    salida: dict = {}
+    mayus = base.upper()
+    if "COMPRA" in mayus and "VENTA" not in mayus:
+        salida["operacion"] = "Compras"
+    elif "VENTA" in mayus and "COMPRA" not in mayus:
+        salida["operacion"] = "Ventas"
+
+    hasta = None
+    m_al = re.search(r"al\s*(\d{2})[-/.]?(\d{2})[-/.]?(\d{4})", base, re.IGNORECASE)
+    if m_al:
+        try:
+            hasta = date(int(m_al.group(3)), int(m_al.group(2)), int(m_al.group(1)))
+        except ValueError:
+            hasta = None
+    anio = mes = None
+    for m in re.finditer(r"(?<!\d)(20\d{2})(0[1-9]|1[0-2])(?!\d)", base[: m_al.start()] if m_al else base):
+        anio, mes = int(m.group(1)), int(m.group(2))
+    if anio is None and hasta is not None:
+        anio, mes = hasta.year, hasta.month
+    if anio is None:
+        return salida
+    ultimo = date(anio, mes, calendar.monthrange(anio, mes)[1])
+    if hasta is None or not (date(anio, mes, 1) <= hasta <= ultimo):
+        hasta = ultimo
+    salida["desde"] = f"01/{mes:02d}/{anio}"
+    salida["hasta"] = hasta.strftime("%d/%m/%Y")
+    return salida
+
+
 def guardar(nombre: str, contenido: bytes) -> dict:
     """Valida que sea el Libro IVA del sistema del cliente y lo guarda.
-    Devuelve ``{"id", "nombre", "filas"}``."""
+    Devuelve ``{"id", "nombre", "filas"}`` y, si el nombre lo dice, ``operacion``,
+    ``desde`` y ``hasta`` (ver `periodo_de_nombre`)."""
     nombre = Path(nombre or "libro.xlsx").name
     if not nombre.lower().endswith(EXTENSIONES):
         raise LibroPropioInvalido("El Libro IVA tiene que ser un Excel (.xlsx o .xls) o un .csv.")
@@ -80,7 +118,7 @@ def guardar(nombre: str, contenido: bytes) -> dict:
     ident = uuid.uuid4().hex[:16]
     crudo.iloc[fila:].to_excel(_carpeta() / f"{ident}.xlsx", header=False, index=False)
     (_carpeta() / f"{ident}.nombre").write_text(nombre, encoding="utf-8")
-    return {"id": ident, "nombre": nombre, "filas": filas}
+    return {"id": ident, "nombre": nombre, "filas": filas, **periodo_de_nombre(nombre)}
 
 
 def ruta(ident: str) -> Path | None:

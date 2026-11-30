@@ -141,8 +141,36 @@ def _avisar_error(texto: str) -> None:
         print(texto, file=sys.stderr)
 
 
+# Los archivos que bajó la app en esta sesión: el panel de la última descarga solo
+# puede abrir estos (no cualquier ruta que le pase la página).
+_DESCARGADOS: set[str] = set()
+
+
+def _descargado(ruta: str) -> str | None:
+    ruta = os.path.normcase(os.path.abspath(str(ruta or "")))
+    return ruta if ruta in _DESCARGADOS and os.path.isfile(ruta) else None
+
+
 class _ApiVentana:
     """Lo que la página puede pedirle a la ventana (``window.pywebview.api``)."""
+
+    def abrir_descarga(self, ruta: str = "") -> bool:
+        """Abre con su programa (Excel) un archivo que bajó la app."""
+        archivo = _descargado(ruta)
+        if not archivo or os.name != "nt":
+            return False
+        os.startfile(archivo)  # noqa: S606 - solo archivos que bajó la app
+        return True
+
+    def mostrar_descarga(self, ruta: str = "") -> bool:
+        """Abre la carpeta del archivo con el archivo marcado."""
+        archivo = _descargado(ruta)
+        if not archivo or os.name != "nt":
+            return False
+        import subprocess
+
+        subprocess.Popen(["explorer", f"/select,{archivo}"])  # noqa: S603,S607
+        return True
 
     def avisar(self, titulo: str = "") -> bool:
         """Terminó un control: si la ventana no está al frente, el ícono de la
@@ -268,12 +296,12 @@ def _ruta_libre(carpeta: str, nombre: str) -> str:
     return str(destino)
 
 
-def _js_aviso_descarga(nombre: str, ruta: str, ok: bool) -> str:
+def _js_aviso_descarga(nombre: str, ruta: str, ok: bool, tamano: int = 0) -> str:
     import json
 
     return (
         "window.__descargaTerminada && window.__descargaTerminada("
-        f"{json.dumps(nombre)}, {json.dumps(ruta)}, {'true' if ok else 'false'})"
+        f"{json.dumps(nombre)}, {json.dumps(ruta)}, {'true' if ok else 'false'}, {int(tamano)})"
     )
 
 
@@ -284,8 +312,8 @@ def _instalar_descargas() -> None:
       adentro del evento sin diferirlo; WebView2 no esperaba la respuesta y el
       archivo terminaba en Descargas aunque se eligiera otra carpeta.
     - Sin el panel de descargas de Edge (`Handled`): se apilaban todas las
-      descargas en un recuadro grande. En su lugar la página muestra un aviso chico
-      con la última (`window.__descargaTerminada`).
+      descargas. En su lugar la página muestra un panel con la última, con
+      «Abrir» y «Mostrar en carpeta» (`window.__descargaTerminada`).
     - La próxima vez el diálogo abre en la última carpeta elegida.
     """
     import threading as _th
@@ -297,8 +325,15 @@ def _instalar_descargas() -> None:
     estado = {"carpeta": None, "hasta": 0.0}
 
     def avisar(ventana, nombre: str, ruta: str, ok: bool) -> None:
+        tamano = 0
+        if ok:
+            _DESCARGADOS.add(os.path.normcase(os.path.abspath(ruta)))
+            try:
+                tamano = os.path.getsize(ruta)
+            except OSError:
+                pass
         # Fuera del hilo de la interfaz: run_js espera y desde acá se trabaría.
-        _th.Thread(target=lambda: ventana.run_js(_js_aviso_descarga(nombre, ruta, ok)), daemon=True).start()
+        _th.Thread(target=lambda: ventana.run_js(_js_aviso_descarga(nombre, ruta, ok, tamano)), daemon=True).start()
 
     def seguir(self, operacion, nombre: str) -> None:
         def cambio(_sender, _args):
