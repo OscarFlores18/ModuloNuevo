@@ -2,7 +2,7 @@ import { Component, computed, effect, inject, input, signal, untracked } from '@
 import { Router, RouterLink } from '@angular/router';
 import { periodoLegible, periodoLegibleDe, tamanoLegible } from '../../core/fechas';
 import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../../core/models';
-import { descargarBlob } from '../../core/descargar';
+import { descargarBlob, guardarEnCarpeta, puedeElegirCarpeta } from '../../core/descargar';
 import { reintentoDe } from '../../core/reintento';
 import { ApiService } from '../../core/services/api.service';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
@@ -858,9 +858,10 @@ export class EjecucionPantalla {
   }
 
   /**
-   * Sin .zip. En esta PC (app de escritorio): los archivos van a las carpetas de
-   * siempre, Descargas/Cliente/mmaaaa/Control de facturas/N° control. Con el backend
-   * en un servidor el navegador no puede armar carpetas: cada archivo suelto a Descargas.
+   * Sin .zip y siempre preguntando dónde. En esta PC (app de escritorio): la ventana
+   * de Windows para elegir carpeta; van a <elegida>/mmaaaa/Control de facturas/N° control.
+   * En el navegador: su explorador de carpetas, si lo tiene; si no, sueltos a Descargas.
+   * Cerrar sin elegir no guarda nada.
    */
   protected async descargarTodos(c: ClienteVista): Promise<void> {
     const e = this.ej();
@@ -869,12 +870,20 @@ export class EjecucionPantalla {
     this.errorDescarga.set(null);
     try {
       if (this.enEstaPc()) {
+        // Abre la ventana de Windows para elegir la carpeta; cerrada sin elegir, no se guarda nada.
         const r = await this.api.exportar(e.id, c.indice);
+        if (r.cancelado) return;
         if (r.fallas.length) {
           this.errorDescarga.set(r.fallas.map((f) => `No se pudo guardar «${f.nombre}»: ${f.motivo}`).join(' '));
           this.toast.error(`${r.fallas.length} ${r.fallas.length === 1 ? 'archivo no se pudo guardar' : 'archivos no se pudieron guardar'}`, r.fallas[0].motivo);
         }
         if (r.copiados.length) this.toast.ok('Archivos guardados', r.carpeta);
+        return;
+      }
+      // En el navegador: si deja elegir carpeta, se pide y van todos ahí.
+      if (puedeElegirCarpeta()) {
+        const carpeta = await guardarEnCarpeta(c.archivos.map((a) => ({ nombre: a.nombre, obtener: () => this.api.archivo(e.id, c.indice, a.nombre) })));
+        if (carpeta !== null) this.toast.ok('Archivos guardados', carpeta);
         return;
       }
       for (const [i, archivo] of c.archivos.entries()) {

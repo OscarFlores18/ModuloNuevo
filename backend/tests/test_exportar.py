@@ -58,7 +58,8 @@ def test_carpeta_elegida_recibe_solo_las_subcarpetas(entorno, tmp_path, monkeypa
     assert (carpeta / "IVA VENTAS - X.xlsx").read_bytes() == b"IVA VENTAS - X.xlsx"
 
 
-def test_sin_elegir_se_crea_la_carpeta_del_cliente_en_descargas(entorno, tmp_path, monkeypatch):
+def test_cerrar_la_ventana_sin_elegir_no_guarda_nada(entorno, tmp_path, monkeypatch):
+    """«Descargar todos» pide la carpeta: cerrada sin elegir, no va nada a Descargas."""
     client, _ = entorno
     _ejecucion(tmp_path)
     casa = tmp_path / "casa"
@@ -69,11 +70,8 @@ def test_sin_elegir_se_crea_la_carpeta_del_cliente_en_descargas(entorno, tmp_pat
     r = client.post("/api/ejecuciones/exp123/clientes/0/exportar")
 
     assert r.status_code == 200, r.text
-    datos = r.json()
-    # El punto final del nombre se saca: Windows no admite carpetas que terminen en punto.
-    carpeta = casa / "Downloads" / "Cliente SA" / "102026" / "Control de facturas"
-    assert datos["carpeta"] == str(carpeta) and datos["elegida"] is False
-    assert len(list(carpeta.iterdir())) == 3
+    assert r.json() == {"cancelado": True}
+    assert list((casa / "Downloads").iterdir()) == []
 
 
 def test_sin_ventana_va_directo_a_las_carpetas_en_descargas(entorno, tmp_path, monkeypatch):

@@ -1,7 +1,7 @@
 import Swal from 'sweetalert2';
 import { sinXubio } from './sin-xubio';
 import { formatearCuit } from '../../core/cuit.pipe';
-import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel } from '../../core/models';
+import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel, IvaAlicuota } from '../../core/models';
 import { claveCambio, claveFila, destildarPorDefecto, elegirParaAplicar, estaIncluida, incluir, paraAplicar } from './seleccion';
 import { aCorregir, cantidadComprobantes, ordenDe } from './tareas';
 
@@ -75,8 +75,11 @@ function esFaltante(e: Advertencia): boolean {
 /** Columnas comunes a ARCA y Xubio (cada planilla las llama distinto). */
 const COLUMNAS = ['Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social', 'Total'] as const;
 type Columna = (typeof COLUMNAS)[number];
-/** Además de las columnas que se ven: el total de ARCA ya en pesos (facturas en otra moneda). */
-type Dato = Columna | 'TotalPesos';
+/**
+ * Además de las columnas que se ven siempre: el total de ARCA ya en pesos (facturas en
+ * otra moneda) y el IVA del comprobante (columna de «Subir a Xubio»).
+ */
+type Dato = Columna | 'TotalPesos' | 'IVA';
 const ALIAS: Record<string, Dato> = {
   Fecha: 'Fecha',
   Tipo: 'Tipo',
@@ -89,6 +92,7 @@ const ALIAS: Record<string, Dato> = {
   'Imp. Total': 'Total',
   Total: 'Total',
   'Total en pesos': 'TotalPesos',
+  'Total IVA': 'IVA',
 };
 
 function esc(texto: unknown): string {
@@ -255,7 +259,52 @@ function notasDe(errores: readonly Advertencia[], cliente: string, operacion: st
 }
 
 function datosDeExcel(f: FilaFaltanteExcel): FilaVista['datos'] {
-  return { Fecha: f.fecha, Tipo: f.tipo, Comprobante: f.comprobante, CUIT: f.cuit, 'Razón social': f.razon, Total: f.total };
+  return { Fecha: f.fecha, Tipo: f.tipo, Comprobante: f.comprobante, CUIT: f.cuit, 'Razón social': f.razon, IVA: f.iva ?? null, Total: f.total };
+}
+
+/** El desglose de IVA de una fila completa de ARCA (columnas «IVA 21%», «IVA 10,5%»…). */
+function desgloseDeFila(fila: CeldaVista[]): IvaAlicuota[] {
+  const detalle: IvaAlicuota[] = [];
+  for (const c of fila) {
+    const m = COLUMNA_ALICUOTA.exec(c.columna);
+    const monto = m ? aNumero(c.valor) : null;
+    if (m && monto) detalle.push({ alicuota: `${m[1].replace('.', ',')}%`, monto });
+  }
+  return detalle;
+}
+
+/** «IVA 21%: 5.000,00 · IVA 27%: 2.120,00» (el tooltip de la columna IVA). */
+function textoDesglose(detalle: readonly IvaAlicuota[] | undefined): string {
+  const partes = (detalle ?? []).filter((d) => d.monto).map((d) => `IVA ${d.alicuota}: ${texto(Math.abs(d.monto))}`);
+  return partes.length ? partes.join(' · ') : 'Sin IVA discriminado';
+}
+
+/**
+ * El IVA de la fila, sin signo: la suma del desglose si lo hay (es lo que muestra el
+ * tooltip); si no, el número que vino (el backend ya lo suma), y si no, 0.
+ */
+function ivaDe(f: FilaVista): number {
+  const desglose = (f.ivaDetalle ?? []).reduce((s, d) => s + Math.abs(d.monto || 0), 0);
+  if (desglose) return Math.round(desglose * 100) / 100;
+  return Math.abs(aNumero(f.datos['IVA']) ?? 0);
+}
+
+/** Las notas de crédito restan en los totales de lo tildado. */
+function signoDe(tipo: CeldaVista['valor'] | undefined): 1 | -1 {
+  return /^NC\b/.test(abreviarTipo(texto(tipo))) ? -1 : 1;
+}
+
+type Montos = { iva: number; total: number };
+
+/** IVA y total de la fila con signo: las notas de crédito restan. */
+function montosConSigno(f: FilaVista): Montos {
+  const s = signoDe(f.datos['Tipo']);
+  return { iva: s * ivaDe(f), total: s * Math.abs(aNumero(f.datos['Total']) ?? 0) };
+}
+
+/** Un importe con signo para «Subir a Xubio»: en rojo si resta. */
+function celdaConSigno(n: number, extra = '', atributos = ''): string {
+  return `<td class="num${n < 0 ? ' ve-negativo' : ''}${extra}"${atributos}>${esc(texto(n))}</td>`;
 }
 
 /** Las filas de la hoja, listas para la tarjeta de «Qué hay que hacer» (con su observación). */
@@ -325,6 +374,8 @@ interface FilaVista {
   marcaEn?: 'Comprobante' | 'Tipo' | 'CUIT' | 'Total';
   /** Por qué no hay que hacer nada con esta fila (columna «Observación»). */
   nota?: { texto: string; tono: 'neutro' | 'azul' };
+  /** Las alícuotas que forman el IVA (tooltip de la columna IVA en «Subir a Xubio»). */
+  ivaDetalle?: IvaAlicuota[];
 }
 
 /** Un comprobante: su par ARCA/Xubio (o sus copias repetidas) y qué cambiar en Xubio. */
@@ -425,6 +476,8 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
   const conAplicar = !!marcado && marcado.conAplicar && grupos.some((g) => g.aplicar);
   const conHecho = !!marcado && !conSubir && !conAplicar && grupos.some((g) => g.clave);
   const conTilde = conHecho || conSubir || conAplicar;
+  // «Subir a Xubio»: el IVA antes del total (NC en negativo) y los totales de lo tildado al pie.
+  const conMontos = conSubir;
   const bloqueo = marcado && !marcado.canEdit ? ` disabled title="${BLOQUEADO}"` : '';
   const todas = grupos.every((g) => !g.subir || g.subir.incluida);
   const todosAplicar = grupos.some((g) => g.aplicar) && grupos.every((g) => !g.aplicar || g.aplicar.tildado);
@@ -438,6 +491,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<col class="c-cuit">',
     '<col>',
     conNota && '<col class="c-nota">',
+    conMontos && '<col class="c-total">',
     '<col class="c-total">',
     // El importe (con la diferencia) necesita más lugar que letra o tipo.
     conCorr && `<col class="c-corr${grupos.some((g) => g.clase === 'importe') ? ' c-corr-ancha' : ''}">`,
@@ -458,6 +512,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<th class="h-cuit">CUIT</th>',
     '<th>Razón social</th>',
     conNota && '<th>Observación</th>',
+    conMontos && '<th class="num">IVA</th>',
     '<th class="num">Total</th>',
     conCorr && '<th class="h-corr">Corrección en Xubio</th>',
   ]
@@ -483,7 +538,8 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
       <td class="cuit${marca('CUIT')}${copiar(cuitTexto)}">${esc(cuitTexto)}</td>
       <td class="razon" title="${esc(razon)}">${esc(razon)}</td>
       ${conNota ? `<td>${f.nota ? `<span class="ve-nota ve-nota-${f.nota.tono}">${esc(f.nota.texto)}</span>` : ''}</td>` : ''}
-      <td class="num${marca('Total')}">${esc(importe(f.datos['Total']))}</td>
+      ${conMontos ? celdaIva(f) : ''}
+      ${conMontos ? celdaConSigno(montosConSigno(f).total, marca('Total')) : `<td class="num${marca('Total')}">${esc(importe(f.datos['Total']))}</td>`}
       ${corr}
     </tr>`;
   };
@@ -503,7 +559,9 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
         if (conSubir) {
           if (!g.subir) return `<td class="hecho" rowspan="${g.filas.length}"></td>`;
           const { op, fila, incluida } = g.subir;
-          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${esLiquidacion(g) ? ' data-liquidacion' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
+          const m = montosConSigno(g.filas[0]);
+          const montos = ` data-iva="${m.iva}" data-total="${m.total}"`;
+          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${montos}${esLiquidacion(g) ? ' data-liquidacion' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
         }
         if (!g.clave) return `<td class="hecho" rowspan="${g.filas.length}"></td>`;
         return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-hecho="${esc(g.clave)}" aria-label="Cargado / resuelto"${hecha ? ' checked' : ''}${bloqueo}></td>`;
@@ -520,7 +578,87 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
       return `<tbody${atributos}>${filasHtml}</tbody>`;
     })
     .join('');
-  return `<div class="ve-grilla"><table${conCorr ? ' class="con-corr"' : ''}><colgroup>${cols}</colgroup><thead><tr>${cab}</tr></thead>${cuerpo}</table></div>`;
+  let pie = '';
+  if (conMontos) {
+    // Antes de IVA: tilde, origen, op., fecha, tipo, comprobante, CUIT, razón social y observación.
+    const antes = 1 + Number(conOrigen) + Number(conOp) + 5 + Number(conNota);
+    const ops = conOp ? [...new Set(filas.map((f) => f.op ?? ''))] : [''];
+    pie = `<tfoot>${ops
+      .map((op) => {
+        const sumas = sumarTildadas(grupos.filter((g) => g.subir?.incluida && (!op || g.subir.op === op)).map((g) => montosConSigno(g.filas[0])));
+        const etiqueta = op ? `Total tildadas ${esc(op)}` : 'Total tildadas';
+        return `<tr class="ve-totales" data-totales="${esc(op)}">
+          <td colspan="${antes}" class="ve-totales-etiqueta">${etiqueta} <span class="ve-totales-nota">(las NC restan)</span></td>
+          ${celdaConSigno(sumas.iva, '', ' data-suma="iva"')}
+          ${celdaConSigno(sumas.total, '', ' data-suma="total"')}
+          ${conCorr ? '<td></td>' : ''}
+        </tr>`;
+      })
+      .join('')}</tfoot>`;
+  }
+  return `<div class="ve-grilla"><table${conCorr ? ' class="con-corr"' : ''}><colgroup>${cols}</colgroup><thead><tr>${cab}</tr></thead>${cuerpo}${pie}</table></div>`;
+}
+
+/** La celda IVA: el importe (con signo), y al pasar el mouse cada alícuota (tooltip propio, sin `title`). */
+function celdaIva(f: FilaVista): string {
+  return celdaConSigno(montosConSigno(f).iva, ' ve-con-desglose', ` data-desglose="${esc(textoDesglose(f.ivaDetalle))}"`);
+}
+
+/**
+ * El tooltip de la columna IVA: uno solo, en el body (la grilla recorta lo que se sale),
+ * que aparece al instante sobre la celda. Devuelve cómo sacarlo al cerrar la ventana.
+ */
+function instalarTooltipIva(popup: HTMLElement): () => void {
+  const tip = document.createElement('div');
+  tip.className = 've-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  const mostrar = (celda: HTMLElement) => {
+    tip.textContent = celda.dataset['desglose'] ?? '';
+    tip.hidden = false;
+    const r = celda.getBoundingClientRect();
+    const ancho = tip.offsetWidth;
+    const alto = tip.offsetHeight;
+    const izquierda = Math.max(8, Math.min(r.right - ancho, window.innerWidth - ancho - 8));
+    const arriba = r.top - alto - 6 >= 8 ? r.top - alto - 6 : r.bottom + 6;
+    tip.style.left = `${izquierda}px`;
+    tip.style.top = `${arriba}px`;
+  };
+  popup.addEventListener('mouseover', (ev) => {
+    const celda = (ev.target as HTMLElement).closest<HTMLElement>('[data-desglose]');
+    if (celda) mostrar(celda);
+  });
+  popup.addEventListener('mouseout', (ev) => {
+    const celda = (ev.target as HTMLElement).closest<HTMLElement>('[data-desglose]');
+    if (celda && !celda.contains(ev.relatedTarget as Node | null)) tip.hidden = true;
+  });
+  popup.addEventListener('scroll', () => (tip.hidden = true), true);
+  return () => tip.remove();
+}
+
+function sumarTildadas(montos: readonly Montos[]): Montos {
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const s = montos.reduce((a, m) => ({ iva: a.iva + m.iva, total: a.total + m.total }), { iva: 0, total: 0 });
+  return { iva: r(s.iva), total: r(s.total) };
+}
+
+/** Vuelve a sumar el pie de «Subir a Xubio» con lo que está tildado ahora. */
+function actualizarTotales(tabla: HTMLTableElement): void {
+  const cajas = [...tabla.querySelectorAll<HTMLInputElement>('input[data-incluir]')].filter((c) => c.checked);
+  for (const fila of tabla.querySelectorAll<HTMLElement>('tr[data-totales]')) {
+    const op = fila.dataset['totales'] ?? '';
+    const sumas = sumarTildadas(
+      cajas
+        .filter((c) => !op || c.dataset['op'] === op)
+        .map((c) => ({ iva: Number(c.dataset['iva']) || 0, total: Number(c.dataset['total']) || 0 })),
+    );
+    for (const celda of fila.querySelectorAll<HTMLElement>('[data-suma]')) {
+      const n = sumas[celda.dataset['suma'] as keyof typeof sumas];
+      celda.textContent = texto(n);
+      celda.classList.toggle('ve-negativo', n < 0);
+    }
+  }
 }
 
 function conLetra(comprobante: string, clase: 'error' | 'ok'): string {
@@ -1257,10 +1395,10 @@ function sinCruce(
     const ref = adv ?? faltanteDesdeExcel(cliente, op, 0);
     const notas = notasDe(items, cliente, op, lado);
     const origen = lado === 'arca' ? 'ARCA' : 'Xubio';
-    const fila = (datos: FilaVista['datos']): Grupo => {
+    const fila = (datos: FilaVista['datos'], ivaDetalle?: IvaAlicuota[]): Grupo => {
       const clave = claveComprobante(datos['CUIT'], datos['Comprobante']);
       const nota = notas.get(clave);
-      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota }];
+      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota, ivaDetalle }];
       // ARCA: el checkbox elige si va a Xubio. Libro IVA: el tilde de «revisado».
       return lado === 'arca'
         ? { filas, subir: { op, fila: clave, incluida: estaIncluida(ejecucionId, cliente, op, clave) } }
@@ -1268,10 +1406,10 @@ function sinCruce(
     };
     const filas = hojas.get(claveExcel(cliente, op));
     if (filas) {
-      grupos.push(...filas.map((f) => fila(datosDeExcel(f))));
+      grupos.push(...filas.map((f) => fila(datosDeExcel(f), f.iva_detalle)));
       porOp.set(op, { n: filas.length, adv });
     } else if (adv) {
-      grupos.push(...(adv.comprobantes as FilaConError[]).map((f) => fila(normalizar(f.fila))));
+      grupos.push(...(adv.comprobantes as FilaConError[]).map((f) => fila(normalizar(f.fila), desgloseDeFila(f.fila))));
       porOp.set(op, { n: adv.total, adv });
       hoja = adv.hoja;
     }
@@ -1707,6 +1845,14 @@ const ESTILOS = `
     .ve-grilla col.c-cuit { width: 122px; }
     .ve-grilla col.c-nota { width: 162px; }
     .ve-grilla col.c-total { width: 118px; }
+    .ve-grilla td.ve-con-desglose { cursor: help; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
+    .ve-grilla td.ve-negativo { color: #b91c1c; }
+    .ve-totales-nota { font-weight: 500; color: #64748b; }
+    /* Tooltip del IVA: aparece al instante (sin la demora del «title» del navegador). */
+    .ve-tip { position: fixed; z-index: 3000; max-width: 360px; padding: 6px 10px; border-radius: 6px; background: #0f172a; color: #fff; font: 600 12.5px 'Segoe UI', Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(15, 23, 42, .25); }
+    .ve-tip[hidden] { display: none; }
+    .ve-grilla tfoot td { padding: 9px 10px; border-top: 2px solid #cbd5e1; background: #f8fafc; font-weight: 700; color: #0f172a; white-space: nowrap; }
+    .ve-grilla tfoot td.ve-totales-etiqueta { text-align: right; color: #475569; }
     .ve-grilla col.c-corr { width: 200px; }
     .ve-grilla col.c-corr-ancha { width: 312px; }
     .ve-grilla th { background: #f8fafc; color: #475569; font-size: 12.5px; font-weight: 700; text-align: left; padding: 9px 10px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1983,8 +2129,10 @@ export function mostrarVentanaDeErrores(
 
   // Todos los clientes de la ventana sin Xubio (MATERIALES): se habla de su Libro IVA.
   const textos = porCliente.size && ctx.libroPropio && [...porCliente.keys()].every(ctx.libroPropio) ? sinXubio : (t: string) => t;
+  let sacarTooltipIva = () => {};
   return Swal.fire({
     title: hayAlgo ? 'Hallazgos del control' : 'Control sin hallazgos',
+    willClose: () => sacarTooltipIva(),
     html: textos(`${ESTILOS}
       <div class="ve">
         ${
@@ -2015,6 +2163,7 @@ export function mostrarVentanaDeErrores(
     confirmButtonColor: '#2563eb',
     focusConfirm: true,
     didOpen: (popup) => {
+      sacarTooltipIva = instalarTooltipIva(popup);
       // «Subir a Xubio»: cierra la ventana y sube.
       for (const b of popup.querySelectorAll<HTMLButtonElement>('button[data-subir]')) {
         b.addEventListener('click', (ev) => {
@@ -2159,6 +2308,7 @@ export function mostrarVentanaDeErrores(
         const tildadas = cajas.filter((c) => c.checked).length;
         const cuenta = grupo.querySelector('[data-cuenta]');
         if (cuenta) cuenta.textContent = `${tildadas} de ${cajas.length} para subir`;
+        for (const tabla of grupo.querySelectorAll<HTMLTableElement>('table')) actualizarTotales(tabla);
         const todas = grupo.querySelector<HTMLInputElement>('input[data-incluir-todas]');
         if (todas) {
           todas.checked = tildadas === cajas.length;
