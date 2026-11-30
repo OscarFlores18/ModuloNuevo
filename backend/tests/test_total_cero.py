@@ -83,4 +83,4 @@ def test_descargas_de_la_app_no_pisan_archivos(tmp_path: Path):
     assert desktop._ruta_libre(str(tmp_path), "a.xlsx") == str(tmp_path / "a (3).xlsx")
     assert desktop._ruta_libre(str(tmp_path), "b.xlsx") == str(tmp_path / "b.xlsx")
     js = desktop._js_aviso_descarga('x "1".xlsx', r"C:\D\x.xlsx", True)
-    assert js.endswith(r'("x \"1\".xlsx", "C:\\D\\x.xlsx", true)')
+    assert js.endswith(r'("x \"1\".xlsx", "C:\\D\\x.xlsx", true, 0)')
