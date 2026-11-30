@@ -1,0 +1,215 @@
+"""MATERIALES SAN FERNANDO no usa Xubio: el Libro IVA sale de su sistema, se carga
+a mano y se cruza con ARCA como el programa original («Control de Materiales»).
+
+Datos inventados, con el formato de los archivos reales.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import time
+from datetime import datetime
+from pathlib import Path
+
+from openpyxl import Workbook
+
+from backend.app.auditor.cruce_fo import procesar_cruce
+from backend.app.core.models import BotResult
+from backend.app.core.vista_archivo import vista
+from backend.app.services import ejecuciones as ejecuciones_srv
+
+TITULOS_ARCA = [
+    "Fecha", "Tipo", "Punto de Venta", "Número Desde", "Número Hasta", "Cód. Autorización",
+    "Tipo Doc. Emisor", "Nro. Doc. Emisor", "Denominación Emisor", "Tipo Doc. Receptor",
+    "Nro. Doc. Receptor", "Tipo Cambio", "Moneda", "Neto Grav. IVA 0%", "IVA 2,5%",
+    "Neto Grav. IVA 2,5%", "IVA 5%", "Neto Grav. IVA 5%", "IVA 10,5%", "Neto Grav. IVA 10,5%",
+    "IVA 21%", "Neto Grav. IVA 21%", "IVA 27%", "Neto Grav. IVA 27%", "Neto Gravado Total",
+    "Neto No Gravado", "Op. Exentas", "Otros Tributos", "Total IVA", "Imp. Total",
+]
+TITULOS_LIBRO = [
+    "Fecha", "Tipo", "Nro comprobante", "Razon Social", "CAT", "CUIT", "Importe Neto", "Exento",
+    "Iva 21", "Iva 10,5", "Iva 27", "Iva 5,25", "Iva 2,5", "Iva No D", "Perc Iva", "Perc IB",
+    "Otras Perc", "Total",
+]
+
+
+def _fila_arca(fecha, tipo, pto, num, cuit, nombre, neto21, iva21, total):
+    f = dict.fromkeys(TITULOS_ARCA, 0)
+    f.update({
+        "Fecha": fecha, "Tipo": tipo, "Punto de Venta": pto, "Número Desde": num, "Número Hasta": num,
+        "Cód. Autorización": 1, "Tipo Doc. Emisor": "CUIT", "Nro. Doc. Emisor": cuit,
+        "Denominación Emisor": nombre, "Tipo Doc. Receptor": "CUIT", "Nro. Doc. Receptor": 30709250538,
+        "Tipo Cambio": 1, "Moneda": "$", "IVA 21%": iva21, "Neto Grav. IVA 21%": neto21,
+        "Neto Gravado Total": neto21, "Total IVA": iva21, "Imp. Total": total,
+    })
+    return [f[t] for t in TITULOS_ARCA]
+
+
+def _archivos(carpeta: Path) -> tuple[Path, Path]:
+    arca = Workbook()
+    ws = arca.active
+    ws.append(["Mis Comprobantes Recibidos - CUIT 30709250538"])
+    ws.append(TITULOS_ARCA)
+    ws.append(_fila_arca("03/11/2026", "1 - Factura A", 3, 10, 30111111118, "PROVEEDOR UNO SA", 1000, 210, 1210))
+    ws.append(_fila_arca("05/11/2026", "1 - Factura A", 7, 55, 30222222229, "PROVEEDOR DOS SA", 500, 105, 605))
+    ruta_arca = carpeta / "arca.xlsx"
+    arca.save(ruta_arca)
+
+    libro = Workbook()
+    ws = libro.active
+    ws.append(TITULOS_LIBRO)
+    # Está en ARCA igual.
+    ws.append([datetime(2026, 11, 3), "FC", "A0003-00000010", "PROVEEDOR UNO SA", "RI", "30-11111111-8",
+               1000, 0, 210, 0, 0, 0, 0, 0, 0, 0, 0, 1210])
+    # No está en ARCA. El sistema exporta cambiados 10,5 y 27: «Iva 27» trae el 10,5%.
+    ws.append([datetime(2026, 10, 8), "ND", "A0015-00000099", "BANCO TRES", "RI", "30-33333333-0",
+               1000, 0, 0, 0, 105, 0, 0, 0, 20, 30, 0, 1155])
+    ruta_libro = carpeta / "Libro IVA COMPRAS-msf.xlsx"
+    libro.save(ruta_libro)
+    return ruta_arca, ruta_libro
+
+
+def _hoja(v: dict, nombre: str) -> dict:
+    return next(h for h in v["hojas"] if h["nombre"].startswith(nombre))
+
+
+def test_cruza_el_libro_propio_como_el_programa_original(tmp_path):
+    ruta_arca, ruta_libro = _archivos(tmp_path)
+    errores: list[dict] = []
+    salida = procesar_cruce(
+        "MATERIALES SAN FERNANDO S.A.", "Compras", "01/11/2026", "30/11/2026", str(tmp_path),
+        ruta_arca_manual=str(ruta_arca), ruta_xubio_manual=str(ruta_libro),
+        log=lambda m: None, avisar_errores=errores.extend,
+    )
+    v = vista(Path(salida))
+
+    libro = _hoja(v, "Libro Iva")
+    cab = libro["filas"][0]
+    assert cab[:21] == [
+        "Fecha", "Tipo SF", "Comprobante SF", "Proveedor", "Cat", "CUIT", "ImpNeto", "No Gravado Exento",
+        "IVA 21%", "IVA 27%", "IVA 10.5%", "IVA 5.25%", "IVA 2.5%", "IVA NO D", "Perc. IVA", "Perc. IIBB",
+        "Otras Perc", "Total", "Comprobante", "Tipo", "Clave_Unica",
+    ]
+    filas = {f[cab.index("Comprobante")]: f for f in libro["filas"][1:] if len(f) > 20}
+    # La que está en los dos cierra (las fórmulas se calculan en la vista).
+    assert filas["A-00003-00000010"][cab.index("ESTADO CONCILIACIÓN")] == "Ok"
+    assert filas["A-00003-00000010"][cab.index("Tipo")] == "Factura"
+    # «Iva 27» del sistema queda como IVA 10.5%.
+    assert filas["A-00015-00000099"][cab.index("IVA 10.5%")] == "105"
+    assert filas["A-00015-00000099"][cab.index("IVA 27%")] == "0"
+    # La de ARCA que falta en el libro entra al bloque naranja como FC.
+    falta = filas["A-00007-00000055"]
+    assert falta[cab.index("Tipo SF")] == "FC" and falta[cab.index("Total")] == "605"
+    assert falta[cab.index("ESTADO CONCILIACIÓN")] == "No está en el Libro IVA"
+
+    # La del libro que falta en ARCA: neto 10,5 = IVA / 0,105 y percepciones a Otros Tributos.
+    mc = _hoja(v, "Mis Comprobantes")
+    cab_a = mc["filas"][0]
+    nd = next(f for f in mc["filas"] if f and f[0] == "A-00015-00000099")
+    assert nd[cab_a.index("Tipo")] == "Nota de Débito"
+    assert nd[cab_a.index("IVA 10,5%")] == "105"
+    assert nd[cab_a.index("Neto Grav. IVA 10,5%")] == "1000"
+    assert nd[cab_a.index("Otros Tributos")] == "50"
+
+    # Ni la ventana de errores ni el Excel hablan de Xubio.
+    assert "Xubio" not in str(errores)
+    assert not any("Xubio" in c for h in v["hojas"] for f in h["filas"] for c in f)
+
+
+class _ArcaFalsa:
+    def abrir_mis_comprobantes(self, cuit_representado=""):
+        class _S:
+            def is_closed(self):
+                return False
+
+            def close(self):
+                pass
+
+        return _S()
+
+    def descargar(self, servicio, tipo, desde, hasta, cliente, carpeta, **kwargs):
+        archivo = Path(carpeta) / f"Mis comprobantes - {tipo}.xlsx"
+        archivo.write_bytes(b"arca")
+        return BotResult(archivos=[str(archivo)])
+
+    def renovar(self):
+        pass
+
+    def cerrar(self):
+        pass
+
+
+class _GestorSinXubio:
+    def __init__(self, log=print):
+        pass
+
+    def arca(self, cuit_login, clave):
+        return _ArcaFalsa()
+
+    def xubio(self, usuario, password):
+        raise AssertionError("Materiales no tiene que entrar a Xubio")
+
+    def descartar_xubio(self):
+        pass
+
+    def cerrar(self):
+        pass
+
+
+def test_nuevo_control_usa_el_libro_cargado_a_mano(entorno, tmp_path, monkeypatch):
+    client, _ = entorno
+    from backend.app.core import config
+
+    monkeypatch.setattr(config, "PAUSA_ENTRE_CLIENTES_S", 0)
+    monkeypatch.setattr(ejecuciones_srv, "GestorSesiones", _GestorSinXubio)
+    cruces: list[tuple[str, bool]] = []
+
+    def cruce_falso(empresa, operacion, desde, hasta, carpeta, **kwargs):
+        cruces.append((operacion, any(Path(carpeta).glob(f"IVA {operacion.upper()} - *.xlsx"))))
+
+    monkeypatch.setattr(ejecuciones_srv, "procesar_cruce", cruce_falso)
+    alta = client.post("/api/clientes", json={
+        "nombre": "MATERIALES SAN FERNANDO S.A.",
+        "arca": {"cuit_login": "20111111112", "clave": "secreto", "cuit_representado": "30709250538"},
+    })
+    assert alta.status_code == 201, alta.text
+    clientes = client.get("/api/clientes").json()
+    lista = clientes if isinstance(clientes, list) else clientes.get("clientes", clientes)
+    assert any(c.get("libro_propio") for c in (lista.values() if isinstance(lista, dict) else lista))
+
+    # Un Excel cualquiera no sirve: tiene que ser el del sistema.
+    otro = io.BytesIO()
+    Workbook().save(otro)
+    mal = client.post("/api/libros-propios", json={"nombre": "otro.xlsx", "contenido": base64.b64encode(otro.getvalue()).decode()})
+    assert mal.status_code == 422
+
+    _, ruta_libro = _archivos(tmp_path)
+    subido = client.post("/api/libros-propios", json={
+        "nombre": ruta_libro.name, "contenido": base64.b64encode(ruta_libro.read_bytes()).decode(),
+    })
+    assert subido.status_code == 200, subido.text
+    assert subido.json()["filas"] == 2
+
+    pedido = {
+        "clientes": ["MATERIALES SAN FERNANDO S.A."], "desde": "01/11/2026", "hasta": "30/11/2026",
+        "ventas": False, "compras": True, "pasos": {"arca": True, "xubio": True, "auditoria": True},
+        "carpeta": str(tmp_path / "salidas"),
+    }
+    sin_libro = client.post("/api/ejecuciones", json=pedido)
+    assert sin_libro.status_code == 422 and "Libro IVA de Compras" in sin_libro.json()["detail"]["mensaje"]
+
+    # Sin usuario de Xubio: no hace falta.
+    pedido["libros"] = {"MATERIALES SAN FERNANDO S.A.": {"Compras": subido.json()["id"]}}
+    respuesta = client.post("/api/ejecuciones", json=pedido)
+    assert respuesta.status_code == 201, respuesta.text
+    for _ in range(300):
+        detalle = client.get(f"/api/ejecuciones/{respuesta.json()['id']}").json()
+        if detalle["estado"] in {"finalizada", "cancelada", "error"}:
+            break
+        time.sleep(0.02)
+    pasos = {p["id"]: p for p in detalle["detalle_clientes"][0]["pasos"]}
+    assert pasos["xubio"]["etiqueta"].startswith("Libro IVA del sistema")
+    assert pasos["xubio"]["estado"] == "ok", pasos["xubio"]
+    assert pasos["auditoria_compras"]["estado"] == "ok"
+    assert cruces == [("Compras", True)]

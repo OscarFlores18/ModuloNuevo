@@ -550,6 +550,20 @@ input[type='checkbox'] {
   background: #fef9c3;
 }
 
+.nc-libro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-borde);
+  border-radius: 8px;
+}
+
+.nc-libro-ok {
+  border-style: solid;
+  background: var(--color-panel-alt);
+}
+
 .mf-icono-btn {
   display: inline-flex;
   align-items: center;

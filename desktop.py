@@ -236,12 +236,131 @@ def _carpeta_webview():
     return Path(__file__).resolve().parent / "backend" / "data" / "webview"
 
 
+# --- Descargas -----------------------------------------------------------------------
+# Varias descargas seguidas (p. ej. «Descargar todos» del conversor) van a la carpeta
+# elegida para la primera, sin volver a preguntar.
+RAFAGA_S = 4.0
+
+
+def _carpeta_descargas() -> str:
+    from pathlib import Path
+
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
+        ) as clave:
+            return winreg.QueryValueEx(clave, "{374DE290-123F-4565-9164-39C4925E467B}")[0]
+    except Exception:  # noqa: BLE001 - sin registro, la de siempre
+        return str(Path.home() / "Downloads")
+
+
+def _ruta_libre(carpeta: str, nombre: str) -> str:
+    """`carpeta/nombre`, o `nombre (2).ext`, `(3)`… si ya existe (no pisar nada sin preguntar)."""
+    from pathlib import Path
+
+    destino = Path(carpeta) / nombre
+    n = 2
+    while destino.exists():
+        destino = Path(carpeta) / f"{Path(nombre).stem} ({n}){Path(nombre).suffix}"
+        n += 1
+    return str(destino)
+
+
+def _js_aviso_descarga(nombre: str, ruta: str, ok: bool) -> str:
+    import json
+
+    return (
+        "window.__descargaTerminada && window.__descargaTerminada("
+        f"{json.dumps(nombre)}, {json.dumps(ruta)}, {'true' if ok else 'false'})"
+    )
+
+
+def _instalar_descargas() -> None:
+    """Reemplaza cómo pywebview maneja las descargas en WebView2.
+
+    - Pregunta dónde guardar y RESPETA lo elegido. pywebview abría «Guardar como»
+      adentro del evento sin diferirlo; WebView2 no esperaba la respuesta y el
+      archivo terminaba en Descargas aunque se eligiera otra carpeta.
+    - Sin el panel de descargas de Edge (`Handled`): se apilaban todas las
+      descargas en un recuadro grande. En su lugar la página muestra un aviso chico
+      con la última (`window.__descargaTerminada`).
+    - La próxima vez el diálogo abre en la última carpeta elegida.
+    """
+    import threading as _th
+
+    from webview import settings as webview_settings
+    from webview.platforms import edgechromium as edge
+
+    WinForms = edge.WinForms
+    estado = {"carpeta": None, "hasta": 0.0}
+
+    def avisar(ventana, nombre: str, ruta: str, ok: bool) -> None:
+        # Fuera del hilo de la interfaz: run_js espera y desde acá se trabaría.
+        _th.Thread(target=lambda: ventana.run_js(_js_aviso_descarga(nombre, ruta, ok)), daemon=True).start()
+
+    def seguir(self, operacion, nombre: str) -> None:
+        def cambio(_sender, _args):
+            nombre_estado = str(operacion.State)
+            if nombre_estado in ("Completed", "Interrupted"):
+                avisar(self.pywebview_window, nombre, str(operacion.ResultFilePath), nombre_estado == "Completed")
+
+        operacion.StateChanged += cambio
+
+    def on_download_starting(self, sender, args):
+        if not webview_settings["ALLOW_DOWNLOADS"]:
+            args.Cancel = True
+            return
+        args.Handled = True  # sin el panel de descargas de Edge
+        nombre = os.path.basename(str(args.ResultFilePath))
+
+        if estado["carpeta"] and time.monotonic() < estado["hasta"]:
+            args.ResultFilePath = _ruta_libre(estado["carpeta"], nombre)
+            estado["hasta"] = time.monotonic() + RAFAGA_S
+            seguir(self, args.DownloadOperation, nombre)
+            return
+
+        diferido = args.GetDeferral()
+
+        def preguntar():
+            try:
+                dialogo = WinForms.SaveFileDialog()
+                dialogo.Title = "Guardar archivo"
+                dialogo.InitialDirectory = estado["carpeta"] or _carpeta_descargas()
+                dialogo.FileName = nombre
+                ext = os.path.splitext(nombre)[1]
+                dialogo.Filter = (f"Archivo {ext}|*{ext}|" if ext else "") + "Todos los archivos (*.*)|*.*"
+                dialogo.OverwritePrompt = True
+                if dialogo.ShowDialog(self.form) == WinForms.DialogResult.OK:
+                    args.ResultFilePath = dialogo.FileName
+                    estado["carpeta"] = os.path.dirname(str(dialogo.FileName))
+                    estado["hasta"] = time.monotonic() + RAFAGA_S
+                    seguir(self, args.DownloadOperation, nombre)
+                else:
+                    args.Cancel = True
+                    estado["hasta"] = 0.0
+            except Exception:  # noqa: BLE001 - que la descarga no quede colgada
+                args.Cancel = True
+            finally:
+                diferido.Complete()
+
+        # Después de devolver el evento (diferido): el diálogo modal adentro del
+        # evento es justo lo que hacía que WebView2 ignorara la ruta elegida.
+        self.form.BeginInvoke(edge.Action(preguntar))
+
+    edge.EdgeChrome.on_download_starting = on_download_starting
+
+
 def main() -> int:
     _salidas_sin_consola()
     if _ya_hay_una_abierta():
         return 0
 
     import webview
+
+    if os.name == "nt":
+        _instalar_descargas()
 
     # Descargas de la página (Excel, .zip) y links externos (Gmail) en el navegador.
     webview.settings["ALLOW_DOWNLOADS"] = True

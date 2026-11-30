@@ -1,7 +1,7 @@
 /**
  * Todas las descargas de la app pasan por acá: descarga común del navegador, el
- * archivo va a Descargas. En la app de escritorio (WebView2) se ve en el panel
- * de descargas de arriba a la derecha.
+ * archivo va a Descargas. En la app de escritorio pregunta dónde guardarlo y avisa
+ * con un aviso chico abajo a la derecha (ver desktop.py).
  */
 /** Lo mínimo de la File System Access API que se usa (no está en los tipos de TS). */
 interface CarpetaElegida {

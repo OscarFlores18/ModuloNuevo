@@ -54,23 +54,24 @@ def procesar_informe_individual(
         page.goto(urljoin(page.url, url_menu))
     page.mouse.move(0, 0)
 
-    page.wait_for_selector(f"{selector_iframe} iframe", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    iframe = page.frame_locator(f"{selector_iframe} iframe")
-
-    # A veces el iframe del libro aparece pero su formulario no se carga (pasaba
-    # sobre todo al ir de Ventas a Compras). Se espera el campo y, si no llega,
-    # se recarga el libro por URL una vez antes de rendirse.
-    campo_desde = iframe.locator("input[formcontrolname='fechaDesdeControl']")
-    try:
-        campo_desde.wait_for(state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    except Exception:
-        log(f"      [INFO]: El formulario del Libro {tipo_reporte} no cargó; se recarga la página.")
-        page.goto(urljoin(page.url, url_menu))
+    def abrir_formulario(recargar: bool):
+        """El iframe del libro con el formulario ya visible. A veces el iframe
+        aparece pero su formulario no se carga (pasaba sobre todo al ir de Ventas a
+        Compras): se recarga el libro por URL una vez antes de rendirse."""
+        if recargar:
+            page.goto(urljoin(page.url, url_menu))
         page.wait_for_selector(f"{selector_iframe} iframe", timeout=config.PLAYWRIGHT_ESPERA_MS)
-        iframe = page.frame_locator(f"{selector_iframe} iframe")
-        iframe.locator("input[formcontrolname='fechaDesdeControl']").wait_for(
-            state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS
-        )
+        marco = page.frame_locator(f"{selector_iframe} iframe")
+        try:
+            marco.locator("input[formcontrolname='fechaDesdeControl']").wait_for(
+                state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS
+            )
+        except Exception:
+            if recargar:
+                raise
+            log(f"      [INFO]: El formulario del Libro {tipo_reporte} no cargó; se recarga la página.")
+            return abrir_formulario(True)
+        return marco
 
     def escribir_fecha(input_locator, valor):
         input_locator.click()
@@ -82,67 +83,75 @@ def procesar_informe_individual(
         )
         page.wait_for_timeout(100)
 
-    input_desde = iframe.locator("input[formcontrolname='fechaDesdeControl']")
-    escribir_fecha(input_desde, fecha_desde)
+    def consultar(iframe) -> str:
+        """Completa el filtro, aprieta «Aplicar» y espera: «datos», «vacio» o «timeout»."""
+        escribir_fecha(iframe.locator("input[formcontrolname='fechaDesdeControl']"), fecha_desde)
+        escribir_fecha(iframe.locator("input[formcontrolname='fechaHastaControl']"), fecha_hasta)
 
-    input_hasta = iframe.locator("input[formcontrolname='fechaHastaControl']")
-    escribir_fecha(input_hasta, fecha_hasta)
+        # Combobox "Default"
+        try:
+            iframe.locator("mat-select[formcontrolname='selectorControl']").click(timeout=5000)
+            iframe.locator("mat-option").first.wait_for(timeout=5000)
+            cantidad_opciones = iframe.locator("mat-option").count()
+            for i in range(cantidad_opciones):
+                opcion = iframe.locator("mat-option").nth(i)
+                texto = opcion.inner_text().strip()
+                if not texto or "Buscar" in texto or "Seleccionar todos" in texto:
+                    continue
 
-    # Combobox "Default"
-    try:
-        iframe.locator("mat-select[formcontrolname='selectorControl']").click(timeout=5000)
-        iframe.locator("mat-option").first.wait_for(timeout=5000)
-        cantidad_opciones = iframe.locator("mat-option").count()
-        for i in range(cantidad_opciones):
-            opcion = iframe.locator("mat-option").nth(i)
-            texto = opcion.inner_text().strip()
-            if not texto or "Buscar" in texto or "Seleccionar todos" in texto:
-                continue
+                esta_tildado = opcion.get_attribute("aria-selected") == "true"
+                if texto == "default":
+                    if not esta_tildado:
+                        opcion.evaluate("nodo => nodo.click()")
+                        page.wait_for_timeout(100)
+                else:
+                    if esta_tildado:
+                        opcion.evaluate("nodo => nodo.click()")
+                        page.wait_for_timeout(100)
 
-            esta_tildado = opcion.get_attribute("aria-selected") == "true"
-            if texto == "default":
-                if not esta_tildado:
-                    opcion.evaluate("nodo => nodo.click()")
-                    page.wait_for_timeout(100)
-            else:
-                if esta_tildado:
-                    opcion.evaluate("nodo => nodo.click()")
-                    page.wait_for_timeout(100)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+        except Exception as e:
+            log(f"      [AVISO]: Falló configuración del filtro default. Detalle: {e}")
 
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(150)
-    except Exception as e:
-        log(f"      [AVISO]: Falló configuración del filtro default. Detalle: {e}")
+        # Checkbox por DOM
+        try:
+            iframe.locator("mat-checkbox input[type='checkbox']").first.uncheck(
+                force=True, timeout=2000
+            )
+        except Exception:
+            pass
 
-    # Checkbox por DOM
-    try:
-        iframe.locator("mat-checkbox input[type='checkbox']").first.uncheck(
-            force=True, timeout=2000
-        )
-    except Exception:
-        pass
+        iframe.locator("button:has-text('Aplicar')").click()
 
-    iframe.locator("button:has-text('Aplicar')").click()
+        boton = iframe.locator('[id="exportar aut_exportar"]')
+        texto_vacio = iframe.locator('text="No hay registros para mostrar"')
+        # Se revisa cada 0,25 s hasta 3 min. `count()` primero: `is_enabled()` sobre un
+        # botón que todavía no existe se queda esperando 30 s antes de contestar.
+        limite = time.monotonic() + 180
+        while time.monotonic() < limite:
+            if boton.count() and boton.is_enabled():
+                return "datos"
+            if texto_vacio.count() and texto_vacio.is_visible():
+                return "vacio"
+            page.wait_for_timeout(250)
+        return "timeout"
 
-    # Exportación Inteligente
+    iframe = abrir_formulario(False)
     log(f"   -> Esperando respuesta de Xubio para {tipo_reporte}...")
+    respuesta = consultar(iframe)
+    if respuesta == "vacio":
+        # «No hay registros» no se cree a la primera: recién cambiada la empresa,
+        # Xubio lo mostraba al instante (antes de traer los datos de la empresa
+        # nueva) y el control salía lleno de «no está subido a Xubio»; el segundo
+        # control del mismo mes ya traía todo (controles del 20 y 27/11/2026).
+        log(f"      [INFO]: Xubio dice que no hay registros en {tipo_reporte}; se confirma recargando el libro...")
+        page.wait_for_timeout(3000)
+        iframe = abrir_formulario(True)
+        respuesta = consultar(iframe)
     boton_exportar = iframe.locator('[id="exportar aut_exportar"]')
-    texto_vacio = iframe.locator('text="No hay registros para mostrar"')
-
-    hay_datos = False
-    esta_vacio = False
-
-    # Se revisa cada 0,25 s hasta 3 min. `count()` primero: `is_enabled()` sobre un
-    # botón que todavía no existe se queda esperando 30 s antes de contestar.
-    limite = time.monotonic() + 180
-    while time.monotonic() < limite:
-        if boton_exportar.count() and boton_exportar.is_enabled():
-            hay_datos = True
-            break
-        if texto_vacio.count() and texto_vacio.is_visible():
-            esta_vacio = True
-            break
-        page.wait_for_timeout(250)
+    hay_datos = respuesta == "datos"
+    esta_vacio = respuesta == "vacio"
 
     if hay_datos:
         log(f"      [INFO]: Datos encontrados. Descargando Excel de {tipo_reporte}...")

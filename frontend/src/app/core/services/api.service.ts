@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion } from '../models';
+import { AccionPausa, Ajustes, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
 import type { VistaDeArchivo } from '../ui/vista-archivo';
 
@@ -144,6 +144,12 @@ export class ApiService {
     return firstValueFrom(this.http.get<ResumenEjecucion | null>(`${this.url}/ejecuciones/activa`));
   }
   /** Arranca un control. Los errores llegan como `ErrorApi`, listos para mostrar. */
+  /** El Libro IVA del sistema del cliente (los que no usan Xubio), en base64. */
+  subirLibroPropio(nombre: string, contenido: string): Promise<LibroPropioSubido> {
+    return firstValueFrom(
+      this.http.post<LibroPropioSubido>(`${this.url}/libros-propios`, { nombre, contenido }).pipe(errorLegible('No se pudo cargar el Libro IVA.')),
+    );
+  }
   iniciar(pedido: PedidoEjecucion): Promise<DetalleEjecucion> {
     return firstValueFrom(
       this.http.post<DetalleEjecucion>(`${this.url}/ejecuciones`, pedido).pipe(timeout(ESPERA_INICIAR_MS), errorLegible('No se pudo iniciar el control.')),
