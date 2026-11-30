@@ -10,7 +10,7 @@ import { PerspectivaService } from './core/services/perspectiva.service';
 import { SesionService } from './core/services/sesion.service';
 import { Recorrido } from './core/ui/recorrido';
 import { RecorridoService } from './core/ui/recorrido.service';
-import { Toasts } from './core/ui/toast';
+import { Toasts, ToastService } from './core/ui/toast';
 import { ElegirPerfil } from './features/perfil/elegir-perfil';
 
 @Component({
@@ -28,6 +28,7 @@ export class App {
   protected readonly perspectiva = inject(PerspectivaService);
   private readonly router = inject(Router);
   private readonly api = inject(ApiService);
+  private readonly toast = inject(ToastService);
 
   /** El backend corre en esta PC (app de escritorio o local), no en un servidor. */
   protected readonly enEstaPc = signal(true);
@@ -65,6 +66,17 @@ export class App {
       },
       () => undefined,
     );
+    // App de escritorio: la ventana avisa cuando termina de guardar un archivo (ver
+    // desktop.py). Un solo aviso chico con la última descarga, no una pila.
+    (window as { __descargaTerminada?: (nombre: string, ruta: string, ok: boolean) => void }).__descargaTerminada = (
+      nombre,
+      ruta,
+      ok,
+    ) => {
+      for (const t of this.toast.lista()) if (t.titulo === 'Descargado' || t.titulo === 'No se pudo descargar') this.toast.cerrar(t.id);
+      if (ok) this.toast.ok('Descargado', ruta || nombre);
+      else this.toast.error('No se pudo descargar', nombre);
+    };
     // El recorrido sale solo la primera vez que se abre la app en esta PC; después, con el «?».
     // Al cambiar de pantalla se cierra.
     this.router.events

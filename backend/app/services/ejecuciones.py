@@ -40,6 +40,7 @@ from ..bots.sesiones import GestorSesiones
 from ..core import config
 from ..core.errors import (
     ArchivoEnUso,
+    ArchivoNoEncontrado,
     BotError,
     Cancelado,
     ConfigInvalida,
@@ -57,6 +58,7 @@ from ..core.logging import get_logger
 from ..core.saneo import sanear
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from .credenciales import ServicioCredenciales
+from . import libros_propios
 
 # Controles que se recuerdan (en memoria y en DATA_DIR/ejecuciones/<id>.json).
 MAX_HISTORIAL = 100
@@ -429,13 +431,17 @@ def activa() -> Ejecucion | None:
     return None
 
 
-def _pasos_para(p: dict) -> list[Paso]:
+def _pasos_para(p: dict, libro_propio: bool = False) -> list[Paso]:
     ops = [("ventas", "Ventas"), ("compras", "Compras")]
     pasos: list[Paso] = []
     if p["pasos"]["arca"]:
         pasos += [Paso(f"arca_{o}", f"ARCA · {e}") for o, e in ops if p[o]]
-    if p["pasos"]["xubio"]:
-        pasos.append(Paso("xubio", "Xubio · " + " y ".join(e for o, e in ops if p[o])))
+    elegidas = " y ".join(e for o, e in ops if p[o])
+    if libro_propio and (p["pasos"]["xubio"] or p["pasos"]["auditoria"]):
+        # Sin Xubio: el paso «xubio» trae el Libro IVA que se cargó a mano.
+        pasos.append(Paso("xubio", "Libro IVA del sistema · " + elegidas))
+    elif p["pasos"]["xubio"] and not libro_propio:
+        pasos.append(Paso("xubio", "Xubio · " + elegidas))
     if p["pasos"]["auditoria"]:
         pasos += [Paso(f"auditoria_{o}", f"Auditoría · {e}") for o, e in ops if p[o]]
     return pasos
@@ -522,9 +528,30 @@ def iniciar(
             f"La carpeta «{carpeta}» no existe en la computadora del servidor.", 422
         )
 
+    # Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA lo cargan a mano.
+    propios = [n for n in nombres if config_clientes[n].get("libro_propio")]
+    libros: dict[str, dict[str, str]] = {}
+    if propios and (pasos["xubio"] or pasos["auditoria"]):
+        pedidos = pedido.get("libros") or {}
+        for nombre in propios:
+            for op, elegida in (("Ventas", ventas), ("Compras", compras)):
+                if not elegida:
+                    continue
+                ident = str((pedidos.get(nombre) or {}).get(op) or "")
+                if not ident:
+                    raise ErrorEjecucion(
+                        f"{nombre} no usa Xubio: cargá su Libro IVA de {op} (el Excel de su sistema) antes de empezar.",
+                        422,
+                    )
+                if libros_propios.ruta(ident) is None:
+                    raise ErrorEjecucion(
+                        f"El Libro IVA de {op} que se cargó para {nombre} ya no está: volvé a cargarlo.", 422
+                    )
+                libros.setdefault(nombre, {})[op] = ident
+
     servicio = ServicioCredenciales(clientes_repo, credenciales_repo)
     xubio_usuario = xubio_clave = ""
-    if pasos["xubio"]:
+    if pasos["xubio"] and any(n not in propios for n in nombres):
         x = pedido.get("xubio") or {}
         try:
             credenciales_xubio = servicio.xubio(
@@ -547,12 +574,14 @@ def iniciar(
         "pasos": pasos,
         "carpeta": str(carpeta),
         "xubio_usuario": xubio_usuario,
+        "libro_propio": propios,
+        "libros": libros,
     }
     ej = Ejecucion(
         id=uuid.uuid4().hex[:12],
         usuario=usuario,
         parametros=parametros,
-        clientes=[ClienteEnCurso(n, _pasos_para(parametros)) for n in nombres],
+        clientes=[ClienteEnCurso(n, _pasos_para(parametros, n in propios)) for n in nombres],
     )
     for ajuste in ajustes_fecha:
         ej.registrar(f"[AVISO] {ajuste}", "aviso")
@@ -934,7 +963,29 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         continue
                     ej.registrar(f" -> {paso.etiqueta}")
 
+                    def hacer_libro_propio(_cli=cli.nombre, _carpeta=carpeta):
+                        """Copia el Libro IVA cargado a mano con el nombre que espera la auditoría."""
+                        nombre_seguro = "".join(c for c in _cli if c.isalnum() or c in "._- ").strip()
+                        desde, hasta = p["desde"].replace("/", "-"), p["hasta"].replace("/", "-")
+                        for op, elegida in (("Ventas", p["ventas"]), ("Compras", p["compras"])):
+                            if not elegida:
+                                continue
+                            origen = libros_propios.ruta((p.get("libros", {}).get(_cli) or {}).get(op, ""))
+                            if origen is None:
+                                raise ArchivoNoEncontrado(
+                                    f"Falta el Libro IVA de {op} de {_cli}: cargalo en Nuevo control y volvé a correrlo.",
+                                    detalle={"cliente": _cli, "paso": "xubio"},
+                                )
+                            destino = Path(_carpeta) / f"IVA {op.upper()} - {nombre_seguro} - {desde} al {hasta}.xlsx"
+                            shutil.copyfile(origen, destino)
+                            ej.registrar(
+                                f"      [OK]: Libro IVA {op} del sistema del cliente "
+                                f"(«{libros_propios.nombre_original((p['libros'][_cli])[op]) or origen.name}»)."
+                            )
+
                     def hacer_xubio():
+                        if cli.nombre in p.get("libro_propio", []):
+                            return hacer_libro_propio()
                         sesion = gestor.xubio(p["xubio_usuario"], xubio_clave)
                         url = sesion.cambiar_empresa(cli.nombre)
                         if isinstance(url, str) and es_url_de_xubio(url):
@@ -1343,6 +1394,12 @@ def aplicar_cambios(ej: Ejecucion, cambios: list[dict]) -> dict:
 
 def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict]) -> dict:
     cli = ej.clientes[indice]
+    if cli.nombre in ej.parametros.get("libro_propio", []):
+        raise ErrorEjecucion(
+            f"{cli.nombre} no usa Xubio: corregí el Libro IVA en su sistema, exportalo de nuevo "
+            "y corré otro control cargándolo.",
+            422,
+        )
     if not cli.carpeta or not Path(cli.carpeta).is_dir():
         raise ErrorEjecucion(f"No está la carpeta del control de {cli.nombre}.", 404)
     carpeta = Path(cli.carpeta)

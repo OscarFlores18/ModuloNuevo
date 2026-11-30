@@ -27,6 +27,7 @@ from typing import Callable
 
 from .crypto import cifrar, migrar_valor
 from .errors import ConfigInvalida
+from .libro_propio import usa_libro_propio
 
 
 class JsonStore:
@@ -75,13 +76,15 @@ def _cifrar_cliente(
     return guardados
 
 
-def _vista_publica(datos: dict[str, Any]) -> dict[str, Any]:
+def _vista_publica(datos: dict[str, Any], nombre: str = "") -> dict[str, Any]:
     """Copia sin secretos: reemplaza ``clave`` por el indicador ``tiene_clave``."""
     salida = dict(datos)
     arca = dict(salida.get("arca") or {})
     tenia_clave = bool(str(arca.pop("clave", "") or "").strip())
     arca["tiene_clave"] = tenia_clave
     salida["arca"] = arca
+    # Sin Xubio: el Libro IVA se carga a mano en Nuevo control.
+    salida["libro_propio"] = usa_libro_propio(nombre, arca.get("cuit_representado", ""))
     return salida
 
 
@@ -123,13 +126,13 @@ class ClientesRepository:
     # -- lectura pública (sin secretos) ------------------------------------
     def listar_publico(self) -> dict[str, dict[str, Any]]:
         return {
-            nombre: _vista_publica(datos if isinstance(datos, dict) else {})
+            nombre: _vista_publica(datos if isinstance(datos, dict) else {}, nombre)
             for nombre, datos in self.listar_cifrado().items()
         }
 
     def obtener_publico(self, nombre: str) -> dict[str, Any] | None:
         datos = self.obtener_cifrado(nombre)
-        return _vista_publica(datos) if isinstance(datos, dict) else None
+        return _vista_publica(datos, nombre) if isinstance(datos, dict) else None
 
     # -- escritura ---------------------------------------------------------
     def guardar(self, nombre: str, datos: dict[str, Any]) -> dict[str, Any]:

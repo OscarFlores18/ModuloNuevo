@@ -46,6 +46,7 @@ from ...extraccion.modelo import Comprobante
 from ...services import ejecuciones as ejecuciones_srv
 from ...services import importacion_xubio as importacion_srv
 from ...services import precarga as precarga_srv
+from ...services import libros_propios as libros_propios_srv
 from ..deps import exigir_acceso_clientes, get_clientes, get_credenciales_xubio
 
 router = APIRouter(tags=["web"])
@@ -650,6 +651,28 @@ class PedidoEjecucion(BaseModel):
     pasos: Pasos = Field(default_factory=Pasos)
     carpeta: str = ""
     xubio: CredencialXubio = Field(default_factory=CredencialXubio)
+    # Clientes sin Xubio (MATERIALES SAN FERNANDO): {cliente: {"Compras": id, "Ventas": id}}
+    # con los Libros IVA que se cargaron a mano en /libros-propios.
+    libros: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
+class LibroPropioRequest(BaseModel):
+    nombre: str = Field(min_length=1)
+    contenido: str = Field(min_length=1)  # base64 del Excel o CSV
+
+
+@router.post("/libros-propios")
+def subir_libro_propio(body: LibroPropioRequest) -> dict:
+    """El Libro IVA del sistema del cliente (los que no usan Xubio), para el
+    próximo control. Devuelve el id que va en ``libros`` del pedido."""
+    try:
+        datos = base64.b64decode(body.contenido, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": "No se pudo leer el archivo."}) from exc
+    try:
+        return libros_propios_srv.guardar(body.nombre, datos)
+    except libros_propios_srv.LibroPropioInvalido as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": exc.mensaje}) from exc
 
 
 class Respuesta(BaseModel):

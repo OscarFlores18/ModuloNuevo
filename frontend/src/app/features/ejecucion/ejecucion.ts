@@ -335,6 +335,8 @@ export class EjecucionPantalla {
   /** Se muestra «Subir a Xubio»: control terminado y está el AUX (deshabilitado si no hay partidas o es Empleado). */
   protected puedeSubir(a: Advertencia): boolean {
     const c = this.clientes().find((x) => x.nombre === a.cliente);
+    // Los que no usan Xubio (MATERIALES SAN FERNANDO) cargan los faltantes en su sistema.
+    if (this.ej()?.parametros?.libro_propio?.includes(a.cliente)) return false;
     return a.tipo === 'faltante_en_xubio' && !!a.operacion && !this.activa() && !!c && !!auxDe(c.origen, a.operacion);
   }
 
@@ -810,8 +812,8 @@ export class EjecucionPantalla {
   }
 
   /**
-   * Descarga del navegador, igual que en «Subir a Xubio»: va a Descargas y en la
-   * app de escritorio se ve en el panel de descargas de arriba a la derecha.
+   * Descarga del navegador, igual que en «Subir a Xubio»: en la app de escritorio
+   * pregunta dónde guardarlo; en el navegador va a Descargas.
    */
   protected async descargar(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
     const e = this.ej();

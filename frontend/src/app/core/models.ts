@@ -19,6 +19,15 @@ export interface Cliente {
   faltantes: string[];
   /** Mail del cliente, para «Consultar al cliente» desde la ventana de errores. */
   email?: string;
+  /** No usa Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema se carga a mano. */
+  libro_propio?: boolean;
+}
+
+/** Libro IVA del sistema del cliente, ya cargado en el servidor para el próximo control. */
+export interface LibroPropioSubido {
+  id: string;
+  nombre: string;
+  filas: number;
 }
 
 export interface ClienteEntrada {
@@ -64,6 +73,8 @@ export interface PedidoEjecucion {
   pasos: Record<PasoId, boolean>;
   carpeta: string;
   xubio: { usuario: string; clave: string; recordar: boolean };
+  /** Clientes sin Xubio: {cliente: {Compras: id, Ventas: id}} de /libros-propios. */
+  libros?: Record<string, Record<string, string>>;
 }
 
 export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
@@ -231,6 +242,8 @@ export interface DetalleEjecucion extends ResumenEjecucion {
     pasos: Record<PasoId, boolean>;
     carpeta: string;
     xubio_usuario: string;
+    /** Clientes sin Xubio en este control (su Libro IVA se cargó a mano). */
+    libro_propio?: string[];
   };
   cliente_actual: number;
   preguntar: boolean;

@@ -11,7 +11,7 @@ import {
   rangoDelAnio,
   rangoDelMes,
 } from '../../core/fechas';
-import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, PasoId, ResumenControl, mensajeDeError } from '../../core/models';
+import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, LibroPropioSubido, PasoId, ResumenControl, mensajeDeError } from '../../core/models';
 import { ApiService } from '../../core/services/api.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
@@ -304,6 +304,47 @@ export class NuevoControl {
 
   protected readonly intentado = signal(false);
 
+  // --- Clientes sin Xubio (MATERIALES SAN FERNANDO): Libro IVA cargado a mano ---------
+
+  protected readonly propios = computed(() => this.elegidos().filter((c) => c.libro_propio));
+  /** Xubio hace falta si hay algún cliente que lo use (o ninguno elegido todavía). */
+  protected readonly necesitaXubio = computed(() => !this.elegidos().length || this.elegidos().some((c) => !c.libro_propio));
+  protected readonly opsElegidas = computed(() => {
+    const o = this.valor().operaciones;
+    return (['Ventas', 'Compras'] as const).filter((op) => (op === 'Ventas' ? o?.ventas : o?.compras));
+  });
+  /** Por cliente y operación, el Libro IVA ya cargado en el servidor. */
+  protected readonly libros = signal<Record<string, Partial<Record<'Ventas' | 'Compras', LibroPropioSubido>>>>({});
+  protected readonly subiendoLibro = signal<string | null>(null);
+  protected readonly librosFaltantes = computed(() =>
+    this.propios().flatMap((c) => this.opsElegidas().filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)),
+  );
+
+  protected async cargarLibro(cliente: string, op: 'Ventas' | 'Compras', evento: Event): Promise<void> {
+    const input = evento.target as HTMLInputElement;
+    const archivo = input.files?.[0];
+    input.value = '';
+    if (!archivo) return;
+    this.subiendoLibro.set(`${cliente}/${op}`);
+    try {
+      const subido = await this.api.subirLibroPropio(archivo.name, await base64De(archivo));
+      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [op]: subido } }));
+      this.toast.ok('Libro IVA cargado', `${cliente} · ${op}: ${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`);
+    } catch (e) {
+      void this.alertas.mostrarErrorHumano('No se pudo cargar el Libro IVA', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
+    } finally {
+      this.subiendoLibro.set(null);
+    }
+  }
+
+  protected quitarLibro(cliente: string, op: 'Ventas' | 'Compras'): void {
+    this.libros.update((l) => {
+      const resto = { ...l[cliente] };
+      delete resto[op];
+      return { ...l, [cliente]: resto };
+    });
+  }
+
   /** Lo que falta para poder ejecutar, en pocas palabras (panel de «Ejecutar»). */
   protected readonly faltan = computed(() => {
     this.valor();
@@ -313,7 +354,9 @@ export class NuevoControl {
     if (f.clientes.invalid) p.push({ texto: 'Elegir clientes', seccion: 't-clientes' });
     if (f.periodo.invalid || !this.periodo()) p.push({ texto: 'Completar el período', seccion: 't-parametros' });
     if (f.operaciones.invalid) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
-    if (f.xubio.invalid) p.push({ texto: 'Cuenta de Xubio', seccion: 't-xubio' });
+    this.libros();
+    if (this.librosFaltantes().length) p.push({ texto: 'Libro IVA del sistema', seccion: 't-libros' });
+    if (this.necesitaXubio() && f.xubio.invalid) p.push({ texto: 'Cuenta de Xubio', seccion: 't-xubio' });
     return p;
   });
 
@@ -613,7 +656,10 @@ export class NuevoControl {
     if (!this.perspectiva.canEdit()) return;
     this.intentado.set(true);
     const periodo = this.periodo();
-    if (this.form.invalid || !periodo) {
+    const f = this.form.controls;
+    const incompleto =
+      f.clientes.invalid || f.periodo.invalid || f.operaciones.invalid || (this.necesitaXubio() && f.xubio.invalid) || this.librosFaltantes().length > 0;
+    if (incompleto || !periodo) {
       // Sin ventana: lo que falta está escrito al lado del botón; se lleva a la primera sección.
       this.form.markAllAsTouched();
       const primera = this.faltan()[0];
@@ -654,6 +700,9 @@ export class NuevoControl {
         pasos: TODOS_LOS_PASOS,
         carpeta: '',
         xubio: { usuario: v.xubio.usuario.trim(), clave: v.xubio.clave, recordar: v.xubio.recordar },
+        libros: Object.fromEntries(
+          this.propios().map((c) => [c.nombre, Object.fromEntries(this.opsElegidas().map((op) => [op, this.libros()[c.nombre]?.[op]?.id ?? '']))]),
+        ),
       });
       this.form.controls.xubio.controls.clave.reset('');
       const p = v.periodo;
@@ -675,4 +724,14 @@ export class NuevoControl {
       void this.alertas.mostrarErrorHumano('No se pudo iniciar el control', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
     }
   }
+}
+
+/** El archivo en base64 (sin el prefijo «data:…;base64,»). */
+function base64De(archivo: Blob): Promise<string> {
+  return new Promise((ok, mal) => {
+    const lector = new FileReader();
+    lector.onload = () => ok(String(lector.result).split(',', 2)[1] ?? '');
+    lector.onerror = () => mal(new Error('No se pudo leer el archivo.'));
+    lector.readAsDataURL(archivo);
+  });
 }
