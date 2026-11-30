@@ -1,4 +1,5 @@
 import { Advertencia } from '../../core/models';
+import { sinXubio } from './sin-xubio';
 
 /**
  * Los hallazgos del control traducidos a órdenes: qué hacer, dónde y con
@@ -66,8 +67,28 @@ export function aCorregir(a: Advertencia): number {
 const CLIENTES: Destino ={ texto: 'Ir a Clientes', ruta: '/clientes' };
 const REINTENTAR: Destino = { texto: 'Volver a correr', reintentar: true };
 
-/** La orden de una advertencia. `null` si es informativa (no hay nada que hacer). */
-export function ordenDe(a: Advertencia): { grupo: GrupoTarea; orden: string; destino?: Destino } | null {
+/**
+ * La orden de una advertencia. `null` si es informativa (no hay nada que hacer).
+ * `libroPropio`: el cliente no usa Xubio (MATERIALES): se corrige en su sistema.
+ */
+export function ordenDe(a: Advertencia, libroPropio = false): { grupo: GrupoTarea; orden: string; destino?: Destino } | null {
+  const o = ordenConXubio(a);
+  if (!o || !libroPropio) return o;
+  const n = aCorregir(a);
+  switch (a.tipo) {
+    case 'faltante_en_xubio':
+      // Sin «Subir a Xubio»: se cargan en el sistema del cliente.
+      return { grupo: o.grupo, orden: `Cargá en el sistema del cliente ${n === 1 ? 'el comprobante que falta' : `los ${n} comprobantes que faltan`} en su Libro IVA` };
+    case 'faltante_en_arca':
+      return { ...o, orden: `Preguntale al cliente por ${n === 1 ? 'el comprobante que está' : `los ${n} comprobantes que están`} en su Libro IVA y no en ARCA` };
+    case 'xubio_vacio':
+      return { ...o, orden: 'Revisá el Libro IVA que cargaste (período y operación) y volvé a correrlo' };
+    default:
+      return { ...o, orden: sinXubio(o.orden.replace(/ en Xubio/g, ' en el sistema del cliente')) };
+  }
+}
+
+function ordenConXubio(a: Advertencia): { grupo: GrupoTarea; orden: string; destino?: Destino } | null {
   if (a.gravedad === 'info') return null;
   const n = aCorregir(a);
   switch (a.tipo) {
@@ -111,19 +132,21 @@ export function ordenDe(a: Advertencia): { grupo: GrupoTarea; orden: string; des
   }
 }
 
-export function tareasDe(advertencias: readonly Advertencia[]): Tarea[] {
+export function tareasDe(advertencias: readonly Advertencia[], libroPropio: (cliente: string) => boolean = () => false): Tarea[] {
   const orden: Record<GrupoTarea, number> = { prioridad: 0, primero: 1, xubio: 2, cliente: 3 };
   const tareas: Tarea[] = [];
   for (const a of advertencias) {
-    const o = ordenDe(a);
+    const propio = libroPropio(a.cliente);
+    const o = ordenDe(a, propio);
     if (!o) continue;
+    const porque = sinLoNormal(a.detalle) || a.titulo;
     tareas.push({
       clave: [a.cliente, a.operacion ?? '', a.tipo, a.titulo].join('|'),
       grupo: o.grupo,
       cliente: a.cliente,
       operacion: a.operacion,
       orden: o.orden,
-      porque: sinLoNormal(a.detalle) || a.titulo,
+      porque: propio ? sinXubio(porque) : porque,
       destino: o.destino,
       advertencia: a,
     });

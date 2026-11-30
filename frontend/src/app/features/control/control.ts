@@ -317,24 +317,81 @@ export class NuevoControl {
   protected readonly libros = signal<Record<string, Partial<Record<'Ventas' | 'Compras', LibroPropioSubido>>>>({});
   protected readonly subiendoLibro = signal<string | null>(null);
   protected readonly librosFaltantes = computed(() =>
-    this.propios().flatMap((c) => this.opsElegidas().filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)),
+    this.propios().flatMap((c) =>
+      this.opsElegidas().length
+        ? this.opsElegidas().filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)
+        : [c.nombre],
+    ),
   );
 
-  protected async cargarLibro(cliente: string, op: 'Ventas' | 'Compras', evento: Event): Promise<void> {
+  /** Solo clientes sin Xubio (MATERIALES): el control es ARCA contra el Libro IVA cargado. */
+  protected readonly soloPropios = computed(() => this.elegidos().length > 0 && !this.necesitaXubio());
+  /** Lo que se tomó del nombre del Libro IVA («Período tomado del Libro IVA: …»). */
+  protected readonly periodoDelLibro = signal<string | null>(null);
+
+  /**
+   * `op` es la fila donde se cargó; si es null (todavía sin operación elegida) o el
+   * nombre del archivo dice otra, manda lo que dice el archivo.
+   */
+  protected async cargarLibro(cliente: string, op: 'Ventas' | 'Compras' | null, evento: Event): Promise<void> {
     const input = evento.target as HTMLInputElement;
     const archivo = input.files?.[0];
     input.value = '';
     if (!archivo) return;
-    this.subiendoLibro.set(`${cliente}/${op}`);
+    this.subiendoLibro.set(`${cliente}/${op ?? '*'}`);
     try {
       const subido = await this.api.subirLibroPropio(archivo.name, await base64De(archivo));
-      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [op]: subido } }));
-      this.toast.ok('Libro IVA cargado', `${cliente} · ${op}: ${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`);
+      const destino = subido.operacion ?? op;
+      if (!destino) {
+        void this.alertas.mostrarErrorHumano(
+          'No se sabe si es de Compras o de Ventas',
+          '',
+          `El nombre «${archivo.name}» no dice COMPRAS ni VENTAS: elegí la operación y cargalo en su fila.`,
+        );
+        return;
+      }
+      if (op && subido.operacion && subido.operacion !== op) {
+        this.toast.aviso(`Es el Libro IVA de ${subido.operacion}`, `Lo dice el nombre del archivo: quedó cargado en ${subido.operacion}.`);
+      }
+      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [destino]: subido } }));
+      this.usarDatosDelLibro(cliente, subido);
+      this.toast.ok('Libro IVA cargado', `${cliente} · ${destino}: ${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`);
     } catch (e) {
       void this.alertas.mostrarErrorHumano('No se pudo cargar el Libro IVA', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
     } finally {
       this.subiendoLibro.set(null);
     }
+  }
+
+  /**
+   * El período y la operación salen del nombre del Libro IVA: «…-202611-al 24112026»
+   * es del 01/11/2026 al 24/11/2026. Si cubre el mes entero, queda «Mes completo».
+   */
+  private usarDatosDelLibro(cliente: string, subido: LibroPropioSubido): void {
+    const { periodo, operaciones } = this.form.controls;
+    // Las operaciones: las que tienen Libro IVA cargado para este cliente.
+    const cargados = this.libros()[cliente] ?? {};
+    const ventas = !!cargados.Ventas || subido.operacion === 'Ventas';
+    const compras = !!cargados.Compras || subido.operacion === 'Compras';
+    if (ventas || compras) {
+      operaciones.setValue({ ventas, compras });
+      operaciones.markAsDirty();
+    }
+    if (!subido.desde || !subido.hasta) return;
+    const desde = dmyAIso(subido.desde);
+    const hasta = dmyAIso(subido.hasta);
+    if (!desde || !hasta) return;
+    const finDeMes = aIso(new Date(Number(hasta.slice(0, 4)), Number(hasta.slice(5, 7)), 0));
+    if (desde.endsWith('-01') && desde.slice(0, 7) === hasta.slice(0, 7) && hasta === finDeMes) {
+      periodo.controls.modo.setValue('mes');
+      periodo.controls.mes.setValue(desde.slice(0, 7));
+    } else {
+      periodo.controls.modo.setValue('rango');
+      periodo.controls.desde.setValue(desde);
+      periodo.controls.hasta.setValue(hasta > this.hoyIso ? this.hoyIso : hasta);
+    }
+    periodo.markAsDirty();
+    this.periodoDelLibro.set(`Tomado del Libro IVA: del ${subido.desde} al ${subido.hasta}.`);
   }
 
   protected quitarLibro(cliente: string, op: 'Ventas' | 'Compras'): void {
@@ -724,6 +781,12 @@ export class NuevoControl {
       void this.alertas.mostrarErrorHumano('No se pudo iniciar el control', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
     }
   }
+}
+
+/** «24/11/2026» -> «2026-11-24» (vacío si no es una fecha). */
+function dmyAIso(dmy: string): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dmy.trim());
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
 }
 
 /** El archivo en base64 (sin el prefijo «data:…;base64,»). */

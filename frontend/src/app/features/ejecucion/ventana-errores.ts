@@ -1,4 +1,5 @@
 import Swal from 'sweetalert2';
+import { sinXubio } from './sin-xubio';
 import { formatearCuit } from '../../core/cuit.pipe';
 import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel } from '../../core/models';
 import { claveCambio, claveFila, destildarPorDefecto, elegirParaAplicar, estaIncluida, incluir, paraAplicar } from './seleccion';
@@ -781,6 +782,8 @@ export interface ContextoVentana {
   descargarExcelFaltantes?: (cliente: string, operacion: string | null) => Promise<void>;
   /** «Descargar hallazgos»: baja los avisos en un Excel (del cliente elegido, o de todos). */
   descargarHallazgos?: (cliente: string | null) => Promise<void>;
+  /** Clientes que no usan Xubio (MATERIALES): los textos hablan de su Libro IVA. */
+  libroPropio?: (cliente: string) => boolean;
 }
 
 /**
@@ -986,6 +989,7 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
               'Enviamos detalles de facturas que están en Arca y que fueron cargadas a Xubio; falta cargar las percepciones. Por favor enviarlas en cuanto las tengan.',
               'También aclarar en la factura a qué centro de costo imputamos y, en el caso que fueron abonadas, aclarar de qué forma fueron canceladas.',
             ];
+  if (ctx.libroPropio?.(e.cliente)) pedido.splice(0, pedido.length, ...pedido.map(sinXubio));
   const saludo = saludoInicial(ctx.hoy);
   const cierre = ['Quedamos a la espera, muchas gracias.', saludoFinal(ctx.hoy)];
   const { columnas, datos } = tabla ?? tablaMail((e.comprobantes as FilaConError[]).filter((f) => 'fila' in f && !f.motivo));
@@ -1021,10 +1025,11 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
     .join('\n')
     .trimEnd();
 
-  const asunto =
+  const asuntoBase =
     aviso === 'a_cargar' && e.tipo !== 'total_no_cierra' && e.tipo !== 'faltante_en_arca'
       ? `Comprobantes de ${operacion} para cargar en Xubio · ${ctx.periodo} · ${e.cliente}`
       : `Consulta de comprobantes de ${operacion} · ${ctx.periodo} · ${e.cliente}`;
+  const asunto = ctx.libroPropio?.(e.cliente) ? sinXubio(asuntoBase) : asuntoBase;
   const para = (ctx.emails[e.cliente] ?? '').split(',').map((m) => m.trim()).filter(Boolean).join(',');
   const base = { cuenta: ctx.cuenta, para, asunto };
   const url = urlComposeGmail(base);
@@ -1976,9 +1981,11 @@ export function mostrarVentanaDeErrores(
     )
     .join('');
 
+  // Todos los clientes de la ventana sin Xubio (MATERIALES): se habla de su Libro IVA.
+  const textos = porCliente.size && ctx.libroPropio && [...porCliente.keys()].every(ctx.libroPropio) ? sinXubio : (t: string) => t;
   return Swal.fire({
     title: hayAlgo ? 'Hallazgos del control' : 'Control sin hallazgos',
-    html: `${ESTILOS}
+    html: textos(`${ESTILOS}
       <div class="ve">
         ${
           sub || (hayAlgo && ctx.descargarHallazgos)
@@ -1999,7 +2006,7 @@ export function mostrarVentanaDeErrores(
         ${barra}
         ${vacio}
         ${lista}
-      </div>`,
+      </div>`),
     width: 'min(1080px, 96vw)',
     customClass: { popup: 've-popup' },
     confirmButtonText: 'Cerrar',

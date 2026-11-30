@@ -73,7 +73,20 @@ function estadoDeEtapa(pasos: readonly PasoEjecucion[]): EstadoEtapa {
   return pasos.some((p) => p.estado === 'aviso') ? 'aviso' : 'ok';
 }
 
-export function etapasDe(pasos: readonly PasoEjecucion[]): Etapa[] {
+/**
+ * `libroPropio`: el cliente no usa Xubio (MATERIALES): el bot baja ARCA y la
+ * auditoría lo cruza con el Libro IVA que se cargó. Son dos etapas; el paso que
+ * copia el libro solo se ve si falla (dentro de la auditoría).
+ */
+export function etapasDe(pasos: readonly PasoEjecucion[], libroPropio = false): Etapa[] {
+  if (libroPropio) {
+    const de = (id: PasoId) => pasos.filter((p) => p.id === id || p.id.startsWith(`${id}_`));
+    const libroConError = de('xubio').filter((p) => p.estado === 'error');
+    return [
+      { id: 'arca', titulo: 'ARCA', estado: estadoDeEtapa(de('arca')) },
+      { id: 'auditoria', titulo: 'Auditoría con el Libro IVA', estado: estadoDeEtapa([...libroConError, ...de('auditoria')]) },
+    ];
+  }
   return ETAPAS.map(({ id, titulo }) => ({
     id,
     titulo,
