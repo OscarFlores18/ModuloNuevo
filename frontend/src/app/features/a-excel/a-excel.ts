@@ -467,7 +467,11 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                             </tr>
                             @if (f.estado !== 'ok') { <tr class="cf-nota"><td colspan="4"><p [class]="f.estado">{{ f.motivo }}</p></td></tr> }
                           } @empty {
-                            <tr class="cf-vacio"><td colspan="4">Sin IVA discriminado (factura B, C o tique).</td></tr>
+                            @if (discriminaIva()) {
+                              <tr class="cf-nota"><td colspan="4"><p class="aviso">Una {{ l.encabezado['tipo'] }} discrimina el IVA: agregá la alícuota con su importe.</p></td></tr>
+                            } @else {
+                              <tr class="cf-vacio"><td colspan="4">Sin IVA discriminado (factura B, C o tique).</td></tr>
+                            }
                           }
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarAlicuota()" [disabled]="!puedeAgregarAlicuota()">+ Agregar alícuota</button></td></tr>
                         </tbody>
@@ -749,6 +753,8 @@ export class PasarAExcel implements OnDestroy {
   });
   protected readonly hayErrores = computed(() => this.aMirar().some((v) => v.nivel === 'error'));
   protected readonly puedeAgregarAlicuota = computed(() => alicuotaLibre(this.actual()?.iva_alicuotas ?? []) !== null);
+  /** FC A, NC A, ND A (y M): siempre discriminan IVA; si no se leyó, se pide cargarlo. */
+  protected readonly discriminaIva = computed(() => / [AM]$/.test((this.actual()?.encabezado['tipo'] ?? '').trim()));
   protected readonly nombreAlicuota = nombreAlicuota;
 
   protected readonly errores = (l: LecturaExcel) => contar(l, 'error');

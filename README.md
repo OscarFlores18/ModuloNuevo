@@ -146,7 +146,7 @@ Queda en <http://localhost:4210> y consume la API de `http://localhost:8000/api`
 | `MODULONUEVO_PAUSA_S` | `3` | pausa entre clientes (para cancelar o seguir) |
 | `MODULONUEVO_ARCA_PING_MIN` | `9` | cada cuántos minutos se consulta ARCA para no perder la sesión |
 | `MODULONUEVO_ARCA_RENOVAR_MIN` | `50` | a los cuántos minutos se renueva el login de ARCA |
-| `MODULONUEVO_HEADLESS` | `1` | los bots corren sin ventana; `0` muestra Chrome («Cargar en Xubio» siempre lo muestra) |
+| `MODULONUEVO_HEADLESS` | `0` | los bots muestran la ventana de Chrome con su recorrido; `1` los corre ocultos (servidores). «Cargar en Xubio» siempre la muestra |
 | `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
 | `MODULONUEVO_ESPERA_S` | `30` | cuánto esperan los bots a que ARCA o Xubio carguen una página o abran una pestaña (las descargas, hasta 90 s) |
 | `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío usa el que instala Playwright |
