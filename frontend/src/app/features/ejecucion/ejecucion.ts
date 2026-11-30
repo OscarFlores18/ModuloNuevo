@@ -12,6 +12,7 @@ import { Alerta } from '../../core/ui/alerta';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Ayuda } from '../../core/ui/ayuda';
 import { ToastService } from '../../core/ui/toast';
+import { VistaArchivo, VistaDeArchivo } from '../../core/ui/vista-archivo';
 import {
   ContextoVentana,
   FaltantesDelExcel,
@@ -30,7 +31,7 @@ import {
   registroDeHallazgos,
 } from './ventana-errores';
 import { CorreccionElegida, elegirParaAplicar, estaIncluida, excluidasDe, guardarPrecarga, incluir, paraAplicar } from './seleccion';
-import { GRUPOS, Tarea, guardarHechas, leerHechas, tareasDe } from './tareas';
+import { GRUPOS, Tarea, tareasDe } from './tareas';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { ETIQUETA_ARCHIVO, Etapa, EstadoEtapa, INSIGNIA_CLIENTE, INSIGNIA_EJECUCION, Insignia, TEXTO_ETAPA, avanceDe, etapasDe } from './ejecucion.reglas';
 
@@ -58,6 +59,8 @@ interface ClienteVista {
   pendientes: number;
   carpeta: string;
   archivos: ArchivoGenerado[];
+  /** Los archivos en bloques: Excel, CSV y el resto (cada uno con su título). */
+  gruposArchivos: GrupoArchivos[];
   origen: ClienteEjecucion;
 }
 
@@ -83,7 +86,7 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, Ayuda],
+  imports: [RouterLink, Alerta, Ayuda, VistaArchivo],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -146,7 +149,7 @@ export class EjecucionPantalla {
     const solo = this.filtroCliente();
     return solo ? this.tareas().filter((t) => t.cliente === solo) : this.tareas();
   });
-  protected readonly pendientesVista = computed(() => this.tareasVista().filter((t) => !this.estaHecha(t)).length);
+  protected readonly pendientesVista = computed(() => this.tareasVista().length);
 
   /** Terminado y con algo para hacer o ya corregido: hay pestañas. */
   protected readonly hayTareas = computed(() => !this.activa() && (this.tareas().length > 0 || this.corregidos().length > 0));
@@ -160,7 +163,7 @@ export class EjecucionPantalla {
   }
 
   protected pendientesDe(cliente: string): number {
-    return this.tareas().filter((t) => t.cliente === cliente && !this.estaHecha(t)).length;
+    return this.tareas().filter((t) => t.cliente === cliente).length;
   }
 
   /** El cliente que se está procesando ahora (mientras corre). */
@@ -204,24 +207,21 @@ export class EjecucionPantalla {
 
   /** Los hallazgos y, si la hoja del Excel tiene faltantes sin hallazgo, uno armado desde la hoja. */
   protected readonly tareas = computed(() => (this.activa() ? [] : tareasDe([...(this.ej()?.advertencias ?? []), ...this.faltantesSoloEnHoja()])));
-  /** Tildadas por el usuario (se guardan en este navegador, por control). */
-  protected readonly hechas = signal<ReadonlySet<string>>(new Set());
-  protected readonly pendientes = computed(() => this.tareas().filter((t) => !this.estaHecha(t)).length);
+  /** Las tareas no se tildan a mano: desaparecen cuando el control vuelve a correr y ya no aparecen. */
+  protected readonly pendientes = computed(() => this.tareas().length);
   protected readonly gruposTareas = computed(() => {
     const visibles = this.tareasVista();
-    return GRUPOS.map((g) => ({ ...g, tareas: visibles.filter((t) => t.grupo === g.id) })).filter((g) => g.tareas.length);
+    let desde = 0;
+    return GRUPOS.map((g) => ({ ...g, tareas: visibles.filter((t) => t.grupo === g.id) }))
+      .filter((g) => g.tareas.length)
+      .map((g) => {
+        const conNumero = { ...g, desde };  // el número de orden sigue de un grupo al otro
+        desde += g.tareas.length;
+        return conNumero;
+      });
   });
   /** Para el filtro: los clientes que tienen tareas. */
   protected readonly clientesConTareas = computed(() => [...new Set(this.tareas().map((t) => t.cliente))]);
-
-  /**
-   * Hecha a mano (tilde). Las correcciones (letra, tipo, importe, CUIT) no: su checkbox
-   * las elige para «Aplicar cambios» y desaparecen recién cuando el re-chequeo las da por buenas.
-   * Si preferís corregirlas a mano en Xubio, se hacen como cualquier otra tarea.
-   */
-  protected estaHecha(t: Tarea): boolean {
-    return !this.cambiosDe(t.advertencia).length && this.hechas().has(t.clave);
-  }
 
   // --- Aplicar cambios: solo si se pide (elegir con checkbox, corregir con el botón) --
 
@@ -311,16 +311,6 @@ export class EjecucionPantalla {
     alAplicar: () => void this.aplicarCambios(),
   };
 
-  protected alternarHecha(t: Tarea): void {
-    const id = this.ej()?.id;
-    if (!id) return;
-    const nuevas = new Set(this.hechas());
-    if (nuevas.has(t.clave)) nuevas.delete(t.clave);
-    else nuevas.add(t.clave);
-    this.hechas.set(nuevas);
-    guardarHechas(id, nuevas);
-  }
-
   /** El destino del botón de la tarea; el empleado no ve los que arman un control nuevo. */
   protected destinoVisible(t: Tarea): Tarea['destino'] {
     const d = t.destino;
@@ -345,6 +335,8 @@ export class EjecucionPantalla {
   /** Se muestra «Subir a Xubio»: control terminado y está el AUX (deshabilitado si no hay partidas o es Empleado). */
   protected puedeSubir(a: Advertencia): boolean {
     const c = this.clientes().find((x) => x.nombre === a.cliente);
+    // Los que no usan Xubio (MATERIALES SAN FERNANDO) cargan los faltantes en su sistema.
+    if (this.ej()?.parametros?.libro_propio?.includes(a.cliente)) return false;
     return a.tipo === 'faltante_en_xubio' && !!a.operacion && !this.activa() && !!c && !!auxDe(c.origen, a.operacion);
   }
 
@@ -562,6 +554,7 @@ export class EjecucionPantalla {
         pendientes: this.pendientesDe(c.nombre),
         carpeta: c.carpeta,
         archivos,
+        gruposArchivos: agruparArchivos(archivos),
         origen: c,
       };
     }),
@@ -726,12 +719,6 @@ export class EjecucionPantalla {
       });
     });
 
-    // Las tildes de cada control se recuperan al abrirlo.
-    effect(() => {
-      const id = this.ej()?.id;
-      untracked(() => this.hechas.set(id ? leerHechas(id) : new Set()));
-    });
-
     // Las liquidaciones bancarias (ya están en Xubio en el extracto) arrancan destildadas.
     effect(() => {
       const e = this.ej();
@@ -795,9 +782,38 @@ export class EjecucionPantalla {
     });
   }
 
+  /** El ojo: el archivo como tabla, sin descargar nada. */
+  protected readonly vistaAbierta = signal(false);
+  protected readonly vistaNombre = signal('');
+  protected readonly vistaDatos = signal<VistaDeArchivo | null>(null);
+  protected readonly vistaCargando = signal(false);
+
+  protected async ver(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
+    const e = this.ej();
+    if (!e) return;
+    this.vistaNombre.set(archivo.nombre);
+    this.vistaDatos.set(null);
+    this.vistaCargando.set(true);
+    this.vistaAbierta.set(true);
+    try {
+      const v = await this.api.vistaArchivo(e.id, c.indice, archivo.nombre);
+      // Si mientras tanto se abrió otro, este ya no va.
+      if (this.vistaNombre() === archivo.nombre) this.vistaDatos.set(v);
+    } catch (err) {
+      this.vistaAbierta.set(false);
+      this.toast.error('No se pudo ver el archivo', mensajeDeError(err, `No se pudo abrir «${archivo.nombre}».`));
+    } finally {
+      this.vistaCargando.set(false);
+    }
+  }
+
+  protected sePuedeVer(nombre: string): boolean {
+    return /\.(xlsx|xlsm|xls|csv|txt)$/i.test(nombre);
+  }
+
   /**
-   * Descarga del navegador, igual que en «Subir a Xubio»: va a Descargas y en la
-   * app de escritorio se ve en el panel de descargas de arriba a la derecha.
+   * Descarga del navegador, igual que en «Subir a Xubio»: en la app de escritorio
+   * pregunta dónde guardarlo; en el navegador va a Descargas.
    */
   protected async descargar(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
     const e = this.ej();
@@ -904,6 +920,22 @@ function correccionesHechas(c: Corregido | undefined): CorreccionElegida[] {
 }
 
 /** Primero el AUX (el que se abre para revisar) y después lo que bajaron ARCA y Xubio. */
+export interface GrupoArchivos {
+  titulo: string;
+  archivos: ArchivoGenerado[];
+}
+
+/** Excel y CSV por separado: en una lista sola se mezclaban los de ARCA. */
+export function agruparArchivos(archivos: ArchivoGenerado[]): GrupoArchivos[] {
+  const grupos: GrupoArchivos[] = [
+    { titulo: 'Excel', archivos: archivos.filter((a) => /\.(xlsx|xlsm|xls)$/i.test(a.nombre)) },
+    { titulo: 'CSV', archivos: archivos.filter((a) => /\.(csv|txt)$/i.test(a.nombre)) },
+  ];
+  const vistos = new Set(grupos.flatMap((g) => g.archivos));
+  grupos.push({ titulo: 'Otros', archivos: archivos.filter((a) => !vistos.has(a)) });
+  return grupos.filter((g) => g.archivos.length);
+}
+
 function ordenarArchivos(archivos: ArchivoGenerado[]): ArchivoGenerado[] {
   return [...archivos].sort((a, b) => (ORDEN_ARCHIVO[a.tipo] ?? 9) - (ORDEN_ARCHIVO[b.tipo] ?? 9) || a.nombre.localeCompare(b.nombre, 'es'));
 }

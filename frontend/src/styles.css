@@ -288,6 +288,9 @@ input[type='checkbox'] {
   flex-direction: column;
   gap: 16px;
   background: #ffffff;
+  /* Lo absoluto de adentro (los .sr-only de las tablas) se ubica acá y no contra la ventana:
+     si no, estiraba la página y quedaba un espacio vacío al final. */
+  position: relative;
 }
 
 /* La pantalla de cada ruta apila sus bloques (avisos, tarjetas, paneles) con aire entre sí. */
@@ -535,6 +538,30 @@ input[type='checkbox'] {
   background: rgba(37, 99, 235, 0.07);
   box-shadow: inset 3px 0 0 var(--color-acento);
   cursor: default;
+}
+
+.nc-destacado,
+.nc-destacado.mf-item-elegido {
+  background: #fefce8;
+  box-shadow: inset 3px 0 0 #fcd34d;
+}
+
+.nc-destacado:hover {
+  background: #fef9c3;
+}
+
+.nc-libro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-borde);
+  border-radius: 8px;
+}
+
+.nc-libro-ok {
+  border-style: solid;
+  background: var(--color-panel-alt);
 }
 
 .mf-icono-btn {
@@ -1610,6 +1637,26 @@ details[open] > summary .ej-chevron {
   padding: 8px 12px;
 }
 
+.ej-archivos-grupo {
+  margin: 0;
+  padding: 10px 12px 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-tenue);
+  border-top: 1px solid var(--color-borde);
+}
+
+.ej-archivos-grupo:first-of-type {
+  border-top: 0;
+}
+
+.ej-archivos-grupo span {
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 .ej-archivos li + li {
   border-top: 1px solid var(--color-borde);
 }
@@ -2348,14 +2395,6 @@ details[open] > summary .ej-chevron {
 
 /* --- Qué hay que hacer (pantalla del control) ------------------------------------ */
 
-.tr-panel {
-  border-left: 4px solid var(--color-aviso);
-}
-
-.tr-panel-listo {
-  border-left-color: var(--color-ok);
-}
-
 .tr-cab {
   display: flex;
   flex-wrap: wrap;
@@ -2363,23 +2402,26 @@ details[open] > summary .ej-chevron {
   gap: 12px 16px;
 }
 
-.tr-avance {
-  width: 160px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--color-borde);
-  overflow: hidden;
-}
-
-.tr-avance > div {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-ok);
-  transition: width 0.25s;
-}
-
 .tr-grupo {
-  margin-top: 16px;
+  margin-top: 12px;
+}
+
+/* El número de orden de cada tarea: discreto, sin color de alarma. */
+.tr-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-panel-alt);
+  border: 1px solid var(--color-borde);
+  color: var(--color-tenue);
+  font-size: 0.75rem;
+  font-weight: 700;
+  vertical-align: 1px;
 }
 
 .mf-panel .tr-grupo-titulo {
@@ -2460,6 +2502,9 @@ details[open] > summary .ej-chevron {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+label.tr-texto {
   cursor: pointer;
 }
 
@@ -2484,14 +2529,6 @@ details[open] > summary .ej-chevron {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.tr-hecha {
-  opacity: 0.55;
-}
-
-.tr-hecha .tr-orden {
-  text-decoration: line-through;
 }
 
 /* Aplicar cambios: elegido (todavía no hecho), en curso y confirmado por el servidor */
@@ -2576,10 +2613,6 @@ details[open] > summary .ej-chevron {
     width: 100%;
     justify-content: flex-start;
     padding-left: 32px;
-  }
-
-  .tr-avance {
-    width: 100%;
   }
 }
 
@@ -2757,10 +2790,6 @@ details[open] > summary .ej-chevron {
   background: #2563eb;
 }
 
-.tr-grupo[data-grupo='prioridad'] .tr-tarea {
-  border-left: 3px solid #2563eb;
-}
-
 /* --- Qué hay que hacer: las tareas no aprietan el texto contra los botones ---- */
 
 .tr-tarea {
@@ -2792,7 +2821,6 @@ details[open] > summary .ej-chevron {
 }
 
 .tr-falt-tabla {
-  margin-left: 32px;
   border: 1px solid var(--color-borde);
   border-radius: 8px;
   overflow: hidden;
@@ -3291,7 +3319,7 @@ app-clientes > section:has(#t-candado) {
 }
 
 app-clientes #t-candado {
-  font-size: 1.3rem;
+  font-size: 1.125rem; /* como los títulos de sección: el de la pantalla es el más grande */
   font-weight: 700;
 }
 
@@ -3328,4 +3356,14 @@ input::-ms-clear {
   letter-spacing: 0;
   vertical-align: middle;
   color: rgb(255 255 255 / 85%);
+}
+
+/* --- Título de cada pantalla (app-encabezado): el texto más grande de la página,
+   por encima de los títulos de sus secciones (17px). Igual en todas las pantallas. */
+h2.mf-titulo-pantalla {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--color-texto);
 }

@@ -14,10 +14,13 @@ from typing import Literal
 
 import base64
 import binascii
+import io
 import re
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -45,6 +48,7 @@ from ...extraccion.modelo import Comprobante
 from ...services import ejecuciones as ejecuciones_srv
 from ...services import importacion_xubio as importacion_srv
 from ...services import precarga as precarga_srv
+from ...services import libros_propios as libros_propios_srv
 from ..deps import exigir_acceso_clientes, get_clientes, get_credenciales_xubio
 
 router = APIRouter(tags=["web"])
@@ -410,6 +414,8 @@ def extraer_comprobantes(body: ExtraerRequest, clientes: ClientesRepository = De
 
 class LeerAExcelRequest(BaseModel):
     archivos: list[ArchivoComprobantes] = Field(min_length=1, max_length=20)
+    # Para probar un motor solo con las imágenes (si no, OCR_MODE / FORCE_TESSERACT).
+    motor: Literal["auto", "gemini", "paddle", "tesseract"] | None = None
 
 
 @router.post("/a-excel/leer")
@@ -428,7 +434,7 @@ def leer_a_excel(body: LeerAExcelRequest) -> dict:
             lecturas.append({"archivo": nombre, "error": f"«{nombre}» es demasiado grande (más de 25 MB)."})
             continue
         try:
-            lecturas.append(a_excel.leer(nombre, datos).model_dump())
+            lecturas.append(a_excel.leer(nombre, datos, body.motor).model_dump())
         except ValueError as exc:
             lecturas.append({"archivo": nombre, "error": str(exc)})
         except Exception as exc:  # que un archivo raro no corte los demás
@@ -463,6 +469,79 @@ def generar_a_excel(body: GenerarAExcelRequest) -> dict:
     }
 
 
+class XubioAExcelRequest(LecturaRequest):
+    operacion: Literal["Compras", "Ventas"]
+    empresa: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/a-excel/xubio/preparar")
+def preparar_xubio_a_excel(body: XubioAExcelRequest) -> dict:
+    """El .zip para «Importar desde Mis Comprobantes (ARCA)» de Xubio. Solo lo arma:
+    no abre Xubio (eso lo hace /convertir-aux/xubio con este .zip)."""
+    from ...extraccion.conversor import xubio
+
+    r = xubio.preparar(body.lectura, body.operacion, body.empresa)
+    zip_ = r["zip"]
+    return {
+        "listo": r["listo"],
+        "avisos": r["avisos"],
+        "fila": r["fila"],
+        "zip": {"nombre": zip_["nombre"], "contenido": base64.b64encode(zip_["contenido"]).decode("ascii")} if zip_ else None,
+    }
+
+
+@router.get("/a-excel/xubio/productos")
+def productos_xubio(cliente: str) -> dict:
+    """Los productos de Xubio de la empresa (Compras y Ventas) que ya se trajeron."""
+    from ...services import productos_xubio as productos_srv
+
+    return productos_srv.guardados(cliente)
+
+
+class ClienteXubioRequest(BaseModel):
+    cliente: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/a-excel/xubio/productos")
+def traer_productos_xubio(
+    body: ClienteXubioRequest,
+    clientes: ClientesRepository = Depends(get_clientes),
+    creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
+) -> dict:
+    """Abre Xubio en la empresa y trae sus listas de Producto/Servicio."""
+    from ...services import productos_xubio as productos_srv
+
+    try:
+        return productos_srv.traer(body.cliente, clientes, creds)
+    except importacion_srv.ErrorImportacion as exc:
+        raise HTTPException(status_code=exc.status, detail={"mensaje": exc.mensaje}) from exc
+
+
+class SubirExcelXubioRequest(BaseModel):
+    cliente: str = Field(min_length=1, max_length=200)
+    operacion: Literal["Compras", "Ventas"]
+    nombre: str = Field(default="", max_length=260)
+    contenido: str = Field(min_length=1)  # base64 del .xls que devolvió /a-excel/generar
+
+
+@router.post("/a-excel/xubio/subir")
+def subir_excel_a_xubio(
+    body: SubirExcelXubioRequest,
+    clientes: ClientesRepository = Depends(get_clientes),
+    creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
+) -> dict:
+    """Carga el .xls en Compras o Ventas > Acciones > Importar > Desde Excel y
+    aprieta «Importar». La persona confirma antes, en la app."""
+    try:
+        datos = base64.b64decode(body.contenido, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": "No se pudo leer el Excel."}) from exc
+    try:
+        return importacion_srv.subir_excel(body.cliente, body.operacion, body.nombre, datos, clientes, creds)
+    except importacion_srv.ErrorImportacion as exc:
+        raise HTTPException(status_code=exc.status, detail={"mensaje": exc.mensaje}) from exc
+
+
 class PrepararRequest(BaseModel):
     comprobantes: list[Comprobante] = Field(min_length=1, max_length=5000)
 
@@ -477,6 +556,9 @@ class CargarEnXubioRequest(BaseModel):
     cliente: str = Field(min_length=1)
     operacion: str
     zip: str  # base64 del .zip que devolvió /convertir-aux o /comprobantes/preparar
+    # True: es el .zip que exportó ARCA en el control (csv-xubio): va sin tocar, con `nombre`.
+    original: bool = False
+    nombre: str | None = Field(default=None, max_length=300)
 
 
 @router.post("/convertir-aux/xubio")
@@ -492,6 +574,8 @@ def cargar_en_xubio(
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=422, detail={"mensaje": "No se pudo leer el .zip."}) from exc
     try:
+        if body.original:
+            return importacion_srv.subir_original(body.cliente, body.operacion, body.nombre or "", datos, clientes, creds)
         return importacion_srv.preparar(body.cliente, body.operacion, datos, clientes, creds)
     except importacion_srv.ErrorImportacion as exc:
         raise HTTPException(status_code=exc.status, detail={"mensaje": exc.mensaje}) from exc
@@ -574,6 +658,28 @@ class PedidoEjecucion(BaseModel):
     pasos: Pasos = Field(default_factory=Pasos)
     carpeta: str = ""
     xubio: CredencialXubio = Field(default_factory=CredencialXubio)
+    # Clientes sin Xubio (MATERIALES SAN FERNANDO): {cliente: {"Compras": id, "Ventas": id}}
+    # con los Libros IVA que se cargaron a mano en /libros-propios.
+    libros: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
+class LibroPropioRequest(BaseModel):
+    nombre: str = Field(min_length=1)
+    contenido: str = Field(min_length=1)  # base64 del Excel o CSV
+
+
+@router.post("/libros-propios")
+def subir_libro_propio(body: LibroPropioRequest) -> dict:
+    """El Libro IVA del sistema del cliente (los que no usan Xubio), para el
+    próximo control. Devuelve el id que va en ``libros`` del pedido."""
+    try:
+        datos = base64.b64decode(body.contenido, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": "No se pudo leer el archivo."}) from exc
+    try:
+        return libros_propios_srv.guardar(body.nombre, datos)
+    except libros_propios_srv.LibroPropioInvalido as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": exc.mensaje}) from exc
 
 
 class Respuesta(BaseModel):
@@ -661,6 +767,22 @@ def descargar_archivo_ejecucion(
     return FileResponse(archivo, filename=archivo.name)
 
 
+@router.get("/ejecuciones/{ejecucion_id}/clientes/{indice}/archivos/{nombre}/vista")
+def ver_archivo_ejecucion(ejecucion_id: str, indice: int, nombre: str) -> dict:
+    """El archivo como tabla (hojas y filas), para mirarlo sin descargarlo."""
+    from ...core import vista_archivo
+
+    try:
+        ej = ejecuciones_srv.obtener(ejecucion_id)
+        archivo = ejecuciones_srv.ruta_archivo(ej, indice, nombre)
+    except ejecuciones_srv.ErrorEjecucion as exc:
+        raise _http_error(exc) from exc
+    try:
+        return vista_archivo.vista(archivo)
+    except vista_archivo.SinVista as exc:
+        raise HTTPException(status_code=415, detail={"mensaje": str(exc)}) from exc
+
+
 _AUX_CONTROL = re.compile(r"^AUX - Control de facturas (Ventas|Compras)\b.*\.xlsx?$", re.IGNORECASE)
 
 
@@ -733,6 +855,61 @@ def faltantes_excel_ejecucion(ejecucion_id: str, indice: int, operacion: str | N
     cliente = ej.clientes[indice].nombre
     nombre = f"{PREFIJO_CSV} - {cliente}" + (f" - {periodo}" if periodo else "") + ".xlsx"
     return {"nombre": nombre, "contenido": base64.b64encode(excel_de(tablas)).decode("ascii")}
+
+
+class CsvXubioRequest(BaseModel):
+    operacion: Literal["Ventas", "Compras"]
+    # Ya no se usa: va el archivo de ARCA entero (queda por compatibilidad).
+    excluir: list[str] = Field(default_factory=list, max_length=5000)
+
+
+@router.post("/ejecuciones/{ejecucion_id}/clientes/{indice}/csv-xubio")
+def csv_xubio_ejecucion(ejecucion_id: str, indice: int, body: CsvXubioRequest) -> dict:
+    """«Subir a Xubio» desde un control: el .zip que exportó ARCA con «CSV» en ese
+    control, tal cual (Xubio no acepta un archivo armado por la app). Devuelve un
+    ResultadoConversion, como /convertir-aux, con ``zips[op].original = True``."""
+    from ...auditor.csv_arca import filas_de_tabla
+
+    op = body.operacion
+    try:
+        ej = ejecuciones_srv.obtener(ejecucion_id)
+        if not 0 <= indice < len(ej.clientes):
+            raise ejecuciones_srv.ErrorEjecucion("Ese cliente no es de esta ejecución.", 404)
+        aux = _aux_activos([a["nombre"] for a in ej.clientes[indice].archivos]).get(op)
+        rutas = ejecuciones_srv.originales_arca_de(ej, indice, op)
+    except ejecuciones_srv.ErrorEjecucion as exc:
+        raise _http_error(exc) from exc
+
+    cliente = ej.clientes[indice].nombre
+    periodo = datos_del_nombre(aux)[1] if aux else None
+    item: dict = {"cliente": cliente, "periodo": periodo, "archivos": [r.name for r in rutas], "partidas": {}, "filas": {}, "zips": {}, "excel": None, "avisos": [], "error": None}
+    if len(rutas) > 1:
+        item["error"] = (
+            f"ARCA entregó el CSV de {op} en {len(rutas)} partes (el período se pidió en tramos). "
+            "Subilas a Xubio a mano desde la carpeta del control: " + ", ".join(r.name for r in rutas)
+        )
+        return {"resultados": [item]}
+    ruta = rutas[0]
+    try:
+        contenido = ruta.read_bytes()
+        nombre = importacion_srv.nombre_original(ruta.name, contenido)
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            (csv_adentro,) = [n for n in z.namelist() if n.lower().endswith(".csv")]
+            comprobantes = sum(1 for linea in z.read(csv_adentro).splitlines()[1:] if linea.strip())
+    except (importacion_srv.ErrorImportacion, zipfile.BadZipFile, ValueError, OSError) as exc:
+        item["error"] = f"No se pudo leer el archivo de ARCA «{ruta.name}»: {getattr(exc, 'mensaje', exc)}"
+        return {"resultados": [item]}
+
+    item["partidas"][op] = comprobantes
+    item["zips"][op] = {"nombre": nombre, "contenido": base64.b64encode(contenido).decode("ascii"), "original": True}
+    if aux:
+        tabla = leer_faltantes_de_control(ejecuciones_srv.ruta_archivo(ej, indice, aux), op)
+        item["filas"][op] = filas_de_tabla(tabla, op)
+        item["avisos"].append(
+            f"{op}: va el archivo de ARCA completo, sin tocar: {comprobantes} comprobante(s) del período "
+            f"({len(tabla)} no están en el Libro IVA)."
+        )
+    return {"resultados": [item]}
 
 
 class BloqueHallazgo(BaseModel):

@@ -35,10 +35,12 @@ from pathlib import Path
 from ..auditor import procesar_cruce
 from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from ..bots.sesiones import GestorSesiones
 from ..core import config
 from ..core.errors import (
     ArchivoEnUso,
+    ArchivoNoEncontrado,
     BotError,
     Cancelado,
     ConfigInvalida,
@@ -56,6 +58,7 @@ from ..core.logging import get_logger
 from ..core.saneo import sanear
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from .credenciales import ServicioCredenciales
+from . import libros_propios
 
 # Controles que se recuerdan (en memoria y en DATA_DIR/ejecuciones/<id>.json).
 MAX_HISTORIAL = 100
@@ -428,13 +431,17 @@ def activa() -> Ejecucion | None:
     return None
 
 
-def _pasos_para(p: dict) -> list[Paso]:
+def _pasos_para(p: dict, libro_propio: bool = False) -> list[Paso]:
     ops = [("ventas", "Ventas"), ("compras", "Compras")]
     pasos: list[Paso] = []
     if p["pasos"]["arca"]:
         pasos += [Paso(f"arca_{o}", f"ARCA · {e}") for o, e in ops if p[o]]
-    if p["pasos"]["xubio"]:
-        pasos.append(Paso("xubio", "Xubio · " + " y ".join(e for o, e in ops if p[o])))
+    elegidas = " y ".join(e for o, e in ops if p[o])
+    if libro_propio and (p["pasos"]["xubio"] or p["pasos"]["auditoria"]):
+        # Sin Xubio: el paso «xubio» trae el Libro IVA que se cargó a mano.
+        pasos.append(Paso("xubio", "Libro IVA del sistema · " + elegidas))
+    elif p["pasos"]["xubio"] and not libro_propio:
+        pasos.append(Paso("xubio", "Xubio · " + elegidas))
     if p["pasos"]["auditoria"]:
         pasos += [Paso(f"auditoria_{o}", f"Auditoría · {e}") for o, e in ops if p[o]]
     return pasos
@@ -521,9 +528,30 @@ def iniciar(
             f"La carpeta «{carpeta}» no existe en la computadora del servidor.", 422
         )
 
+    # Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA lo cargan a mano.
+    propios = [n for n in nombres if config_clientes[n].get("libro_propio")]
+    libros: dict[str, dict[str, str]] = {}
+    if propios and (pasos["xubio"] or pasos["auditoria"]):
+        pedidos = pedido.get("libros") or {}
+        for nombre in propios:
+            for op, elegida in (("Ventas", ventas), ("Compras", compras)):
+                if not elegida:
+                    continue
+                ident = str((pedidos.get(nombre) or {}).get(op) or "")
+                if not ident:
+                    raise ErrorEjecucion(
+                        f"{nombre} no usa Xubio: cargá su Libro IVA de {op} (el Excel de su sistema) antes de empezar.",
+                        422,
+                    )
+                if libros_propios.ruta(ident) is None:
+                    raise ErrorEjecucion(
+                        f"El Libro IVA de {op} que se cargó para {nombre} ya no está: volvé a cargarlo.", 422
+                    )
+                libros.setdefault(nombre, {})[op] = ident
+
     servicio = ServicioCredenciales(clientes_repo, credenciales_repo)
     xubio_usuario = xubio_clave = ""
-    if pasos["xubio"]:
+    if pasos["xubio"] and any(n not in propios for n in nombres):
         x = pedido.get("xubio") or {}
         try:
             credenciales_xubio = servicio.xubio(
@@ -546,12 +574,14 @@ def iniciar(
         "pasos": pasos,
         "carpeta": str(carpeta),
         "xubio_usuario": xubio_usuario,
+        "libro_propio": propios,
+        "libros": libros,
     }
     ej = Ejecucion(
         id=uuid.uuid4().hex[:12],
         usuario=usuario,
         parametros=parametros,
-        clientes=[ClienteEnCurso(n, _pasos_para(parametros)) for n in nombres],
+        clientes=[ClienteEnCurso(n, _pasos_para(parametros, n in propios)) for n in nombres],
     )
     for ajuste in ajustes_fecha:
         ej.registrar(f"[AVISO] {ajuste}", "aviso")
@@ -602,7 +632,7 @@ def cancelar(ej: Ejecucion) -> None:
 
 
 def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
-    """Los Excel/CSV de la carpeta. Con `desde_ts`, solo los escritos desde ese
+    """Los Excel/CSV de la carpeta (y el .zip con el CSV que exporta ARCA). Con `desde_ts`, solo los escritos desde ese
     momento: la carpeta <Cliente>/<mmaaaa> la comparten todos los controles de ese
     mes, y sin el filtro se mezclaban archivos de otros controles (otras fechas,
     o Compras en un control de solo Ventas)."""
@@ -610,7 +640,7 @@ def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
         return []
     archivos = []
     for a in sorted(carpeta.iterdir(), key=lambda x: x.name.casefold()):
-        if a.is_file() and a.suffix.lower() in (".xlsx", ".xls", ".csv") and not a.name.startswith("~$"):
+        if a.is_file() and a.suffix.lower() in (".xlsx", ".xls", ".csv", ".zip") and not a.name.startswith("~$"):
             st = a.stat()
             if desde_ts is not None and st.st_mtime < desde_ts - 1:
                 continue
@@ -846,6 +876,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             inicio_cliente = inicios.setdefault(indice, time.time())
 
             servicio_arca = None
+            # Libros de Xubio («Ventas»/«Compras») que no se pudieron bajar.
+            xubio_fallidos: set[str] = set()
 
             def hacer_arca(sesion, tipo, _cuit_repres=cuit_repres, _cli=cli.nombre):
                 nonlocal servicio_arca
@@ -869,9 +901,13 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             _cli,
                             str(carpeta),
                             bajar_excel=True,
-                            bajar_csv=False,
+                            # El CSV de ARCA es el que se sube a Xubio («Subir a
+                            # Xubio» deja solo las filas faltantes, sin reescribirlas).
+                            bajar_csv=True,
                         )
-                    except (SesionVencida, FiltroNoDisponible) as exc:
+                    except (SesionVencida, FiltroNoDisponible, PlaywrightTimeout) as exc:
+                        # PlaywrightTimeout: ARCA lento (no abrió la pestaña o no
+                        # respondió un clic): se reabre Mis Comprobantes como con el filtro.
                         if intento == 2:
                             raise
                         try:
@@ -887,9 +923,11 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             sesion.renovar()
                         else:
                             ej.registrar(
-                                "      [AVISO]: ARCA quedó en una pantalla sin filtro de fechas. "
+                                "      [AVISO]: ARCA está tardando en responder. "
                                 "Se vuelve a abrir Mis Comprobantes y se reintenta..."
                             )
+                            # Un respiro: con ARCA lento, reabrir al instante vuelve a fallar.
+                            time.sleep(config.ARCA_ESPERA_REINTENTO_S)
                 return None
 
             def correr_pasos_arca(gestor, _pasos=[x for x in cli.pasos if x.id.startswith("arca_") and toca(x)]):
@@ -925,12 +963,34 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         continue
                     ej.registrar(f" -> {paso.etiqueta}")
 
+                    def hacer_libro_propio(_cli=cli.nombre, _carpeta=carpeta):
+                        """Copia el Libro IVA cargado a mano con el nombre que espera la auditoría."""
+                        nombre_seguro = "".join(c for c in _cli if c.isalnum() or c in "._- ").strip()
+                        desde, hasta = p["desde"].replace("/", "-"), p["hasta"].replace("/", "-")
+                        for op, elegida in (("Ventas", p["ventas"]), ("Compras", p["compras"])):
+                            if not elegida:
+                                continue
+                            origen = libros_propios.ruta((p.get("libros", {}).get(_cli) or {}).get(op, ""))
+                            if origen is None:
+                                raise ArchivoNoEncontrado(
+                                    f"Falta el Libro IVA de {op} de {_cli}: cargalo en Nuevo control y volvé a correrlo.",
+                                    detalle={"cliente": _cli, "paso": "xubio"},
+                                )
+                            destino = Path(_carpeta) / f"IVA {op.upper()} - {nombre_seguro} - {desde} al {hasta}.xlsx"
+                            shutil.copyfile(origen, destino)
+                            ej.registrar(
+                                f"      [OK]: Libro IVA {op} del sistema del cliente "
+                                f"(«{libros_propios.nombre_original((p['libros'][_cli])[op]) or origen.name}»)."
+                            )
+
                     def hacer_xubio():
+                        if cli.nombre in p.get("libro_propio", []):
+                            return hacer_libro_propio()
                         sesion = gestor.xubio(p["xubio_usuario"], xubio_clave)
                         url = sesion.cambiar_empresa(cli.nombre)
                         if isinstance(url, str) and es_url_de_xubio(url):
                             cli.xubio_url = url
-                        return sesion.descargar(
+                        resultado = sesion.descargar(
                             cli.nombre,
                             p["desde"],
                             p["hasta"],
@@ -938,6 +998,13 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             p["compras"],
                             str(carpeta),
                         )
+                        # El bot anota la falla de un libro y sigue con el otro:
+                        # se guarda cuál falló para no auditar contra un libro vacío.
+                        for e in getattr(resultado, "errores", None) or []:
+                            tipo_fallido = (e.get("detalle") or {}).get("tipo")
+                            if tipo_fallido:
+                                xubio_fallidos.add(tipo_fallido)
+                        return resultado
 
                     if _correr_paso(ej, paso, hacer_xubio) is not None:
                         gestor.descartar_xubio()
@@ -961,12 +1028,17 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     continue
                 operacion = "Ventas" if paso.id == "auditoria_ventas" else "Compras"
                 # Sin la descarga de ARCA o de Xubio no hay nada que cruzar: el
-                # paso queda omitido en vez de sumar un segundo error.
+                # paso queda omitido en vez de cruzar contra un libro vacío (eso
+                # daría todo como faltante). Cuenta también el «aviso»: el bot
+                # registró un error aunque no haya cortado.
                 fallidos = [
                     x.etiqueta
                     for x in cli.pasos
-                    if x.id in (f"arca_{operacion.lower()}", "xubio") and x.estado == "error"
+                    if (x.id == f"arca_{operacion.lower()}" and x.estado in ("error", "aviso"))
+                    or (x.id == "xubio" and x.estado == "error")
                 ]
+                if operacion in xubio_fallidos:
+                    fallidos.append(f"Xubio (Libro IVA {operacion})")
                 if fallidos:
                     paso.estado = "omitido"
                     paso.mensaje = f"No se cruzó: falló {' y '.join(fallidos)}."
@@ -1242,12 +1314,43 @@ def es_corregido(nombre: str) -> bool:
     return Path(nombre).stem.endswith(SUFIJO_CORREGIDO)
 
 
-def _archivo_de(cli: ClienteEnCurso, patron: str) -> str | None:
-    """El archivo original (no el corregido) del cliente que empieza con ``patron``."""
+def _archivo_de(cli: ClienteEnCurso, patron: str, extensiones: tuple[str, ...] = (".xlsx", ".xls")) -> str | None:
+    """El archivo original (no el corregido) del cliente que empieza con ``patron``.
+    Por defecto solo Excel: ARCA deja también su CSV con el mismo nombre."""
     for a in cli.archivos:
-        if a["nombre"].lower().startswith(patron.lower()) and not es_corregido(a["nombre"]):
-            return a["nombre"]
+        nombre = a["nombre"]
+        if (
+            nombre.lower().startswith(patron.lower())
+            and nombre.lower().endswith(extensiones)
+            and not es_corregido(nombre)
+        ):
+            return nombre
     return None
+
+
+def originales_arca_de(ej: Ejecucion, indice: int, operacion: str) -> list[Path]:
+    """Lo que exportó ARCA con «CSV» en este control para la operación (un .zip por
+    tramo del período), tal cual lo bajó: es lo que se sube a Xubio."""
+    if not 0 <= indice < len(ej.clientes):
+        raise ErrorEjecucion("Ese cliente no es de esta ejecución.", 404)
+    cli = ej.clientes[indice]
+    tipo = "emitidos" if operacion == "Ventas" else "recibidos"
+    nombres = [
+        a["nombre"] for a in cli.archivos
+        if a["nombre"].lower().startswith(f"comprobantes_consulta_csv_{tipo}")
+    ]
+    if not nombres:
+        # Controles de ayer: el .zip de ARCA quedó guardado como «Mis comprobantes - … .csv».
+        viejo = _archivo_de(cli, f"Mis comprobantes - {tipo.capitalize()} - ", (".csv",))
+        if viejo and ruta_archivo(ej, indice, viejo).read_bytes()[:2] == b"PK":
+            nombres = [viejo]
+    if not nombres:
+        raise ErrorEjecucion(
+            f"Este control no tiene el archivo CSV de ARCA de {operacion}. Volvé a correr el "
+            "control para subirlo a Xubio.",
+            404,
+        )
+    return [ruta_archivo(ej, indice, n) for n in nombres]
 
 
 def aplicar_cambios(ej: Ejecucion, cambios: list[dict]) -> dict:
@@ -1301,6 +1404,12 @@ def aplicar_cambios(ej: Ejecucion, cambios: list[dict]) -> dict:
 
 def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict]) -> dict:
     cli = ej.clientes[indice]
+    if cli.nombre in ej.parametros.get("libro_propio", []):
+        raise ErrorEjecucion(
+            f"{cli.nombre} no usa Xubio: corregí el Libro IVA en su sistema, exportalo de nuevo "
+            "y corré otro control cargándolo.",
+            422,
+        )
     if not cli.carpeta or not Path(cli.carpeta).is_dir():
         raise ErrorEjecucion(f"No está la carpeta del control de {cli.nombre}.", 404)
     carpeta = Path(cli.carpeta)

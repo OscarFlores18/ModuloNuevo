@@ -19,6 +19,15 @@ export interface Cliente {
   faltantes: string[];
   /** Mail del cliente, para «Consultar al cliente» desde la ventana de errores. */
   email?: string;
+  /** No usa Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema se carga a mano. */
+  libro_propio?: boolean;
+}
+
+/** Libro IVA del sistema del cliente, ya cargado en el servidor para el próximo control. */
+export interface LibroPropioSubido {
+  id: string;
+  nombre: string;
+  filas: number;
 }
 
 export interface ClienteEntrada {
@@ -64,6 +73,8 @@ export interface PedidoEjecucion {
   pasos: Record<PasoId, boolean>;
   carpeta: string;
   xubio: { usuario: string; clave: string; recordar: boolean };
+  /** Clientes sin Xubio: {cliente: {Compras: id, Ventas: id}} de /libros-propios. */
+  libros?: Record<string, Record<string, string>>;
 }
 
 export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
@@ -109,7 +120,8 @@ export interface ResultadoConversion {
   /** Los comprobantes de cada .zip, para mostrarlos antes de subir. */
   filas?: Partial<Record<'Ventas' | 'Compras', { fecha: string; tipo: string; comprobante: string; cuit: string; razon: string; total: string | number }[]>>;
   /** Un .zip por operación con partidas, cada uno con un solo CSV (lo que pide Xubio). */
-  zips: Partial<Record<'Ventas' | 'Compras', { nombre: string; contenido: string }>>;
+  /** `original`: el .zip que exportó ARCA en el control, que se sube sin tocar. */
+  zips: Partial<Record<'Ventas' | 'Compras', { nombre: string; contenido: string; original?: boolean }>>;
   /** Copia para mirar en Excel: CAE y CUIT como texto. */
   excel: { nombre: string; contenido: string } | null;
   /** Lo que no generó archivo, por ejemplo «Ventas: no hay partidas…». */
@@ -231,6 +243,8 @@ export interface DetalleEjecucion extends ResumenEjecucion {
     pasos: Record<PasoId, boolean>;
     carpeta: string;
     xubio_usuario: string;
+    /** Clientes sin Xubio en este control (su Libro IVA se cargó a mano). */
+    libro_propio?: string[];
   };
   cliente_actual: number;
   preguntar: boolean;
@@ -403,6 +417,21 @@ export interface ItemLeido {
   importe_leido?: number | null;
 }
 
+/** Una fila del desglose de IVA: alícuota (21, 10.5…), base imponible e IVA. */
+export interface AlicuotaIva {
+  alicuota: number | null;
+  base: number | null;
+  importe: number | null;
+}
+
+/** Una fila de «otros tributos»: percepción, impuesto interno, tasa… */
+export interface TributoLeido {
+  codigo: string;
+  descripcion: string;
+  base: number | null;
+  importe: number | null;
+}
+
 export interface HojaLeida {
   nombre: string;
   filas: (string | number | null)[][];
@@ -428,14 +457,22 @@ export interface LecturaExcel {
   tipo: 'comprobante' | 'tabla';
   /** «ia»: imagen leída con Gemini. */
   metodo: 'planilla' | 'pdf' | 'ocr' | 'ia';
+  /** Qué leyó la imagen: «gemini», «paddleocr_local», «tesseract_local» (con «qr+» si se usó el QR de ARCA). */
+  motor?: string;
+  /** Cuánto tardó la lectura de la imagen. */
+  duracion_ms?: number | null;
   encabezado: Record<string, string>;
   items: ItemLeido[];
   totales: Record<string, number | null>;
+  /** El IVA por alícuota; `totales.iva` es la suma de los importes. */
+  iva_alicuotas: AlicuotaIva[];
+  /** Otros tributos uno por uno; con filas, `totales.otros_tributos` es su suma. */
+  tributos: TributoLeido[];
   hojas: HojaLeida[];
   texto: string;
   /** Lo que cada pasada de OCR leyó distinto. */
   dudas: Record<string, string[]>;
-  /** Lo que se autocorrigió del encabezado: campo -> lo que se había leído. */
+  /** Lo que se autocorrigió solo: campo -> lo que se había leído. */
   corregidos?: Record<string, string>;
   avisos: string[];
   verificaciones: Verificacion[];

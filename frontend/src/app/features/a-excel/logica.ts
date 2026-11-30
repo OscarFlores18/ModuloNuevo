@@ -3,33 +3,46 @@
  * Las cuentas de verdad (qué está mal y qué sugerir) las hace el backend:
  * backend/app/extraccion/a_excel.py → `verificar`.
  */
-import { ItemLeido, LecturaExcel, NivelVerificacion, Verificacion } from '../../core/models';
+import { AlicuotaIva, ItemLeido, TributoLeido, LecturaExcel, NivelVerificacion, Verificacion } from '../../core/models';
 
 /** Lo que se acepta subir (lo mismo que `FORMATOS` en a_excel.py). */
 export const FORMATOS_A_EXCEL = /\.(xlsx|xlsm|xls|csv|txt|pdf|jpe?g|png|webp|bmp|tiff?)$/i;
 export const ACEPTA = '.xlsx,.xlsm,.xls,.csv,.txt,.pdf,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff';
 
-/** Lo editable del encabezado. El CAE no va: no se muestra ni se modifica (queda el leído). */
-export const CAMPOS_ENCABEZADO: { id: string; etiqueta: string }[] = [
-  { id: 'emisor', etiqueta: 'Emisor' },
-  { id: 'emisor_cuit', etiqueta: 'CUIT del emisor' },
-  { id: 'receptor', etiqueta: 'Receptor' },
-  { id: 'receptor_cuit', etiqueta: 'CUIT del receptor' },
-  { id: 'tipo', etiqueta: 'Tipo' },
-  { id: 'numero', etiqueta: 'Número' },
-  { id: 'fecha', etiqueta: 'Fecha (DD/MM/AAAA)' },
+/**
+ * El encabezado, en una grilla de 6 columnas (`ancho`: cuántas ocupa). Fila 1:
+ * emisor, su CUIT, receptor, su CUIT; fila 2: tipo, número y fecha. Sin CAE: los
+ * tiques de controlador fiscal no lo llevan.
+ */
+export const CAMPOS_ENCABEZADO: { id: string; etiqueta: string; ancho: number; ayuda?: string }[] = [
+  { id: 'emisor', etiqueta: 'Emisor', ancho: 2 },
+  { id: 'emisor_cuit', etiqueta: 'CUIT del emisor', ancho: 1 },
+  { id: 'receptor', etiqueta: 'Receptor', ancho: 2 },
+  { id: 'receptor_cuit', etiqueta: 'CUIT del receptor', ancho: 1 },
+  { id: 'tipo', etiqueta: 'Tipo de comprobante', ancho: 2 },
+  { id: 'numero', etiqueta: 'Número', ancho: 2, ayuda: '00001-00000001' },
+  { id: 'fecha', etiqueta: 'Fecha', ancho: 2, ayuda: 'DD/MM/AAAA' },
+  { id: 'vencimiento', etiqueta: 'Vencimiento', ancho: 2, ayuda: 'DD/MM/AAAA' },
 ];
 
+/** Bases y totales (el IVA va aparte, por alícuota). */
 export const CAMPOS_TOTALES: { id: string; etiqueta: string }[] = [
   { id: 'neto_gravado', etiqueta: 'Neto gravado' },
   { id: 'no_gravado', etiqueta: 'No gravado' },
   { id: 'exento', etiqueta: 'Exento' },
-  { id: 'iva', etiqueta: 'IVA' },
   { id: 'impuestos_internos', etiqueta: 'Impuestos internos' },
   { id: 'percepcion_iibb', etiqueta: 'Percepción IIBB Bs. As.' },
   { id: 'otros_tributos', etiqueta: 'Otros tributos' },
   { id: 'total', etiqueta: 'Total' },
 ];
+
+/** Todos los importes de `totales` (para «Usar»). */
+const TOTALES = ['neto_gravado', 'no_gravado', 'exento', 'iva', 'impuestos_internos', 'percepcion_iibb', 'otros_tributos', 'total'];
+
+/** Las alícuotas de IVA que se pueden elegir. */
+export const ALICUOTAS_IVA = [21, 10.5, 27, 5, 2.5, 0];
+
+const TOLERANCIA = 0.05;
 
 /** «83.974,75», «83974.75», «$ 1.210» o vacío (null). */
 export function aNumero(texto: string): number | null {
@@ -79,10 +92,52 @@ export function sinDuda(lectura: LecturaExcel, campo: string): LecturaExcel {
 /** Aplica la sugerencia de una verificación al campo que corresponde. */
 export function usarSugerencia(lectura: LecturaExcel, v: Verificacion): LecturaExcel {
   if (v.sugerencia === null || v.sugerencia === undefined) return lectura;
-  if (CAMPOS_TOTALES.some((c) => c.id === v.campo)) {
-    return sinDuda({ ...lectura, totales: { ...lectura.totales, [v.campo]: Number(v.sugerencia) } }, v.campo);
-  }
+  if (/^iva_\d+$/.test(v.campo) || TOTALES.includes(v.campo)) return conTotal(lectura, v.campo, Number(v.sugerencia));
   return sinDuda({ ...lectura, encabezado: { ...lectura.encabezado, [v.campo]: String(v.sugerencia) } }, v.campo);
+}
+
+const NOMBRE_GRUPO: Record<GrupoTributo, string> = {
+  impuestos_internos: 'Impuestos internos',
+  percepcion_iibb: 'Percepción IIBB Bs. As.',
+  otros_tributos: 'Otros tributos',
+};
+
+/**
+ * Un importe nuevo donde de verdad cuenta. El IVA, con desglose, se cambia en sus filas;
+ * los tributos, con renglones, en sus renglones (si no, el cambio no hacía nada: el
+ * total sale de las filas y el «Usar» quedaba ahí).
+ */
+export function conTotal(lectura: LecturaExcel, campo: string, valor: number | null): LecturaExcel {
+  const fila = /^iva_(\d+)$/.exec(campo)?.[1];
+  const desglose = lectura.iva_alicuotas ?? [];
+  if (valor !== null && (fila !== undefined || campo === 'iva')) {
+    const filas = desglose.length ? desglose : [{ alicuota: null, base: lectura.totales['neto_gravado'] ?? null, importe: null }];
+    let i = fila !== undefined ? Number(fila) : 0;
+    let nuevo = valor;
+    if (fila === undefined && filas.length > 1) {
+      // El IVA total con varias alícuotas: la diferencia va a la fila que mejor la explica.
+      const dif = valor - filas.reduce((s, f) => s + (f.importe ?? 0), 0);
+      const lejania = (f: AlicuotaIva) =>
+        f.base !== null && f.alicuota !== null ? Math.abs((f.importe ?? 0) + dif - (f.base * f.alicuota) / 100) : Infinity;
+      i = filas.reduce((mejor, f, j) => (lejania(f) < lejania(filas[mejor]) ? j : mejor), filas.length - 1);
+      nuevo = redondear((filas[i].importe ?? 0) + dif);
+    }
+    return sinDuda(conDesglose(lectura, filas.map((f, j) => (j === i ? { ...f, importe: nuevo } : f))), campo);
+  }
+  const renglones = lectura.tributos ?? [];
+  if (renglones.length && (campo === 'impuestos_internos' || campo === 'percepcion_iibb' || campo === 'otros_tributos')) {
+    const delGrupo = renglones.map((t, j) => (grupoTributo(t) === campo ? j : -1)).filter((j) => j >= 0);
+    let filas: TributoLeido[];
+    if (!delGrupo.length) {
+      filas = valor ? [...renglones, { codigo: '', descripcion: NOMBRE_GRUPO[campo], base: null, importe: valor }] : renglones;
+    } else {
+      const ultimo = delGrupo[delGrupo.length - 1];
+      const resto = delGrupo.slice(0, -1).reduce((s, j) => s + (renglones[j].importe ?? 0), 0);
+      filas = renglones.map((t, j) => (j === ultimo ? { ...t, importe: valor === null ? null : redondear(valor - resto) } : t));
+    }
+    return sinDuda(conTributos(lectura, filas), campo);
+  }
+  return sinDuda({ ...lectura, totales: { ...lectura.totales, [campo]: valor } }, campo);
 }
 
 export function itemVacio(): ItemLeido {
@@ -91,6 +146,115 @@ export function itemVacio(): ItemLeido {
 
 export function sumaItems(items: ItemLeido[]): number {
   return Math.round(items.reduce((s, x) => s + (x.importe ?? 0), 0) * 100) / 100;
+}
+
+/** El desglose de IVA nuevo, con `totales.iva` igual a su suma. */
+export function conDesglose(lectura: LecturaExcel, filas: AlicuotaIva[]): LecturaExcel {
+  const iva = filas.length ? redondear(filas.reduce((s, f) => s + (f.importe ?? 0), 0)) : null;
+  return sinDuda({ ...lectura, iva_alicuotas: filas, totales: { ...lectura.totales, iva } }, 'iva');
+}
+
+type GrupoTributo = 'impuestos_internos' | 'percepcion_iibb' | 'otros_tributos';
+
+/**
+ * A qué total va una fila de otros tributos (lo mismo que `grupo_tributo` en
+ * a_excel.py): impuestos internos, percepción IIBB Bs. As. o el resto.
+ */
+export function grupoTributo(t: TributoLeido): GrupoTributo {
+  const d = t.descripcion.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (/\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b/.test(d)) return 'impuestos_internos';
+  if (/\bperc\w*\.?.*\b(?:i[il1t]bb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos|arba)\b/.test(d) && !/\b(?:caba|ciudad|agip|capital)\b/.test(d)) {
+    return 'percepcion_iibb';
+  }
+  return 'otros_tributos';
+}
+
+/**
+ * Los otros tributos nuevos. Con filas, cada una suma una sola vez en su total
+ * (impuestos internos, percepción IIBB Bs. As. u otros tributos): si no, la
+ * percepción contaría dos veces en el total de la factura.
+ */
+export function conTributos(lectura: LecturaExcel, filas: TributoLeido[]): LecturaExcel {
+  const totales = { ...lectura.totales };
+  // Con renglones (o si se acaba de borrar el último), los renglones mandan: lo borrado deja de sumar.
+  if (filas.length || (lectura.tributos ?? []).length) {
+    const grupos = new Map<GrupoTributo, number>();
+    for (const f of filas) grupos.set(grupoTributo(f), (grupos.get(grupoTributo(f)) ?? 0) + (f.importe ?? 0));
+    for (const g of ['impuestos_internos', 'percepcion_iibb', 'otros_tributos'] as const) {
+      totales[g] = grupos.get(g) ? redondear(grupos.get(g)!) : null;
+    }
+  }
+  return sinDuda({ ...lectura, tributos: filas, totales }, 'otros_tributos');
+}
+
+/** 21 → «IVA 21%», 10.5 → «IVA 10,5%». */
+export function nombreAlicuota(a: number | null): string {
+  return a === null ? 'IVA' : `IVA ${String(a).replace('.', ',')}%`;
+}
+
+/** Una alícuota que no esté ya en el desglose (para «+ Agregar alícuota»). */
+export function alicuotaLibre(filas: AlicuotaIva[]): number | null {
+  return ALICUOTAS_IVA.find((a) => !filas.some((f) => f.alicuota === a)) ?? null;
+}
+
+/**
+ * El IVA que dan los ítems en cada alícuota (lo mismo que `iva_de_items` en
+ * a_excel.py). Si el detalle suma el neto, los importes son sin IVA; si suma el
+ * total (tiques, factura B), lo incluyen.
+ */
+export function ivaDeItems(items: ItemLeido[], totales: Record<string, number | null>): Map<number, number> {
+  const suma = items.reduce((s, x) => s + (x.importe ?? 0), 0);
+  const neto = totales['neto_gravado'] ?? null;
+  const total = totales['total'] ?? null;
+  const conIva = total !== null && (neto === null || Math.abs(suma - total) < Math.abs(suma - neto));
+  const salida = new Map<number, number>();
+  for (const x of items) {
+    if (x.alicuota === null || x.importe === null) continue;
+    const iva = conIva ? x.importe - x.importe / (1 + x.alicuota / 100) : (x.importe * x.alicuota) / 100;
+    salida.set(x.alicuota, (salida.get(x.alicuota) ?? 0) + iva);
+  }
+  for (const [a, v] of salida) salida.set(a, redondear(v));
+  return salida;
+}
+
+export interface FilaDesglose extends AlicuotaIva {
+  /** base × alícuota. */
+  calculado: number | null;
+  /** El IVA de los ítems de esa alícuota (null si el detalle no alcanza para calcularlo). */
+  deItems: number | null;
+  estado: NivelVerificacion;
+  motivo: string;
+}
+
+/** Cada fila del desglose con lo que dan las cuentas, al instante (sin esperar al backend). */
+export function revisarDesglose(lectura: LecturaExcel): FilaDesglose[] {
+  const items = lectura.items;
+  const calculable = items.length > 0 && items.every((x) => x.alicuota !== null && x.importe !== null);
+  const porAlicuota = calculable ? ivaDeItems(items, lectura.totales) : null;
+  const tolItems = Math.max(TOLERANCIA, 0.01 * items.length);
+  return (lectura.iva_alicuotas ?? []).map((f) => {
+    const calculado = f.base !== null && f.alicuota !== null ? redondear((f.base * f.alicuota) / 100) : null;
+    const deItems = porAlicuota && f.alicuota !== null ? (porAlicuota.get(f.alicuota) ?? 0) : null;
+    let estado: NivelVerificacion = 'ok';
+    let motivo = 'Da con la base y con los ítems.';
+    if (f.alicuota === null || f.importe === null) {
+      estado = 'aviso';
+      motivo = f.alicuota === null ? 'Falta la alícuota.' : 'Falta el importe del IVA.';
+    } else if (calculado !== null && Math.abs(calculado - f.importe) > Math.max(TOLERANCIA, Math.abs(f.importe) * 0.0005)) {
+      estado = 'error';
+      motivo = `El ${String(f.alicuota).replace('.', ',')}% de la base es ${aTexto(calculado)}.`;
+    } else if (deItems !== null && Math.abs(deItems - f.importe) > tolItems) {
+      estado = 'aviso';
+      motivo = `Los ítems de esta alícuota dan ${aTexto(deItems)} de IVA.`;
+    } else if (deItems === null) {
+      motivo = 'Da con la base (los ítems no alcanzan para comparar).';
+    }
+    return { ...f, calculado, deItems, estado, motivo };
+  });
+}
+
+function redondear(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 // --- Para el estudio: de qué empresa es la factura y cómo queda desde su lado ---------
@@ -108,9 +272,9 @@ export interface FacturaDelEstudio {
   empresa: string;
   operacion: Operacion;
   /** Cómo se detectó: por la CUIT del receptor, del emisor, o elegida a mano. */
+  origen: 'receptor' | 'emisor' | 'manual' | 'trabajo';
   /** El emisor y el receptor son clientes del estudio: se eligió uno (se puede cambiar). */
   ambigua?: boolean;
-  origen: 'receptor' | 'emisor' | 'manual' | 'trabajo';
   /** Proveedor (compra) o cliente (venta). */
   contraparte: { nombre: string; cuit: string };
 }
@@ -253,11 +417,64 @@ export function sinCae(texto: string): string {
 
 const CLAVE_PRODUCTOS = 'cf-productos-por-empresa';
 
+/** Los productos/servicios cargados en Xubio (los mismos para compras y ventas). */
+export const PRODUCTOS_XUBIO: string[] = [
+  'Campañas Publicitarias',
+  'Campañas Publicitarias 10.5%',
+  'COMBUSTIBLE',
+  'Combustible al 27%',
+  'Combustible exento',
+  'Equipos de Computación',
+  'Equipos de Computacion 10,5',
+  'GASTOS BANCARIOS',
+  'GASTOS BANCARIOS 10.5',
+  'Gastos de asesoramiento',
+  'Gastos de capacitación',
+  'Gastos de certificaciones y legalizaciones',
+  'Gastos de certificaciones y legalizaciones 21%',
+  'Gastos de Libreria',
+  'Gastos de limpieza, libreria y refrigerio',
+  'Gastos de Mantenimiento',
+  'Gastos de movilidad y viáticos',
+  'Gastos de Organización',
+  'Gastos de Seguridad',
+  'GASTOS DE SEGUROS',
+  'Gastos de sistemas',
+  'Gastos de sistemas (Exento)',
+  'GASTOS VARIOS',
+  'Gastos Varios al 10,5%',
+  'Gastos varios de admnistracion exento',
+  'Herramientas',
+  'HONORARIOS PROFESIONALES',
+  'Honorarios profesionales (exento)',
+  'IMPUESTO A LOS CR BANCARIOS',
+  'IMPUESTO A LOS DB BANCARIOS',
+  'Impuesto país',
+  'Instalaciones',
+  'INSTALACIONES 10,50%',
+  'Intereses financieros',
+  'Luz, Gas, Telefono e internet 21%',
+  'Luz, Gas, Telefono e internet 27%',
+  'Luz, Gas, Telefono e internet exento',
+  'Mejoras en inmuebles de terceros',
+  'Muebles y Utiles',
+  'Muebles y Utiles 10,5%',
+  'Muebles y útiles exento',
+  'Pagina web, redes, facebook, Instagram, etc',
+  'Préstamo BBVA',
+  'Producto al 10.5%',
+  'Producto al 21% (PROD21)',
+  'Producto Exento (Compra de Servicios)',
+  'Publicidad',
+  'ROPA DE TRABAJO',
+  'Servicio de consultoria y procesamiento de datos',
+  'Servidores - Emails',
+  'SOFTWARE',
+  'Software exento',
+];
+
 /** Los de siempre, según la operación, para arrancar. */
-export const PRODUCTOS_BASE: Record<Operacion, string[]> = {
-  Compras: ['Mercaderías', 'Servicios', 'Gastos de limpieza', 'Refrigerio', 'Combustible', 'Honorarios', 'Alquiler'],
-  Ventas: ['Servicios profesionales', 'Honorarios', 'Venta de mercaderías', 'Abono mensual'],
-};
+export const PRODUCTOS_BASE: Record<Operacion, string[]> = { Compras: PRODUCTOS_XUBIO, Ventas: PRODUCTOS_XUBIO };
 
 function leerProductos(): Record<string, string[]> {
   try {
@@ -268,12 +485,48 @@ function leerProductos(): Record<string, string[]> {
   }
 }
 
-/** Primero los que ya usó esa empresa (el último arriba), después los de siempre. */
-export function productosSugeridos(empresa: string, operacion: Operacion): string[] {
+/**
+ * Primero los que ya usó esa empresa (el último arriba), después los de Xubio. Con la
+ * lista traída de Xubio (la de esa empresa y esa operación) se ofrece solo esa; sin
+ * ella, la lista base.
+ */
+export function productosSugeridos(empresa: string, operacion: Operacion, deXubio: string[] = []): string[] {
   const usados = empresa ? (leerProductos()[`${empresa}|${operacion}`] ?? []) : [];
   const clave = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   const vistos = new Set<string>();
-  return [...usados, ...PRODUCTOS_BASE[operacion]].filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x))).slice(0, 10);
+  if (deXubio.length) {
+    const existen = new Set(deXubio.map(clave));
+    return [...usados.filter((x) => existen.has(clave(x))), ...deXubio].filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x)));
+  }
+  return [...usados, ...PRODUCTOS_BASE[operacion]].filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x)));
+}
+
+/**
+ * Lo sugerido (por la IA o recordado), llevado al producto de Xubio que más se le
+ * parece: el mismo nombre o el que comparte más palabras. Sin parecido, ''.
+ */
+export function productoMasParecido(sugerido: string, lista: string[]): string {
+  const clave = (x: string) =>
+    x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9%.]+/g, ' ').trim();
+  const s = clave(sugerido);
+  if (!s || !lista.length) return '';
+  const igual = lista.find((p) => clave(p) === s);
+  if (igual) return igual;
+  const vacias = new Set(['gastos', 'gasto', 'del', 'los', 'las', 'por', 'con', 'para']);
+  const palabras = (x: string) => x.split(' ').filter((w) => w.length > 2 && !vacias.has(w));
+  const ps = palabras(s);
+  let mejor = '';
+  let puntos = 0;
+  for (const p of lista) {
+    const c = clave(p);
+    const comunes = palabras(c).filter((w) => ps.some((x) => x === w || (x.length > 4 && w.length > 4 && (x.startsWith(w) || w.startsWith(x))))).length;
+    // A igual parecido, el más corto (el genérico: «Combustible» antes que «Combustible exento»).
+    if (comunes > puntos || (comunes === puntos && comunes > 0 && p.length < mejor.length)) {
+      mejor = p;
+      puntos = comunes;
+    }
+  }
+  return puntos ? mejor : '';
 }
 
 /** Lo que el usuario eligió para una descripción: la próxima vez se sugiere eso. */

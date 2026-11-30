@@ -147,12 +147,21 @@ def test_impuestos_internos_y_percepcion_iibb():
 def test_producto_sugerido_por_item():
     from backend.app.extraccion.a_excel import Item, sugerir_productos
 
+    # Siempre un producto/servicio de Xubio, con la variante de la alícuota del ítem.
     restaurante = [Item(descripcion=d) for d in ("AGUA NWINERA", "ENTRANA", "SALHON ROSAI", "DOBLE OKLAHOMA")]
     sugerir_productos(restaurante)
-    assert {i.producto for i in restaurante} == {"Refrigerio"}
-    varios = [Item(descripcion=d) for d in ("Nafta Infinia", "Lavandina 1L", "Fee de acceso mensual", "Tornillos x100")]
+    assert {i.producto for i in restaurante} == {"Gastos de limpieza, libreria y refrigerio"}
+    varios = [Item(descripcion=d, alicuota=a) for d, a in (
+        ("Nafta Infinia", 27), ("Lavandina 1L", 21), ("Fee de acceso mensual", 21), ("Tornillos x100", 10.5),
+        ("Abono internet", 27), ("Honorarios", 0), ("Hosting anual", 21))]
     sugerir_productos(varios)
-    assert [i.producto for i in varios] == ["Combustible", "Gastos de limpieza", "Servicios", "Mercaderías"]
+    assert [i.producto for i in varios] == [
+        "Combustible al 27%", "Gastos de limpieza, libreria y refrigerio", "Gastos de asesoramiento", "Producto al 10.5%",
+        "Luz, Gas, Telefono e internet 27%", "Honorarios profesionales (exento)", "Servidores - Emails"]
+    # Lo que la persona ya eligió de Xubio no se pisa.
+    elegido = [Item(descripcion="Nafta", producto="GASTOS VARIOS")]
+    sugerir_productos(elegido)
+    assert elegido[0].producto == "GASTOS VARIOS"
 
 
 def test_autocorrige_descripciones_mal_leidas():
@@ -162,9 +171,14 @@ def test_autocorrige_descripciones_mal_leidas():
     assert corregir_descripcion("SALHON ROSAI") == "SALMON ROSAI"
     # Lo que no se parece a nada conocido no se toca.
     assert corregir_descripcion("Fee de acceso mensual a ACONT") == "Fee de acceso mensual a ACONT"
-    items = [Item(descripcion="AGUA NWINERAL SMART VATER 591NL", importe=1), Item(descripcion="ENTRANA", importe=1)]
+    # Un plural o singular bien escrito no es un error («contables» no pasa a «contable»).
+    texto = "Servicios profesionales de auditoria de estados contables. Anticipo Cuota 3 - Balance legal cierre 31-12-2025"
+    assert corregir_descripcion(texto) == texto
+    assert corregir_descripcion("SERVICIO DE LIMPIEZA") == "SERVICIO DE LIMPIEZA"
+    items =[Item(descripcion="AGUA NWINERAL SMART VATER 591NL", importe=1), Item(descripcion="ENTRANA", importe=1)]
     assert corregir_descripciones(items) == 1 and items[0].leido == "AGUA NWINERAL SMART VATER 591NL"
     v = verificar(Lectura(tipo="comprobante", items=items, totales={"total": 2}))
+    # Lo autocorregido queda marcado en el ítem (`leido`) y se avisa.
     assert any(x.campo == "descripcion" and x.titulo == "Autocorregí 1 descripción" for x in v)
 
 

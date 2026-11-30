@@ -2,8 +2,9 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion } from '../models';
+import { AccionPausa, Ajustes, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
+import type { VistaDeArchivo } from '../ui/vista-archivo';
 
 /** Los pedidos a la API, sin estado. Las pantallas usan los stores. */
 @Injectable({ providedIn: 'root' })
@@ -59,6 +60,32 @@ export class ApiService {
       this.http.post<{ nombre: string; contenido: string }>(`${this.url}/a-excel/generar`, { lectura, ...extra }).pipe(errorLegible('No se pudo armar el Excel.')),
     );
   }
+  /** El .zip para «Importar desde Mis Comprobantes (ARCA)» de Xubio (no abre Xubio). */
+  prepararXubioAExcel(lectura: LecturaExcel, operacion: string, empresa: string): Promise<{ listo: boolean; avisos: string[]; zip: { nombre: string; contenido: string } | null }> {
+    return firstValueFrom(
+      this.http
+        .post<{ listo: boolean; avisos: string[]; zip: { nombre: string; contenido: string } | null }>(`${this.url}/a-excel/xubio/preparar`, { lectura, operacion, empresa })
+        .pipe(errorLegible('No se pudo preparar para Xubio.')),
+    );
+  }
+  /** Los productos de Xubio de la empresa ya traídos (Compras y Ventas). */
+  productosXubio(cliente: string): Promise<ProductosXubio> {
+    return firstValueFrom(
+      this.http.get<ProductosXubio>(`${this.url}/a-excel/xubio/productos`, { params: { cliente } }).pipe(errorLegible('No se pudieron ver los productos de Xubio.')),
+    );
+  }
+  /** Abre Xubio en la empresa y trae sus productos (tarda: entra con el bot). */
+  traerProductosXubio(cliente: string): Promise<ProductosXubio> {
+    return firstValueFrom(
+      this.http.post<ProductosXubio>(`${this.url}/a-excel/xubio/productos`, { cliente }).pipe(errorLegible('No se pudieron traer los productos de Xubio.')),
+    );
+  }
+  /** El .xls del Conversor a Xubio: Compras o Ventas > Importar > Desde Excel, y aprieta «Importar». */
+  subirExcelAXubio(cliente: string, operacion: 'Compras' | 'Ventas', nombre: string, contenido: string): Promise<ResultadoCargaXubio> {
+    return firstValueFrom(
+      this.http.post<ResultadoCargaXubio>(`${this.url}/a-excel/xubio/subir`, { cliente, operacion, nombre, contenido }).pipe(errorLegible('No se pudo subir a Xubio.')),
+    );
+  }
   /** Lee los comprobantes de PDF, fotos, CSV y planillas (los AUX vuelven marcados para convertirAux). */
   extraerComprobantes(archivos: ArchivoSubido[]): Promise<{ archivos: ArchivoLeido[]; comprobantes: ComprobanteExtraido[] }> {
     return firstValueFrom(
@@ -78,9 +105,18 @@ export class ApiService {
   }
 
   /** Abre Xubio, carga el .zip en «Importar desde Mis Comprobantes (ARCA)», aprieta «Importar» y devuelve lo que dijo Xubio. */
-  cargarEnXubio(cliente: string, operacion: 'Ventas' | 'Compras', zip: string): Promise<ResultadoCargaXubio> {
+  /** «Subir a Xubio» desde un control: el CSV que bajó ARCA, solo con las partidas faltantes (sin reescribirlas). */
+  csvXubio(id: string, indice: number, operacion: 'Ventas' | 'Compras', excluir: string[]): Promise<{ resultados: ResultadoConversion[] }> {
     return firstValueFrom(
-      this.http.post<ResultadoCargaXubio>(`${this.url}/convertir-aux/xubio`, { cliente, operacion, zip }).pipe(errorLegible('No se pudo subir a Xubio.')),
+      this.http
+        .post<{ resultados: ResultadoConversion[] }>(`${this.url}/ejecuciones/${id}/clientes/${indice}/csv-xubio`, { operacion, excluir })
+        .pipe(errorLegible('No se pudo armar el archivo con el CSV de ARCA.')),
+    );
+  }
+
+  cargarEnXubio(cliente: string, operacion: 'Ventas' | 'Compras', zip: string, original?: { nombre: string }): Promise<ResultadoCargaXubio> {
+    return firstValueFrom(
+      this.http.post<ResultadoCargaXubio>(`${this.url}/convertir-aux/xubio`, { cliente, operacion, zip, original: !!original, nombre: original?.nombre ?? null }).pipe(errorLegible('No se pudo subir a Xubio.')),
     );
   }
 
@@ -108,6 +144,12 @@ export class ApiService {
     return firstValueFrom(this.http.get<ResumenEjecucion | null>(`${this.url}/ejecuciones/activa`));
   }
   /** Arranca un control. Los errores llegan como `ErrorApi`, listos para mostrar. */
+  /** El Libro IVA del sistema del cliente (los que no usan Xubio), en base64. */
+  subirLibroPropio(nombre: string, contenido: string): Promise<LibroPropioSubido> {
+    return firstValueFrom(
+      this.http.post<LibroPropioSubido>(`${this.url}/libros-propios`, { nombre, contenido }).pipe(errorLegible('No se pudo cargar el Libro IVA.')),
+    );
+  }
   iniciar(pedido: PedidoEjecucion): Promise<DetalleEjecucion> {
     return firstValueFrom(
       this.http.post<DetalleEjecucion>(`${this.url}/ejecuciones`, pedido).pipe(timeout(ESPERA_INICIAR_MS), errorLegible('No se pudo iniciar el control.')),
@@ -146,6 +188,14 @@ export class ApiService {
   }
 
   /** Un archivo del control como Blob, para bajarlo por el navegador (la descarga lleva los encabezados de sesión). */
+  /** El Excel o CSV del control como tabla (el ojo de «Archivos»), sin descargarlo. */
+  vistaArchivo(id: string, indice: number, nombre: string): Promise<VistaDeArchivo> {
+    return firstValueFrom(
+      this.http
+        .get<VistaDeArchivo>(`${this.url}/ejecuciones/${id}/clientes/${indice}/archivos/${encodeURIComponent(nombre)}/vista`)
+        .pipe(errorLegible('No se pudo abrir el archivo.')),
+    );
+  }
   archivo(id: string, indice: number, nombre: string): Promise<Blob> {
     return firstValueFrom(this.http.get(`${this.url}/ejecuciones/${id}/clientes/${indice}/archivos/${encodeURIComponent(nombre)}`, { responseType: 'blob' }));
   }
@@ -223,6 +273,17 @@ export interface ResultadoExportar {
   fallas: { nombre: string; motivo: string }[];
 }
 
+export interface ProductoXubio {
+  nombre: string;
+  codigo: string;
+}
+
+export interface ProductosXubio {
+  Compras: ProductoXubio[];
+  Ventas: ProductoXubio[];
+  actualizado: string | null;
+}
+
 export interface ResultadoCargaXubio {
   cliente: string;
   operacion: string;
@@ -231,6 +292,8 @@ export interface ResultadoCargaXubio {
   boton_importar_habilitado: boolean;
   /** true: Xubio dijo que importó · false: no importó · null: no se reconoció la respuesta (mirar en Xubio). */
   importado: boolean | null;
+  /** true: el bot cargó el archivo y frenó antes de «Importar» (lo aprieta la persona). */
+  frenado?: boolean;
   /** Lo que mostró Xubio después de «Importar». */
   mensaje: string;
   log: string[];
