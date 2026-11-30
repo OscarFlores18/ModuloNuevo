@@ -17,6 +17,8 @@ import {
   aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
 } from './logica';
 import { borrar, borrarTodo, conDemora, guardar, recuperar } from './guardado';
+import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
+import { HistorialPanel } from './historial-panel';
 
 /** Lo elegido en pantalla para cada archivo que no sale de la lectura. */
 interface Extras {
@@ -56,7 +58,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
  */
 @Component({
   selector: 'app-a-excel',
-  imports: [Encabezado, Alerta, Ayuda, VistaArchivo],
+  imports: [Encabezado, Alerta, Ayuda, VistaArchivo, HistorialPanel],
   styles: `
     :host {
       /* Los colores de la app (styles.css): mismo texto, bordes y azul que las demás pantallas. */
@@ -187,7 +189,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-nota td { padding-top: 0; }
     .cf-nota p { margin: 0; font-size: .8rem; color: var(--cf-tenue); }
     .cf-nota p.error { color: var(--cf-error); font-weight: 600; } .cf-nota p.aviso { color: var(--cf-aviso); }
-    .cf-vacio td { color: var(--cf-tenue); font-size: .86rem; }
+    /* Las filas a todo el ancho (colspan) no son «la última columna» de 40px: sin esto el
+       texto quedaba en una columna angosta, una palabra por renglón. */
+    .cf-libro td[colspan], .cf-libro th[colspan] { width: auto; }
+    /* No «.cf-vacio»: esa clase es global (styles.css, Clientes) y convertía la fila en un recuadro angosto. */
+    .cf-sin-filas td { padding-top: 6px; padding-bottom: 4px; }
+    .cf-vacio-caja { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 40px; padding: 12px 16px; border: 1px dashed var(--cf-borde-in); border-radius: 8px; background: var(--cf-fondo); color: var(--cf-tenue); font-size: .86rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cf-vacio-caja.aviso { border-color: #fcd34d; background: var(--cf-aviso-fondo); color: var(--cf-aviso); white-space: normal; }
     .cf-agregar td { padding-top: 2px; padding-bottom: 8px; }
     .cf-concepto { display: flex; gap: 6px; }
     .cf-concepto .cf-cod { flex: 0 0 56px; text-align: center; }
@@ -227,6 +235,14 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-menu-t { margin: 6px 10px 2px; font-size: .72rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--cf-tenue); }
     .cf-menu-vacio { margin: 4px 10px; font-size: .82rem; color: var(--cf-tenue); }
 
+    /* Historial: botón en el encabezado, marca en la pestaña y panel lateral */
+    .cf-hist-btn { display: inline-flex; align-items: center; gap: 6px; }
+    .cf-hist-btn svg { width: 15px; height: 15px; }
+    .cf-hist-n { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--cf-acento-suave); color: var(--cf-acento); font-size: .74rem; font-weight: 700; line-height: 18px; text-align: center; }
+    .cf-chip-exp { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 2px; border-radius: 50%; background: #dbeafe; color: var(--cf-acento); }
+    .cf-chip-exp.xubio { background: #dcfce7; color: #16a34a; }
+    .cf-chip-exp svg { width: 10px; height: 10px; }
+
     .cf-lectura { font-size: .86rem; color: var(--cf-suave); }
     .cf-lectura summary { cursor: pointer; padding: 4px 0; }
     .cf-lectura p { margin: 6px 0 0; }
@@ -236,7 +252,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     <app-encabezado
       titulo="Conversor de facturas"
       bajada="Subí la factura (foto, PDF o planilla): la leo, revisás lo que haga falta y la bajás a Excel o la preparás para Xubio."
-    />
+    >
+      <button type="button" class="mf-btn mf-btn-suave mf-btn-chico cf-hist-btn" (click)="historialAbierto.set(true)" aria-haspopup="dialog" [attr.aria-expanded]="historialAbierto()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+        Historial
+        @if (historial.cantidad()) { <span class="cf-hist-n">{{ historial.cantidad() }}</span> }
+      </button>
+    </app-encabezado>
 
     <input #entrada type="file" multiple class="sr-only" tabindex="-1" aria-hidden="true" [attr.accept]="acepta" (change)="elegir($event)" />
 
@@ -290,6 +312,12 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   <span class="cf-chip-nombre">{{ l.archivo }}</span>
                   <span class="cf-chip-estado" [class]="estado.nivel">{{ estado.texto }}</span>
                 </span>
+                @if (historial.deLectura(l); as h) {
+                  <span class="cf-chip-exp" [class.xubio]="h.estados.includes('xubio')" [title]="textoEstados(h.estados) + ' el ' + fechaCorta(h.fecha)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+                    <span class="sr-only">{{ textoEstados(h.estados) }}</span>
+                  </span>
+                }
               </button>
               <button type="button" class="cf-x" (click)="quitar(i)" [attr.aria-label]="'Quitar ' + l.archivo" [disabled]="leyendo()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -468,9 +496,9 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                             @if (f.estado !== 'ok') { <tr class="cf-nota"><td colspan="4"><p [class]="f.estado">{{ f.motivo }}</p></td></tr> }
                           } @empty {
                             @if (discriminaIva()) {
-                              <tr class="cf-nota"><td colspan="4"><p class="aviso">Una {{ l.encabezado['tipo'] }} discrimina el IVA: agregá la alícuota con su importe.</p></td></tr>
+                              <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja aviso">Una {{ l.encabezado['tipo'] }} discrimina el IVA: agregá la alícuota con su importe.</div></td></tr>
                             } @else {
-                              <tr class="cf-vacio"><td colspan="4">Sin IVA discriminado (factura B, C o tique).</td></tr>
+                              <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin IVA discriminado (factura B, C o tique).</div></td></tr>
                             }
                           }
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarAlicuota()" [disabled]="!puedeAgregarAlicuota()">+ Agregar alícuota</button></td></tr>
@@ -492,7 +520,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                             </tr>
                             <tr class="cf-nota"><td colspan="4"><p>En el Excel: {{ columnaTributo(t) }}@if (porcentaje(t); as p) { · {{ p }} de la base }</p></td></tr>
                           } @empty {
-                            <tr class="cf-vacio"><td colspan="4">Sin otros tributos.</td></tr>
+                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin otros tributos.</div></td></tr>
                           }
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar tributo</button></td></tr>
                         </tbody>
@@ -624,6 +652,10 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
         }
       }
     }
+
+    @if (historialAbierto()) {
+      <app-historial-panel (cerrar)="historialAbierto.set(false)" (reabrir)="reabrir($event)" />
+    }
   `,
 })
 export class PasarAExcel implements OnDestroy {
@@ -631,6 +663,27 @@ export class PasarAExcel implements OnDestroy {
   private readonly toast = inject(ToastService);
   private readonly alertas = inject(AlertasService);
   private readonly sanitizer = inject(DomSanitizer);
+  protected readonly historial = inject(HistorialConversor);
+
+  // --- Historial (panel lateral, ver historial-panel.ts) ---
+  protected readonly historialAbierto = signal(false);
+  protected readonly fechaCorta = fechaCorta;
+  protected readonly textoEstados = textoEstados;
+
+  /** Vuelve a poner el comprobante en el editor (lo leído y corregido; el archivo original no se guarda). */
+  protected reabrir(h: RegistroHistorial): void {
+    const resto = this.lecturas().filter((l) => l.archivo !== h.lectura.archivo);
+    this.lecturas.set([...resto, h.lectura]);
+    this.indice.set(resto.length);
+    this.historialAbierto.set(false);
+    if (!this.vistas()[h.lectura.archivo]) this.toast.info('Comprobante reabierto', 'Sin la vista del archivo original: solo lo leído y corregido.');
+  }
+
+  /** Exportado: queda en el historial (y la pestaña muestra la marca). */
+  private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial): void {
+    const f = this.estudio();
+    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null });
+  }
 
   protected readonly acepta = ACEPTA;
   protected readonly roles = ['emisor', 'receptor'] as const;
@@ -1120,9 +1173,11 @@ export class PasarAExcel implements OnDestroy {
       if (r.frenado) {
         // El archivo quedó cargado y «Importar» lo aprieta la persona en Chrome.
         poner(r.boton_importar_habilitado, r.mensaje);
+        if (r.boton_importar_habilitado) this.registrarEnHistorial(l, 'xubio');
         if (r.boton_importar_habilitado) this.toast.info('Archivo cargado en Xubio', `${f.operacion} · ${f.empresa}: revisalo y apretá «Importar» en Chrome.`);
       } else if (r.importado === true) {
         poner(true, `✓ Importada en Xubio (${f.empresa}, ${f.operacion}).${dijo}`);
+        this.registrarEnHistorial(l, 'xubio');
         this.toast.ok('Importada en Xubio', `${f.operacion} · ${f.empresa}`);
       } else if (r.importado === null) {
         poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana quedó abierta) antes de subirla de nuevo.`);
@@ -1310,6 +1365,10 @@ export class PasarAExcel implements OnDestroy {
       // El proveedor o cliente corregido a mano otra vez queda como se corrigió.
       this.lecturas.set([...resto, ...lecturas.map(aplicarContrapartes)]);
       this.indice.set(resto.length);
+      for (const l of lecturas) {
+        const h = this.historial.deLectura(l);
+        if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
+      }
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudieron leer los archivos.'));
     } finally {
@@ -1477,6 +1536,7 @@ export class PasarAExcel implements OnDestroy {
       // El modelo de Xubio es .xls (Excel 97-2003); lo demás, .xlsx.
       const tipo = /\.xls$/i.test(r.nombre) ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       descargarBlob(r.nombre, new Blob([bytes], { type: tipo }));
+      if (l.tipo === 'comprobante') this.registrarEnHistorial(l, 'excel');
       this.toast.ok('Excel listo', r.nombre);
     } catch (err) {
       this.toast.error('No se pudo armar el Excel', mensajeDeError(err, ''));
