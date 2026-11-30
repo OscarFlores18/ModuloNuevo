@@ -6,9 +6,9 @@ menú Inicio.
 
 | | |
 |---|---|
-| Versión | 1.3.9 (se ve al lado del título de la app y en el pie, con la fecha en que se armó) |
-| Tamaño | 90,7 MB |
-| SHA-256 | `D53AF6E6CFA8F991EB40CA800E23956F19DE9EC10292E6F1B5BC07DBE8A412DD` |
+| Versión | 1.4 (se ve al lado del título de la app y en el pie, con la fecha en que se armó) |
+| Tamaño | 126,6 MB |
+| SHA-256 | `4CD271F033657585A9A9F1DEE4C9C1B0D5952243B1E386EF98A0AB1B1A308ACC` |
 
 **[Ver y descargar ControlFCT-Setup.exe en la rama App](https://github.com/OscarFlores18/ModuloNuevo/blob/App/instalador/ControlFCT-Setup.exe)** — Windows 10/11 de 64 bits, sin Python ni Node. Está en la carpeta [`instalador/`](https://github.com/OscarFlores18/ModuloNuevo/tree/App/instalador).
 
