@@ -10,9 +10,9 @@ menú Inicio.
 | Tamaño | 126,6 MB |
 | SHA-256 | `4CD271F033657585A9A9F1DEE4C9C1B0D5952243B1E386EF98A0AB1B1A308ACC` |
 
-**[Ver y descargar ControlFCT-Setup.exe en la rama App](https://github.com/OscarFlores18/ModuloNuevo/blob/App/instalador/ControlFCT-Setup.exe)** — Windows 10/11 de 64 bits, sin Python ni Node. Está en la carpeta [`instalador/`](https://github.com/OscarFlores18/ModuloNuevo/tree/App/instalador).
+**[Descargar ControlFCT-Setup.exe desde Releases](https://github.com/OscarFlores18/ModuloNuevo/releases/latest)** — Windows 10/11 de 64 bits, sin Python ni Node. Cada versión queda publicada como una release del repositorio.
 
-Descarga directa: <https://github.com/OscarFlores18/ModuloNuevo/raw/App/instalador/ControlFCT-Setup.exe>
+Descarga directa (siempre la última versión): <https://github.com/OscarFlores18/ModuloNuevo/releases/latest/download/ControlFCT-Setup.exe>
 
 ---
 
@@ -29,8 +29,7 @@ No hace falta instalar Python, Node ni nada más, ni tener permisos de administr
 
 ## Cómo instalarlo
 
-1. Bajá **[ControlFCT-Setup.exe](https://github.com/OscarFlores18/ModuloNuevo/blob/App/instalador/ControlFCT-Setup.exe)**
-   y tocá **Download raw file** (la flecha hacia abajo).
+1. Bajá **[ControlFCT-Setup.exe](https://github.com/OscarFlores18/ModuloNuevo/releases/latest/download/ControlFCT-Setup.exe)**.
 2. Hacé doble clic en el archivo.
 3. Si aparece **«Windows protegió su PC»**: tocá **Más información** →
    **Ejecutar de todas formas**. Sale porque el programa no tiene firma digital
