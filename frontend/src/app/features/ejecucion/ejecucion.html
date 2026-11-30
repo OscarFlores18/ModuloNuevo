@@ -174,7 +174,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
           <div class="min-w-0 flex-1">
             <p class="m-0"><strong>{{ x.cambios.length === 1 ? 'Cambio aplicado' : x.cambios.length + ' cambios aplicados' }}</strong> · {{ x.cliente }} · {{ x.operacion }}</p>
-            <p class="m-0 mt-0.5 text-sm">Se corrigió con el dato de ARCA en el Libro IVA y el AUX del control. Hacé el mismo cambio en Xubio.</p>
+            <p class="m-0 mt-0.5 text-sm">Se corrigió con el dato de ARCA en el Libro IVA y el AUX del control. Hacé el mismo cambio en {{ esPropio(x.cliente) ? 'el sistema del cliente' : 'Xubio' }}.</p>
             <ul class="tr-arreglos">
               @for (c of x.cambios; track $index) {
                 <li><span class="mono">{{ c.comprobante }}</span> · {{ c.campo }}: <s class="tr-arreglo-antes">{{ c.antes }}</s> → <strong class="tr-arreglo-despues">{{ c.despues }}</strong></li>
@@ -199,7 +199,11 @@
                   <div class="tr-falt-cab">
                     <div class="tr-texto">
                       <span class="tr-orden"><span class="tr-num">{{ numero }}</span>Faltantes en IVA {{ tarea.operacion }} <span class="tr-falt-num">({{ faltantes.length }} {{ faltantes.length === 1 ? 'comprobante' : 'comprobantes' }})</span></span>
+                      @if (esPropio(tarea.cliente)) {
+                        <span class="tr-meta"><strong>{{ tarea.cliente }}</strong> · están en ARCA y no en su Libro IVA: cargalos en el sistema del cliente</span>
+                      } @else {
                       <span class="tr-meta"><strong>{{ tarea.cliente }}</strong>@if (nTildadas < faltantes.length) { · {{ nTildadas }} de {{ faltantes.length }} {{ nTildadas === 1 ? 'tildado' : 'tildados' }} para subir}</span>
+                      }
                     </div>
                     <span class="tr-acciones">
                       @if (puedeSubir(tarea.advertencia)) {
@@ -214,18 +218,22 @@
                   <div class="tr-falt-tabla">
                     <table>
                       <thead><tr>
+                        @if (!esPropio(tarea.cliente)) {
                         <th class="tr-falt-sel">
                           <input type="checkbox" [checked]="nTildadas === faltantes.length" [indeterminate]="nTildadas > 0 && nTildadas < faltantes.length"
                             [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Tildar / destildar todos'" aria-label="Subir todos" (change)="alternarTodas(tarea.advertencia, faltantes, $event)" />
-                        </th><th>Fecha</th><th>Tipo</th><th>Comprobante</th><th class="tr-falt-cuit">CUIT</th><th>Razón social</th><th class="num">Total</th></tr></thead>
+                        </th>
+                        }<th>Fecha</th><th>Tipo</th><th>Comprobante</th><th class="tr-falt-cuit">CUIT</th><th>Razón social</th><th class="num">Total</th></tr></thead>
                       <tbody>
                         @for (f of faltantes.slice(0, maxFaltantes); track $index) {
                           @let va = incluida(tarea.advertencia, f);
-                          <tr [class.tr-falt-fuera]="!va">
+                          <tr [class.tr-falt-fuera]="!va && !esPropio(tarea.cliente)">
+                            @if (!esPropio(tarea.cliente)) {
                             <td class="tr-falt-sel">
                               <input type="checkbox" [checked]="va" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()"
                                 [attr.aria-label]="'Subir ' + f.comprobante" (change)="alternarFila(tarea.advertencia, f, $event)" />
                             </td>
+                            }
                             <td>{{ f.fecha }}</td>
                             <td [title]="f.tipoCompleto">{{ f.tipo }}</td>
                             <td class="mono">{{ f.comprobante }}</td>
@@ -312,7 +320,7 @@
             </summary>
 
             <div class="ej-cliente-cuerpo">
-              <!-- Mientras corre: ARCA → Xubio → Auditoría con su estado, el paso de ahora y el avance del cliente -->
+              <!-- Mientras corre: ARCA → Xubio (o Libro IVA, sin Xubio) → Auditoría con su estado, el paso de ahora y el avance del cliente -->
               @if (activa()) {
                 <div class="ej-cli-avance">
                   <ol class="ej-stepper" [attr.aria-label]="'Pasos de ' + c.nombre">
@@ -369,8 +377,8 @@
                       <span class="mf-tenue text-xs font-semibold">{{ carpetaAbierta(c.nombre) ? 'Ocultar ▴' : 'Mostrar ▾' }}</span>
                     </button>
                     <button type="button" class="mf-btn mf-btn-suave mf-btn-chico ml-auto" (click)="descargarTodos(c)" [disabled]="descargando() === c.indice + '/*'"
-                      title="Guarda los archivos en Descargas, en la carpeta del cliente y del período.">
-                      {{ descargando() === c.indice + '/*' ? 'Descargando…' : 'Descargar todos' }}
+                      title="Te pregunta en qué carpeta guardar todos los archivos del control.">
+                      {{ descargando() === c.indice + '/*' ? 'Eligiendo carpeta…' : 'Descargar todos' }}
                     </button>
                   </div>
                   @if (carpetaAbierta(c.nombre)) {
@@ -380,7 +388,7 @@
                       @for (a of g.archivos; track a.nombre) {
                         @let clave = c.indice + '/' + a.nombre;
                         <li>
-                          <span class="mf-badge" [class.mf-badge-ok]="a.tipo === 'auditoria'" [class.mf-badge-acento]="a.tipo === 'arca' || a.tipo === 'xubio'">{{ etiquetaArchivo[a.tipo] }}</span>
+                          <span class="mf-badge" [class.mf-badge-ok]="a.tipo === 'auditoria'" [class.mf-badge-acento]="a.tipo === 'arca' || a.tipo === 'xubio'">{{ etiquetaDe(c.nombre, a.tipo) }}</span>
                           <span class="min-w-0 flex-1 truncate font-semibold" [title]="a.nombre">{{ a.nombre }}</span>
                           <span class="tabular-nums">{{ tamanoLegible(a.tamano) }}</span>
                           @if (sePuedeVer(a.nombre)) {

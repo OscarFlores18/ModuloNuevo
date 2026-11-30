@@ -1,5 +1,5 @@
 <form [formGroup]="form" (ngSubmit)="ejecutar()" class="flex flex-col gap-3" novalidate aria-labelledby="t-nuevo">
-  <app-encabezado id="t-nuevo" titulo="Nuevo control" bajada="Elegí los clientes y el período: los bots bajan ARCA y Xubio y arman la auditoría.">
+  <app-encabezado id="t-nuevo" titulo="Nuevo control" [bajada]="soloPropios() ? 'Cargá el Libro IVA del sistema del cliente: el bot baja ARCA y la auditoría lo cruza con ese libro.' : 'Elegí los clientes y el período: los bots bajan ARCA y Xubio y arman la auditoría.'">
     @if (ejecucion.hayActiva()) {
       <a routerLink="/ejecuciones" class="mf-badge mf-badge-ok no-underline"><span class="mf-punto mf-latido" aria-hidden="true"></span>Control en curso · ver</a>
     }
@@ -98,10 +98,55 @@
 
     <!-- Columna derecha -->
     <div class="nc-lado">
-      <!-- 2. Período y operaciones -->
+      <!-- 2. Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema, a mano.
+           Va antes del período: del nombre del archivo salen la fecha y la operación. -->
+      @if (propios().length) {
+        <section class="mf-panel !py-3" aria-labelledby="t-libros">
+          <div class="mf-panel-titulo !mb-2">
+            <h2 id="t-libros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">2</span>Libro IVA del sistema<app-ayuda texto="Estos clientes no usan Xubio: cargá el Excel del Libro IVA que exporta su sistema. Del nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026») se toman la operación y el período. El bot baja ARCA y la auditoría lo cruza con este libro, como el programa de Control de Materiales." /></h2>
+          </div>
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
+            @for (c of propios(); track c.nombre) {
+              @for (op of opsElegidas(); track op) {
+                @let libro = libros()[c.nombre]?.[op];
+                <li class="nc-libro" [class.nc-libro-ok]="!!libro">
+                  <span class="min-w-0 flex-1">
+                    <strong class="block truncate text-sm" [title]="c.nombre">{{ c.nombre }} · {{ op }}</strong>
+                    @if (libro) {
+                      <span class="mf-tenue block truncate text-xs" [title]="libro.nombre">✓ {{ libro.nombre }} · {{ libro.filas }} {{ libro.filas === 1 ? 'comprobante' : 'comprobantes' }}</span>
+                    } @else {
+                      <span class="mf-tenue text-xs">Falta el Excel del Libro IVA {{ op }}</span>
+                    }
+                  </span>
+                  <label class="mf-btn mf-btn-suave mf-btn-mini cursor-pointer" [class.opacity-60]="subiendoLibro() === c.nombre + '/' + op">
+                    {{ subiendoLibro() === c.nombre + '/' + op ? 'Cargando…' : libro ? 'Cambiar' : 'Cargar' }}
+                    <input type="file" class="sr-only" accept=".xlsx,.xls,.csv" (change)="cargarLibro(c.nombre, op, $event)" [disabled]="!!subiendoLibro()" [attr.aria-label]="'Libro IVA ' + op + ' de ' + c.nombre" />
+                  </label>
+                  @if (libro) {
+                    <button type="button" class="mf-icono-btn mf-icono-btn-peligro" (click)="quitarLibro(c.nombre, op)" [attr.aria-label]="'Quitar el Libro IVA ' + op + ' de ' + c.nombre">✕</button>
+                  }
+                </li>
+              } @empty {
+                <li class="nc-libro">
+                  <span class="min-w-0 flex-1">
+                    <strong class="block truncate text-sm" [title]="c.nombre">{{ c.nombre }}</strong>
+                    <span class="mf-tenue text-xs">Cargá su Libro IVA: la operación y el período salen del nombre del archivo.</span>
+                  </span>
+                  <label class="mf-btn mf-btn-mini cursor-pointer" [class.opacity-60]="subiendoLibro() === c.nombre + '/*'">
+                    {{ subiendoLibro() === c.nombre + '/*' ? 'Cargando…' : 'Cargar Libro IVA' }}
+                    <input type="file" class="sr-only" accept=".xlsx,.xls,.csv" (change)="cargarLibro(c.nombre, null, $event)" [disabled]="!!subiendoLibro()" [attr.aria-label]="'Libro IVA de ' + c.nombre" />
+                  </label>
+                </li>
+              }
+            }
+          </ul>
+        </section>
+      }
+
+      <!-- Período y operaciones -->
       <section class="mf-panel !py-3" aria-labelledby="t-parametros" data-tour="periodo">
         <div class="mf-panel-titulo !mb-2">
-          <h2 id="t-parametros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">2</span>Período y operaciones</h2>
+          <h2 id="t-parametros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">{{ propios().length ? 3 : 2 }}</span>Período y operaciones</h2>
         </div>
 
         <fieldset class="m-0 border-0 p-0" formGroupName="periodo">
@@ -131,6 +176,9 @@
               <input class="mf-input !w-40" type="date" [max]="hoyIso" formControlName="hasta" aria-label="Hasta" [attr.aria-invalid]="invalido('periodo.hasta') || form.controls.periodo.hasError('rangoInvertido')" />
             }
           </div>
+          @if (propios().length && periodoDelLibro(); as del) {
+            <p class="m-0 mt-1.5 text-xs font-semibold text-acento">{{ del }}</p>
+          }
           @if (avisoPeriodo(); as av) {
             <app-alerta class="mt-2" nivel="aviso" [mensajes]="[av]" [descartable]="true" (cerrado)="avisoPeriodo.set(null)" />
           }
@@ -158,47 +206,11 @@
         </fieldset>
       </section>
 
-      <!-- Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema, a mano -->
-      @if (propios().length) {
-        <section class="mf-panel !py-3" aria-labelledby="t-libros">
-          <div class="mf-panel-titulo !mb-2">
-            <h2 id="t-libros" class="!text-lg">Libro IVA del sistema<app-ayuda texto="Estos clientes no usan Xubio: cargá el Excel del Libro IVA que exporta su sistema. El control lo cruza con lo que baja de ARCA, como el programa de Control de Materiales." /></h2>
-          </div>
-          @if (!opsElegidas().length) {
-            <p class="mf-tenue m-0 text-sm">Elegí las operaciones para cargar los libros.</p>
-          }
-          <ul class="m-0 flex list-none flex-col gap-2 p-0">
-            @for (c of propios(); track c.nombre) {
-              @for (op of opsElegidas(); track op) {
-                @let libro = libros()[c.nombre]?.[op];
-                <li class="nc-libro" [class.nc-libro-ok]="!!libro">
-                  <span class="min-w-0 flex-1">
-                    <strong class="block truncate text-sm" [title]="c.nombre">{{ c.nombre }} · {{ op }}</strong>
-                    @if (libro) {
-                      <span class="mf-tenue block truncate text-xs" [title]="libro.nombre">✓ {{ libro.nombre }} · {{ libro.filas }} {{ libro.filas === 1 ? 'comprobante' : 'comprobantes' }}</span>
-                    } @else {
-                      <span class="mf-tenue text-xs">Falta el Excel del Libro IVA {{ op }}</span>
-                    }
-                  </span>
-                  <label class="mf-btn mf-btn-suave mf-btn-mini cursor-pointer" [class.opacity-60]="subiendoLibro() === c.nombre + '/' + op">
-                    {{ subiendoLibro() === c.nombre + '/' + op ? 'Cargando…' : libro ? 'Cambiar' : 'Cargar' }}
-                    <input type="file" class="sr-only" accept=".xlsx,.xls,.csv" (change)="cargarLibro(c.nombre, op, $event)" [disabled]="!!subiendoLibro()" [attr.aria-label]="'Libro IVA ' + op + ' de ' + c.nombre" />
-                  </label>
-                  @if (libro) {
-                    <button type="button" class="mf-icono-btn mf-icono-btn-peligro" (click)="quitarLibro(c.nombre, op)" [attr.aria-label]="'Quitar el Libro IVA ' + op + ' de ' + c.nombre">✕</button>
-                  }
-                </li>
-              }
-            }
-          </ul>
-        </section>
-      }
-
-      <!-- 3. Xubio: una línea si la contraseña ya está guardada -->
+      <!-- Xubio (solo si algún cliente lo usa): una línea si la contraseña ya está guardada -->
       @if (necesitaXubio()) {
       <section class="mf-panel !py-3" aria-labelledby="t-xubio" formGroupName="xubio" data-tour="xubio">
         <div class="mf-panel-titulo !mb-2">
-          <h2 id="t-xubio" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">3</span>Cuenta de Xubio<app-ayuda texto="El usuario del estudio en Xubio. El bot entra con esa cuenta y elige la empresa por el nombre del cliente." /></h2>
+          <h2 id="t-xubio" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">{{ propios().length ? 4 : 3 }}</span>Cuenta de Xubio<app-ayuda texto="El usuario del estudio en Xubio. El bot entra con esa cuenta y elige la empresa por el nombre del cliente." /></h2>
         </div>
         @if (guardadaXubio() && !cambiandoClave()) {
           <div class="nc-xubio-lista" role="status">

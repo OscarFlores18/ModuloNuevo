@@ -213,3 +213,18 @@ def test_nuevo_control_usa_el_libro_cargado_a_mano(entorno, tmp_path, monkeypatc
     assert pasos["xubio"]["estado"] == "ok", pasos["xubio"]
     assert pasos["auditoria_compras"]["estado"] == "ok"
     assert cruces == [("Compras", True)]
+
+
+def test_periodo_y_operacion_salen_del_nombre_del_libro():
+    from backend.app.services.libros_propios import periodo_de_nombre
+
+    assert periodo_de_nombre("Libro IVA COMPRAS-msf-202611-al 24112026.xlsx") == {
+        "operacion": "Compras", "desde": "01/11/2026", "hasta": "24/11/2026",
+    }
+    assert periodo_de_nombre("Libro IVA VENTAS-msf-202610-al 31102026.xls") == {
+        "operacion": "Ventas", "desde": "01/10/2026", "hasta": "31/10/2026",
+    }
+    # Sin «al …»: el mes entero. Con un «al» de otro mes: también el mes entero.
+    assert periodo_de_nombre("Libro IVA COMPRAS-msf-202602.xlsx")["hasta"] == "28/02/2026"
+    assert periodo_de_nombre("Libro IVA COMPRAS-msf-202611-al 05122026.xlsx")["hasta"] == "30/11/2026"
+    assert periodo_de_nombre("libro.xlsx") == {}

@@ -903,7 +903,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             bajar_excel=True,
                             # El CSV de ARCA es el que se sube a Xubio («Subir a
                             # Xubio» deja solo las filas faltantes, sin reescribirlas).
-                            bajar_csv=True,
+                            # Los clientes sin Xubio (MATERIALES) no lo usan.
+                            bajar_csv=_cli not in p.get("libro_propio", []),
                         )
                     except (SesionVencida, FiltroNoDisponible, PlaywrightTimeout) as exc:
                         # PlaywrightTimeout: ARCA lento (no abrió la pestaña o no
@@ -1254,8 +1255,9 @@ def exportar_archivos(
 ) -> dict:
     """Copia los archivos del cliente con el formato de la app de escritorio y DRLiqui.
 
-    - Con carpeta elegida (por ejemplo, la del cliente que ya existe):
-      `<elegida>/<mmaaaa>/Control de facturas/`.
+    - Con carpeta elegida: se crea adentro la del cliente, igual que en Descargas:
+      `<elegida>/<Cliente>/<mmaaaa>/Control de facturas/`. Si lo elegido ya es la
+      carpeta del cliente (se llama igual), no se repite: `<elegida>/<mmaaaa>/…`.
     - Sin carpeta elegida: se crea la del cliente en Descargas:
       `<Descargas>/<Cliente>/<mmaaaa>/Control de facturas/`. Si vuelve Descargas
       misma (la ventana abre ahí y se tocó «Seleccionar carpeta» sin entrar a
@@ -1274,7 +1276,11 @@ def exportar_archivos(
         if destino is not None:
             if not Path(destino).is_dir():
                 raise ErrorEjecucion(f"La carpeta «{destino}» no existe.", 422)
-            carpeta = Path(destino) / f"{mes}{anio}"
+            del_cliente = nombre_carpeta(ej.clientes[indice].nombre)
+            raiz = Path(destino)
+            if raiz.name.casefold() != del_cliente.casefold():
+                raiz = raiz / del_cliente
+            carpeta = raiz / f"{mes}{anio}"
             carpeta.mkdir(parents=True, exist_ok=True)
         else:
             # carpeta_cliente ya incluye «Control de facturas»; el plan la agrega.

@@ -200,13 +200,14 @@ export class ApiService {
     return firstValueFrom(this.http.get(`${this.url}/ejecuciones/${id}/clientes/${indice}/archivos/${encodeURIComponent(nombre)}`, { responseType: 'blob' }));
   }
   /**
-   * Con el backend en esta PC: copia los archivos del cliente a
-   * Descargas/Cliente/mmaaaa/Control de facturas/N° control (sin .zip ni ventanas).
+   * Con el backend en esta PC: abre la ventana de Windows para elegir la carpeta y
+   * copia ahí los archivos del cliente (<elegida>/mmaaaa/Control de facturas/N° control).
+   * Si se cierra sin elegir, vuelve `cancelado` y no se copia nada.
    */
   exportar(id: string, indice: number): Promise<ResultadoExportar> {
     return firstValueFrom(
       this.http
-        .post<ResultadoExportar>(`${this.url}/ejecuciones/${id}/clientes/${indice}/exportar`, {}, { params: { ventana: false } })
+        .post<ResultadoExportar>(`${this.url}/ejecuciones/${id}/clientes/${indice}/exportar`, {}, { params: { ventana: true } })
         .pipe(errorLegible('No se pudieron guardar los archivos.')),
     );
   }
@@ -265,6 +266,8 @@ ${cuerpo}`.trim();
 }
 
 export interface ResultadoExportar {
+  /** Se cerró la ventana sin elegir carpeta: no se copió nada (y no vienen los demás campos). */
+  cancelado?: boolean;
   /** Dónde quedaron (…\Cliente\mmaaaa\Control de facturas\N° control). */
   carpeta: string;
   elegida: boolean;

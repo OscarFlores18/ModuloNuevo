@@ -28,6 +28,11 @@ export interface LibroPropioSubido {
   id: string;
   nombre: string;
   filas: number;
+  /** Lo que dice el nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026»). */
+  operacion?: 'Ventas' | 'Compras';
+  /** dd/mm/aaaa */
+  desde?: string;
+  hasta?: string;
 }
 
 export interface ClienteEntrada {
@@ -118,7 +123,7 @@ export interface ResultadoConversion {
   archivos: string[];
   partidas: Partial<Record<'Ventas' | 'Compras', number>>;
   /** Los comprobantes de cada .zip, para mostrarlos antes de subir. */
-  filas?: Partial<Record<'Ventas' | 'Compras', { fecha: string; tipo: string; comprobante: string; cuit: string; razon: string; total: string | number }[]>>;
+  filas?: Partial<Record<'Ventas' | 'Compras', { fecha: string; tipo: string; comprobante: string; cuit: string; razon: string; iva?: number | null; iva_detalle?: IvaAlicuota[]; total: string | number }[]>>;
   /** Un .zip por operación con partidas, cada uno con un solo CSV (lo que pide Xubio). */
   /** `original`: el .zip que exportó ARCA en el control, que se sube sin tocar. */
   zips: Partial<Record<'Ventas' | 'Compras', { nombre: string; contenido: string; original?: boolean }>>;
@@ -299,7 +304,16 @@ export interface FilaFaltanteExcel {
   /** Solo dígitos. */
   cuit: string;
   razon: string;
+  /** El IVA del comprobante: la suma de sus columnas «IVA x%» del Excel de Mis comprobantes (0 en Factura C). Sin signo. */
+  iva?: number | null;
+  /** Las columnas «IVA x%» con importe: [{alicuota: '21%', monto: 350000}, …]. */
+  iva_detalle?: IvaAlicuota[];
   total: number | null;
+}
+
+export interface IvaAlicuota {
+  alicuota: string;
+  monto: number;
 }
 
 /** Lo que no cruzó de un cliente, tal como está en sus AUX, por operación (solo las que tienen AUX). */
