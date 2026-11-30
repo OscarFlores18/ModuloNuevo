@@ -369,8 +369,8 @@
                       <span class="mf-tenue text-xs font-semibold">{{ carpetaAbierta(c.nombre) ? 'Ocultar ▴' : 'Mostrar ▾' }}</span>
                     </button>
                     <button type="button" class="mf-btn mf-btn-suave mf-btn-chico ml-auto" (click)="descargarTodos(c)" [disabled]="descargando() === c.indice + '/*'"
-                      title="Guarda los archivos en Descargas, en la carpeta del cliente y del período.">
-                      {{ descargando() === c.indice + '/*' ? 'Descargando…' : 'Descargar todos' }}
+                      title="Te pregunta en qué carpeta guardar todos los archivos del control.">
+                      {{ descargando() === c.indice + '/*' ? 'Eligiendo carpeta…' : 'Descargar todos' }}
                     </button>
                   </div>
                   @if (carpetaAbierta(c.nombre)) {

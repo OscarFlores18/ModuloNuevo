@@ -3,6 +3,39 @@
  * archivo va a Descargas. En la app de escritorio (WebView2) se ve en el panel
  * de descargas de arriba a la derecha.
  */
+/** Lo mínimo de la File System Access API que se usa (no está en los tipos de TS). */
+interface CarpetaElegida {
+  name: string;
+  getFileHandle(nombre: string, opciones: { create: boolean }): Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }>;
+}
+
+/** ¿El navegador deja elegir una carpeta (`showDirectoryPicker`)? */
+export function puedeElegirCarpeta(): boolean {
+  return typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+}
+
+/**
+ * Pide una carpeta con el explorador del navegador y guarda ahí cada archivo.
+ * `null` si se cerró sin elegir (no se guarda nada); si no, el nombre de la carpeta.
+ */
+export async function guardarEnCarpeta(archivos: readonly { nombre: string; obtener: () => Promise<Blob> }[]): Promise<string | null> {
+  const elegir = (window as unknown as { showDirectoryPicker: (o: object) => Promise<CarpetaElegida> }).showDirectoryPicker;
+  let carpeta: CarpetaElegida;
+  try {
+    carpeta = await elegir({ id: 'control-fct', mode: 'readwrite', startIn: 'downloads' });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return null;
+    throw e;
+  }
+  for (const a of archivos) {
+    const archivo = await carpeta.getFileHandle(a.nombre, { create: true });
+    const escritura = await archivo.createWritable();
+    await escritura.write(await a.obtener());
+    await escritura.close();
+  }
+  return carpeta.name;
+}
+
 export function descargarBlob(nombre: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
