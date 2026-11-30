@@ -1439,17 +1439,22 @@ function bloqueSubir(
   const { ops, grupos, porOp, hoja } = sinCruce(items, cliente, hojas, 'arca', marcado.ejecucionId);
   if (!ops.length) return '';
   let n = 0;
-  const botones: string[] = [];
+  // Una fila de acciones por operación (con Ventas y Compras, cada una con su nombre adelante):
+  // subir, y avisarle al cliente que ya las cargamos (faltan percepciones, centro de costo y
+  // forma de pago) o, si las carga él, cuáles tiene que cargar.
+  const filasAcciones: string[] = [];
   for (const [op, { n: k, adv }] of porOp) {
     n += k;
     const a = adv ?? faltanteDesdeExcel(cliente, op, k);
     const tildadas = grupos.filter((g) => g.subir?.op === op && g.subir.incluida).length;
-    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, porOp.size > 1, tildadas));
-    // Avisarle al cliente: que ya las cargamos (faltan percepciones, centro de costo y
-    // forma de pago) o, si las carga él, cuáles tiene que cargar.
+    const botones: string[] = [];
+    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, false, tildadas));
     if (adv && (adv.comprobantes as FilaConError[]).some((f) => 'fila' in f && !f.motivo)) {
-      const varias = porOp.size > 1;
-      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, varias, 'cargadas')}${botonMail(adv, canEdit, undefined, varias, 'a_cargar')}</span>`);
+      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, false, 'cargadas')}${botonMail(adv, canEdit, undefined, false, 'a_cargar')}</span>`);
+    }
+    if (botones.length) {
+      const nombre = porOp.size > 1 ? `<span class="ve-op-nombre">${esc(op)}</span>` : '';
+      filasAcciones.push(`<div class="ve-op-acciones" role="group" aria-label="Acciones de ${esc(op)}">${nombre}${botones.join('')}</div>`);
     }
   }
   const tildadas = grupos.filter((g) => g.subir?.incluida).length;
@@ -1472,9 +1477,9 @@ function bloqueSubir(
           <span class="ve-titulo">Partidas de ARCA no encontradas en el ${esc(libroDe(ops))}${cantidadTexto(n)}</span>
           <span class="ve-que-hacer">${queHacer}</span>
         </span>
-        <span class="ve-derecha ve-derecha-subir"><span class="ve-metas">${meta}</span>${botones.length ? `<span class="ve-acciones ve-acciones-subir">${botones.join('')}</span>` : ''}</span>
+        <span class="ve-derecha"><span class="ve-metas">${meta}</span></span>
       </summary>
-      <div class="ve-cuerpo">${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
+      <div class="ve-cuerpo">${filasAcciones.length ? `<div class="ve-barra-subir">${filasAcciones.join('')}</div>` : ''}${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
     </details>`;
 }
 
@@ -1768,12 +1773,17 @@ const ESTILOS = `
     .ve-acciones > [data-op-mail][hidden] { display: none; }
     /* «Subir a Xubio»: arriba lo que cuenta; abajo «Subir» a todo el ancho y, debajo,
        los dos mails al cliente lado a lado y del mismo ancho. */
-    .ve-derecha-subir { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
     .ve-metas { display: flex; justify-content: flex-end; gap: 10px; }
-    .ve-acciones-subir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .ve-acciones-subir > .ve-boton-chico { grid-column: 1 / -1; }
-    .ve-acciones-subir > [data-op-mail] { display: contents; }
-    .ve-acciones-subir [data-op-mail] .ve-boton { padding: 8px 14px; }
+    /* «Subir a Xubio»: las acciones en una barra a todo el ancho, una fila compacta por
+       operación (antes iban apiladas a la derecha y no entraban). */
+    .ve-barra-subir { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+    .ve-op-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ve-op-acciones > [data-op-mail] { display: contents; }
+    .ve-op-nombre { min-width: 68px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #475569; }
+    .ve-barra-subir .ve-boton { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico) { background: #fff; border: 1px solid #c3cfe4; color: #1d4ed8 !important; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):hover:not(:disabled) { background: #eff6ff; border-color: #1d4ed8; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: #f1f5f9; color: #94a3b8 !important; }
     .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 10px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
     .ve-boton:hover:not(:disabled) { background: #1d4ed8; }
     .ve-boton:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
