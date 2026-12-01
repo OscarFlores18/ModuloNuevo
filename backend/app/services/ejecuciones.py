@@ -12,8 +12,8 @@ Las sesiones de ARCA y Xubio se comparten entre clientes y pasos: un solo login
 por credencial. ARCA se mantiene viva con pings al portal y se renueva sola si
 vence por inactividad (ver `bots/sesiones.py` y `bots/arca.py`).
 
-Hay una sola ejecución a la vez: los bots usan Chrome (con la ventana a la vista) en la
-computadora del servidor; con MODULONUEVO_HEADLESS=1 corren ocultos.
+Hay una sola ejecución a la vez: los bots usan Chrome en la
+computadora del servidor, ocultos; con MODULONUEVO_HEADLESS=0 se ven.
 """
 
 from __future__ import annotations
@@ -449,6 +449,36 @@ def _pasos_para(p: dict, libro_propio: bool = False) -> list[Paso]:
     return pasos
 
 
+CAMPOS_POR_CLIENTE = ("desde", "hasta", "ventas", "compras")
+
+
+def parametros_de(parametros: dict, cliente: str) -> dict:
+    """Los parámetros con los que corre ese cliente: los generales y, encima, su
+    período u operaciones propios (``por_cliente``)."""
+    propio = (parametros.get("por_cliente") or {}).get(cliente) or {}
+    return {**parametros, **{k: v for k, v in propio.items() if k in CAMPOS_POR_CLIENTE}}
+
+
+def _periodo(texto_desde: str, texto_hasta: str, quien: str, ajustes: list[str], avisos: list[str]) -> tuple[str, str]:
+    """Valida un período y lo devuelve como texto DD/MM/AAAA. Si termina después de
+    hoy, se recorta a hoy (ARCA no acepta fechas futuras) y queda el aviso."""
+    sufijo = f" ({quien})" if quien else ""
+    desde = _validar_fecha(texto_desde, "Desde" + sufijo, ajustes)
+    hasta = _validar_fecha(texto_hasta, "Hasta" + sufijo, ajustes)
+    if hasta < desde:
+        raise ErrorEjecucion(f"La fecha «Hasta»{sufijo} es anterior a «Desde».", 422)
+    hoy = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if desde > hoy:
+        raise ErrorEjecucion(f"El período{sufijo} empieza el {desde:%d/%m/%Y}, que todavía no llegó.", 422)
+    if hasta > hoy:
+        avisos.append(
+            f"El período{sufijo} pedía hasta el {hasta:%d/%m/%Y}, que todavía no "
+            f"llegó: se controla hasta hoy, {hoy:%d/%m/%Y}."
+        )
+        hasta = hoy
+    return desde.strftime("%d/%m/%Y"), hasta.strftime("%d/%m/%Y")
+
+
 def _validar_fecha(texto: str, etiqueta: str, ajustes: list[str] | None = None) -> datetime:
     """DD/MM/AAAA. Un día que el mes no tiene (31/02, 31/11) se lleva al último
     día del mes en vez de cortar el control; el ajuste queda en `ajustes`."""
@@ -505,23 +535,40 @@ def _iniciar(
         )
 
     ajustes_fecha: list[str] = []
-    desde = _validar_fecha(pedido.get("desde", ""), "Desde", ajustes_fecha)
-    hasta = _validar_fecha(pedido.get("hasta", ""), "Hasta", ajustes_fecha)
-    if hasta < desde:
-        raise ErrorEjecucion("La fecha «Hasta» es anterior a «Desde».", 422)
+    avisos_fecha: list[str] = []
     # ARCA no acepta fechas futuras: si el mes no terminó (ej. hoy es 26 y se
     # pidió hasta el 30), se toma la fecha más alta posible, que es hoy.
-    hoy = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    if desde > hoy:
-        raise ErrorEjecucion(
-            f"El período empieza el {desde:%d/%m/%Y}, que todavía no llegó.", 422
-        )
-    hasta_pedido = hasta
-    hasta = min(hasta, hoy)
-
+    desde, hasta = _periodo(pedido.get("desde", ""), pedido.get("hasta", ""), "", ajustes_fecha, avisos_fecha)
     ventas, compras = bool(pedido.get("ventas")), bool(pedido.get("compras"))
-    if not (ventas or compras):
-        raise ErrorEjecucion("Elegí Ventas, Compras o las dos.", 422)
+
+    # Cada cliente puede tener su período o sus operaciones (uno solo Ventas, otro
+    # hasta el 24): se guarda solo lo que cambia respecto del pedido general.
+    por_cliente: dict[str, dict] = {}
+    for nombre, propio in (pedido.get("por_cliente") or {}).items():
+        if nombre not in nombres or not isinstance(propio, dict):
+            continue
+        ajuste: dict = {}
+        if propio.get("desde") or propio.get("hasta"):
+            d, h = _periodo(propio.get("desde") or desde, propio.get("hasta") or hasta, nombre, ajustes_fecha, avisos_fecha)
+            if (d, h) != (desde, hasta):
+                ajuste.update(desde=d, hasta=h)
+        for op, general in (("ventas", ventas), ("compras", compras)):
+            if op in propio and bool(propio[op]) != general:
+                ajuste[op] = bool(propio[op])
+        if ajuste:
+            por_cliente[nombre] = ajuste
+
+    def ops_de(nombre: str) -> tuple[bool, bool]:
+        a = por_cliente.get(nombre, {})
+        return a.get("ventas", ventas), a.get("compras", compras)
+
+    sin_ops = [n for n in nombres if not any(ops_de(n))]
+    if sin_ops:
+        raise ErrorEjecucion(
+            "Elegí Ventas, Compras o las dos"
+            + (f" para {', '.join(sin_ops)}." if len(sin_ops) < len(nombres) else "."),
+            422,
+        )
 
     pasos = pedido.get("pasos") or {}
     pasos = {k: bool(pasos.get(k)) for k in ("arca", "xubio", "auditoria")}
@@ -547,7 +594,8 @@ def _iniciar(
     if propios and (pasos["xubio"] or pasos["auditoria"]):
         pedidos = pedido.get("libros") or {}
         for nombre in propios:
-            for op, elegida in (("Ventas", ventas), ("Compras", compras)):
+            v, c = ops_de(nombre)
+            for op, elegida in (("Ventas", v), ("Compras", c)):
                 if not elegida:
                     continue
                 ident = str((pedidos.get(nombre) or {}).get(op) or "")
@@ -580,10 +628,11 @@ def _iniciar(
         )
 
     parametros = {
-        "desde": desde.strftime("%d/%m/%Y"),
-        "hasta": hasta.strftime("%d/%m/%Y"),
+        "desde": desde,
+        "hasta": hasta,
         "ventas": ventas,
         "compras": compras,
+        "por_cliente": por_cliente,
         "pasos": pasos,
         "carpeta": str(carpeta),
         "xubio_usuario": xubio_usuario,
@@ -594,16 +643,12 @@ def _iniciar(
         id=uuid.uuid4().hex[:12],
         usuario=usuario,
         parametros=parametros,
-        clientes=[ClienteEnCurso(n, _pasos_para(parametros, n in propios)) for n in nombres],
+        clientes=[ClienteEnCurso(n, _pasos_para(parametros_de(parametros, n), n in propios)) for n in nombres],
     )
     for ajuste in ajustes_fecha:
         ej.registrar(f"[AVISO] {ajuste}", "aviso")
-    if hasta < hasta_pedido:
-        ej.registrar(
-            f"[AVISO] El período pedía hasta el {hasta_pedido:%d/%m/%Y}, que todavía no "
-            f"llegó: se controla hasta hoy, {hasta:%d/%m/%Y}.",
-            "aviso",
-        )
+    for aviso in avisos_fecha:
+        ej.registrar(f"[AVISO] {aviso}", "aviso")
     with _lock:
         _cargar_historial()
         _ejecuciones[ej.id] = ej
@@ -861,12 +906,19 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             def toca(paso: Paso) -> bool:
                 return not reintento or paso.estado in ("pendiente", "error")
 
+            # Su período y sus operaciones (pueden ser distintos a los del resto).
+            p = parametros_de(ej.parametros, cli.nombre)
+            _, mes, anio = p["desde"].split("/")
+
             ej.cliente_actual = indice
             cli.estado = "en_curso"
             if reintento:
                 ej.registrar(f"[REINTENTO {indice + 1}/{len(ej.clientes)}] {cli.nombre}")
             else:
                 ej.registrar(f"[{indice + 1}/{len(ej.clientes)}] PROCESANDO: {cli.nombre}")
+            if cli.nombre in (ej.parametros.get("por_cliente") or {}):
+                ops = " y ".join(o for o, si in (("Ventas", p["ventas"]), ("Compras", p["compras"])) if si)
+                ej.registrar(f" -> Período propio: {p['desde']} al {p['hasta']} · {ops}")
 
             # Si la credencial de este cliente no se puede leer (clave que no se
             # descifra, cliente borrado), fallan sus pasos de ARCA y el control
@@ -1255,7 +1307,7 @@ def zip_de_archivos(ej: Ejecucion, indice: int) -> tuple[str, bytes]:
     """«Descargar todos» sin ventanas (servidor): un .zip con
     <Cliente>/<mmaaaa>/Control de facturas/<N° control>/…"""
     origen, plan = plan_de_archivos(ej, indice)
-    _, mes, anio = ej.parametros["desde"].split("/")
+    _, mes, anio = parametros_de(ej.parametros, ej.clientes[indice].nombre)["desde"].split("/")
     raiz = Path(nombre_carpeta(ej.clientes[indice].nombre), f"{mes}{anio}")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
@@ -1289,7 +1341,7 @@ def exportar_archivos(
     los demás se copian igual y ese queda en `fallas`.
     """
     origen, plan = plan_de_archivos(ej, indice)
-    _, mes, anio = ej.parametros["desde"].split("/")
+    _, mes, anio = parametros_de(ej.parametros, ej.clientes[indice].nombre)["desde"].split("/")
     base = Path(base_por_defecto or Path.home() / "Downloads")
     if destino is not None and _misma_carpeta(destino, base):
         destino = None
@@ -1486,8 +1538,8 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
         procesar_cruce(
             cli.nombre,
             operacion,
-            ej.parametros["desde"],
-            ej.parametros["hasta"],
+            parametros_de(ej.parametros, cli.nombre)["desde"],
+            parametros_de(ej.parametros, cli.nombre)["hasta"],
             str(carpeta),
             ruta_arca_manual=str(carpeta / arca),
             ruta_xubio_manual=str(ruta_libro),

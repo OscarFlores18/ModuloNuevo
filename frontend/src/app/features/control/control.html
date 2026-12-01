@@ -79,16 +79,21 @@
           </div>
           <ol class="nc-lista-alta nc-lista-elegidos m-0 list-none space-y-0.5 overflow-y-auto p-1.5" aria-label="Clientes a procesar, en orden">
             @for (c of elegidos(); track c.nombre; let i = $index, primero = $first, ultimo = $last) {
-              <li class="mf-item mf-item-elegido !py-1 flex-wrap" [class.nc-destacado]="destacado(c.nombre)">
+              <li class="mf-item mf-item-elegido !py-1 flex-wrap nc-elegible" [class.nc-destacado]="destacado(c.nombre)" [class.nc-activo]="clienteActivo() === c.nombre"
+                (click)="verPeriodoDe(clienteActivo() === c.nombre ? null : c.nombre)" [attr.aria-current]="clienteActivo() === c.nombre ? 'true' : null"
+                [title]="clienteActivo() === c.nombre ? 'Tocá de nuevo para volver al período de todos' : 'Tocá para ver y cambiar su período y operaciones'">
                 <span class="mono w-5 shrink-0 text-center text-xs font-bold text-acento">{{ i + 1 }}</span>
                 <span class="nc-nombre min-w-[4.5rem] flex-1 font-semibold" [title]="c.nombre">{{ c.nombre }}</span>
                 @if (c.faltantes.length) { <span class="mf-badge mf-badge-aviso" [title]="'Falta: ' + c.faltantes.join(', ')">Faltan datos</span> }
                 @for (e of etiquetasControl(c.nombre); track e.texto) {
                   <span class="mf-badge shrink-0" [class.mf-badge-aviso]="e.repetido" [class.mf-badge-ok]="!e.repetido" [title]="e.titulo">{{ e.texto }}</span>
                 }
-                <button type="button" class="mf-icono-btn" (click)="mover(i, -1)" [disabled]="primero" [attr.aria-label]="'Subir ' + c.nombre">▴</button>
-                <button type="button" class="mf-icono-btn" (click)="mover(i, 1)" [disabled]="ultimo" [attr.aria-label]="'Bajar ' + c.nombre">▾</button>
-                <button type="button" class="mf-icono-btn mf-icono-btn-peligro" (click)="quitar(c.nombre)" [attr.aria-label]="'Quitar ' + c.nombre">✕</button>
+                @if (textoPropio(c.nombre); as propio) {
+                  <span class="mf-badge nc-propio shrink-0" title="Período u operaciones propios de este cliente">{{ propio }}</span>
+                }
+                <button type="button" class="mf-icono-btn" (click)="$event.stopPropagation(); mover(i, -1)" [disabled]="primero" [attr.aria-label]="'Subir ' + c.nombre">▴</button>
+                <button type="button" class="mf-icono-btn" (click)="$event.stopPropagation(); mover(i, 1)" [disabled]="ultimo" [attr.aria-label]="'Bajar ' + c.nombre">▾</button>
+                <button type="button" class="mf-icono-btn mf-icono-btn-peligro" (click)="$event.stopPropagation(); quitar(c.nombre)" [attr.aria-label]="'Quitar ' + c.nombre">✕</button>
               </li>
             } @empty {
               <li class="mf-tenue px-2 py-6 text-center text-sm">Tocá un cliente de «Disponibles» para sumarlo.</li>
@@ -103,13 +108,13 @@
       <!-- 2. Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema, a mano.
            Va antes del período: del nombre del archivo salen la fecha y la operación. -->
       @if (propios().length) {
-        <section class="mf-panel !py-3" aria-labelledby="t-libros">
+        <section class="mf-panel !py-3" aria-labelledby="t-libros" data-tour="libros">
           <div class="mf-panel-titulo !mb-2">
             <h2 id="t-libros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">2</span>Libro IVA del sistema<app-ayuda texto="Estos clientes no usan Xubio: cargá el Excel del Libro IVA que exporta su sistema. Del nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026») se toman la operación y el período. El bot baja ARCA y la auditoría lo cruza con este libro, como el programa de Control de Materiales." /></h2>
           </div>
           <ul class="m-0 flex list-none flex-col gap-2 p-0">
             @for (c of propios(); track c.nombre) {
-              @for (op of opsElegidas(); track op) {
+              @for (op of opsDe(c.nombre); track op) {
                 @let libro = libros()[c.nombre]?.[op];
                 <li class="nc-libro" [class.nc-libro-ok]="!!libro">
                   <span class="min-w-0 flex-1">
@@ -150,6 +155,23 @@
         <div class="mf-panel-titulo !mb-2">
           <h2 id="t-parametros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">{{ propios().length ? 3 : 2 }}</span>Período y operaciones</h2>
         </div>
+        @if (elegidos().length > 1 || clienteActivo()) {
+          <div class="nc-para" role="tablist" aria-label="De quién es el período">
+            <button type="button" role="tab" [attr.aria-selected]="clienteActivo() === null" [class.nc-para-activo]="clienteActivo() === null" (click)="verPeriodoDe(null)">Todos</button>
+            @for (c of elegidos(); track c.nombre) {
+              <button type="button" role="tab" [attr.aria-selected]="clienteActivo() === c.nombre" [class.nc-para-activo]="clienteActivo() === c.nombre"
+                [class.nc-para-propio]="tienePropio(c.nombre)" (click)="verPeriodoDe(c.nombre)" [title]="c.nombre">{{ c.nombre }}</button>
+            }
+          </div>
+          <p class="mf-tenue m-0 mb-2 text-xs">
+            @if (clienteActivo(); as activo) {
+              Solo para <strong class="text-texto">{{ activo }}</strong> (los demás siguen con lo de todos).
+              @if (tienePropio(activo)) { <button type="button" class="mf-btn-link" (click)="usarGeneral()">Usar el de todos</button> }
+            } @else {
+              Para todos los clientes. Tocá uno para darle otro mes u otras operaciones.
+            }
+          </p>
+        }
 
         <fieldset class="m-0 border-0 p-0" formGroupName="periodo">
           <legend class="mf-campo-etiqueta">Período<app-ayuda texto="Mes completo es lo normal. Si el mes no terminó, se baja hasta hoy. Un mes que todavía no empezó no se puede elegir." /></legend>
@@ -264,6 +286,9 @@
                 <button type="button" class="nc-falta-chip" (click)="irA(f.seccion)">{{ f.texto }}</button>
               }
             </p>
+          }
+          @for (e of erroresPropios(); track e) {
+            <p class="nc-falta nc-falta-fuerte m-0 mt-1 text-xs">⚠ {{ e }}</p>
           }
           @if (incompletos().length) {
             <p class="nc-incompletos m-0 mt-1 text-xs">

@@ -1493,6 +1493,10 @@ def procesar_cruce(
     # La hoja «Faltantes» es la que se convierte al CSV de Xubio: va como la da
     # ARCA (moneda original + tipo de cambio). En pesos solo se usa para el Libro
     # IVA del control y para la hoja «USD en pesos».
+    # Los de total 0 no se cargan en Xubio (en los hallazgos ya quedan como «Ok»).
+    col_total_falt = next((c for c in df_faltantes_arca.columns if str(c).strip().lower() in ('imp. total', 'importe total')), None)
+    if col_total_falt is not None and not df_faltantes_arca.empty:
+        df_faltantes_arca = df_faltantes_arca[~df_faltantes_arca[col_total_falt].map(_total_cero)].copy()
     df_faltantes_para_xubio = df_faltantes_arca.copy()
     df_faltantes_usd_pesos = pd.DataFrame()
     col_tc_faltantes = [c for c in df_faltantes_arca.columns if 'tipo cambio' in str(c).lower()]
@@ -2011,7 +2015,17 @@ def procesar_cruce(
     aplicar_moneda(ws_xubio, max_row_xubio, t_x3, money_cols_xubio, filas_a_saltar_xubio, fila_titulo_xubio, idx_v_iva)
     aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, get_money_cols(ws_faltantes))
     if ws_usd is not None:
-        aplicar_moneda(ws_usd, ws_usd.max_row, ws_usd.max_row, get_money_cols(ws_usd))
+        cols_usd = get_money_cols(ws_usd)
+        fin_usd = ws_usd.max_row
+        aplicar_moneda(ws_usd, fin_usd, fin_usd, cols_usd)
+        # Total en pesos de cada importe, con fórmula (como en Excel a mano).
+        fila_total = fin_usd + 2
+        ws_usd.cell(fila_total, 1, "TOTAL").font = Font(bold=True)
+        for c in cols_usd:
+            letra = get_column_letter(c)
+            celda = ws_usd.cell(fila_total, c, f"=SUM({letra}2:{letra}{fin_usd})")
+            celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
+            celda.font = Font(bold=True)
 
     for col_to_hide in ['D', 'E', 'F', 'G', 'H', 'L', 'K']: ws_arca.column_dimensions[col_to_hide].hidden = True
     for col_to_hide in ['E', 'S', 'T', 'U']: ws_xubio.column_dimensions[col_to_hide].hidden = True
@@ -2019,8 +2033,10 @@ def procesar_cruce(
     ws_arca.freeze_panes = "B2"
     ws_xubio.freeze_panes = "B2"
     ws_faltantes.freeze_panes = "B2"
+    if ws_usd is not None:
+        ws_usd.freeze_panes = "B2"
 
-    for ws in [ws_arca, ws_xubio, ws_faltantes]:
+    for ws in [w for w in (ws_arca, ws_xubio, ws_faltantes, ws_usd) if w is not None]:
         ws.sheet_view.zoomScale = 80
         for col in range(1, ws.max_column + 1):
             letter = get_column_letter(col)
@@ -2033,7 +2049,14 @@ def procesar_cruce(
                     if cell_val is not None:
                         str_val = str(cell_val)
                         if str_val in [f"Partidas del Libro IVA {operacion} no encontradas en ARCA", "Facturas Originales en USD", f"Partidas de ARCA no encontradas en el Libro IVA {operacion}"]: continue
-                        length = max(len(header_val), 12) if str_val.startswith('=') else len(str_val)
+                        if str_val.startswith('='):
+                            length = max(len(header_val), 12)
+                        elif isinstance(cell_val, (int, float)) and not isinstance(cell_val, bool) and ws.cell(row=row, column=col).number_format != 'General':
+                            # Se ve con miles y dos decimales: «1.056.468,70»; si
+                            # la columna queda más angosta Excel muestra «###».
+                            length = len(f"{cell_val:,.2f}") + 1
+                        else:
+                            length = len(str_val)
                         if length > max_length: max_length = length
                 adjusted_width = max_length + 2
                 if adjusted_width < 10: adjusted_width = 10

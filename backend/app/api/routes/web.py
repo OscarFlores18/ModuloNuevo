@@ -663,6 +663,9 @@ class PedidoEjecucion(BaseModel):
     # Clientes sin Xubio (MATERIALES SAN FERNANDO): {cliente: {"Compras": id, "Ventas": id}}
     # con los Libros IVA que se cargaron a mano en /libros-propios.
     libros: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # Período u operaciones distintos para algunos clientes: {cliente: {"desde",
+    # "hasta", "ventas", "compras"}}; lo que no viene sale del pedido general.
+    por_cliente: dict[str, dict[str, str | bool]] = Field(default_factory=dict)
 
 
 class LibroPropioRequest(BaseModel):
@@ -801,6 +804,12 @@ def _aux_activos(nombres: list[str]) -> dict[str, str]:
     return activos
 
 
+def _sin_total_cero(filas: list[dict]) -> list[dict]:
+    """Un comprobante con total 0 no falta en ningún lado: no se muestra (también en
+    los AUX armados antes de que el control los descartara)."""
+    return [f for f in filas if not (isinstance(f.get("total"), (int, float)) and abs(f["total"]) <= 0.02)]
+
+
 @router.get("/ejecuciones/{ejecucion_id}/clientes/{indice}/faltantes")
 def faltantes_ejecucion(ejecucion_id: str, indice: int) -> dict:
     """Lo que no cruzó, tal como está en cada AUX del cliente:
@@ -818,11 +827,11 @@ def faltantes_ejecucion(ejecucion_id: str, indice: int) -> dict:
             ruta = ejecuciones_srv.ruta_archivo(ej, indice, nombre)
             # Un AUX (o un bloque) ilegible no corta lo demás.
             try:
-                salida["sin_libro"][op] = filas_para_mostrar(ruta).get(op, [])
+                salida["sin_libro"][op] = _sin_total_cero(filas_para_mostrar(ruta).get(op, []))
             except Exception:
                 pass
             try:
-                salida["sin_arca"][op] = libro_sin_arca(ruta, op)
+                salida["sin_arca"][op] = _sin_total_cero(libro_sin_arca(ruta, op))
             except Exception:
                 pass
     except ejecuciones_srv.ErrorEjecucion as exc:

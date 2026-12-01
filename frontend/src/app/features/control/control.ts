@@ -11,7 +11,7 @@ import {
   rangoDelAnio,
   rangoDelMes,
 } from '../../core/fechas';
-import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, LibroPropioSubido, PasoId, ResumenControl, mensajeDeError } from '../../core/models';
+import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, LibroPropioSubido, PasoId, PedidoEjecucion, ResumenControl, mensajeDeError } from '../../core/models';
 import { ApiService } from '../../core/services/api.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
@@ -26,6 +26,31 @@ import { ToastService } from '../../core/ui/toast';
 
 type ModoPeriodo = 'mes' | 'anio' | 'rango';
 type Operacion = 'ventas' | 'compras' | 'ambas';
+
+/** Lo que muestra «Período y operaciones»: el de todos o el de un cliente. */
+interface FotoPeriodo {
+  periodo: { modo: ModoPeriodo; mes: string; anio: string; desde: string; hasta: string };
+  operaciones: { ventas: boolean; compras: boolean };
+}
+
+/** El período de una foto en DD/MM/AAAA, o null si falta algo. */
+function rangoDeFoto(f: FotoPeriodo): { desde: string; hasta: string } | null {
+  const p = f.periodo;
+  if (p.modo === 'mes') return rangoDelMes(p.mes);
+  if (p.modo === 'anio') return rangoDelAnio(p.anio);
+  const desde = isoADmy(p.desde);
+  const hasta = isoADmy(p.hasta);
+  return desde && hasta ? { desde, hasta } : null;
+}
+
+/** Mismo período y mismas operaciones (aunque uno diga «noviembre» y el otro 01/11–30/11). */
+function mismaFoto(a: FotoPeriodo, b: FotoPeriodo): boolean {
+  const ra = rangoDeFoto(a);
+  const rb = rangoDeFoto(b);
+  return (
+    ra?.desde === rb?.desde && ra?.hasta === rb?.hasta && a.operaciones.ventas === b.operaciones.ventas && a.operaciones.compras === b.operaciones.compras
+  );
+}
 
 /** Los tres pasos (ARCA -> Xubio -> Auditoría) se hacen siempre: no se eligen ni se muestran. */
 const TODOS_LOS_PASOS: Record<PasoId, boolean> = { arca: true, xubio: true, auditoria: true };
@@ -291,15 +316,19 @@ export class NuevoControl {
   /** Una línea para la barra de abajo: qué se va a ejecutar. */
   protected readonly resumen = computed(() => {
     const v = this.valor();
-    const ops = [v.operaciones?.ventas && 'Ventas', v.operaciones?.compras && 'Compras'].filter(Boolean).join(' + ');
-    const per = this.periodo();
+    // Lo de todos, aunque el panel esté mostrando un cliente.
+    const g = this.fotoGeneral();
+    const ops = [g.operaciones.ventas && 'Ventas', g.operaciones.compras && 'Compras'].filter(Boolean).join(' + ');
+    const per = rangoDeFoto(g);
     const nombres: Record<ModoPeriodo, () => string> = {
-      mes: () => nombreDelMes(v.periodo?.mes ?? ''),
-      anio: () => `año ${v.periodo?.anio}`,
+      mes: () => nombreDelMes(g.periodo.mes),
+      anio: () => `año ${g.periodo.anio}`,
       rango: () => (per ? `${per.desde} – ${per.hasta}` : ''),
     };
-    const periodo = per ? nombres[v.periodo?.modo ?? 'mes']() : '';
-    return [ops, periodo].filter(Boolean).join(' · ');
+    const periodo = per ? nombres[g.periodo.modo]() : '';
+    const propios = (v.clientes ?? []).filter((n) => this.tienePropio(n)).length;
+    const nota = propios ? `${propios} con período propio` : '';
+    return [ops, periodo, nota].filter(Boolean).join(' · ');
   });
 
   protected readonly intentado = signal(false);
@@ -318,11 +347,142 @@ export class NuevoControl {
   protected readonly subiendoLibro = signal<string | null>(null);
   protected readonly librosFaltantes = computed(() =>
     this.propios().flatMap((c) =>
-      this.opsElegidas().length
-        ? this.opsElegidas().filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)
+      this.opsDe(c.nombre).length
+        ? this.opsDe(c.nombre).filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)
         : [c.nombre],
     ),
   );
+
+  // --- Período y operaciones de cada cliente -----------------------------------------
+  // «Período y operaciones» edita lo de todos o, si se toca un cliente en «A procesar»,
+  // solo lo de ese cliente. Lo que no se cambia para un cliente sale de lo de todos.
+
+  /** El cliente que se está viendo en «Período y operaciones» (null: todos). */
+  protected readonly clienteActivo = signal<string | null>(null);
+  /** Lo de todos mientras el panel muestra un cliente. */
+  private readonly general = signal<FotoPeriodo | null>(null);
+  /** Los clientes con período u operaciones propios. */
+  protected readonly porCliente = signal<Record<string, FotoPeriodo>>({});
+
+  /** El período y las operaciones que muestra ahora el panel. */
+  private foto(): FotoPeriodo {
+    const v = this.form.getRawValue();
+    return { periodo: { ...v.periodo }, operaciones: { ...v.operaciones } };
+  }
+
+  /** Lleva al panel un período y operaciones guardados. */
+  private mostrar(f: FotoPeriodo): void {
+    const { periodo, operaciones } = this.form.controls;
+    periodo.controls.modo.setValue(f.periodo.modo);
+    periodo.setValue({ ...f.periodo });
+    operaciones.setValue({ ...f.operaciones });
+  }
+
+  /** Lo de todos, esté o no a la vista. */
+  private fotoGeneral(): FotoPeriodo {
+    this.valor();
+    return this.clienteActivo() === null ? this.foto() : (this.general() ?? this.foto());
+  }
+
+  /** Lo de ese cliente: lo que está en el panel, lo suyo guardado o lo de todos. */
+  private fotoDe(nombre: string): FotoPeriodo {
+    this.valor();
+    if (this.clienteActivo() === nombre) return this.foto();
+    return this.porCliente()[nombre] ?? this.fotoGeneral();
+  }
+
+  /** Tiene período u operaciones distintos de los de todos. */
+  protected tienePropio(nombre: string): boolean {
+    return !mismaFoto(this.fotoDe(nombre), this.fotoGeneral());
+  }
+
+  /**
+   * Cambia lo que muestra el panel: un cliente o todos (null). Lo que estaba a la
+   * vista se guarda; si un cliente quedó igual que todos, deja de tener lo suyo.
+   */
+  protected verPeriodoDe(nombre: string | null, guardar = true): void {
+    const actual = this.clienteActivo();
+    if (actual === nombre) return;
+    if (guardar) {
+      if (actual === null) this.general.set(this.foto());
+      else this.guardarCliente(actual, this.foto());
+    }
+    const general = this.general() ?? this.foto();
+    this.clienteActivo.set(nombre);
+    this.mostrar(nombre === null ? general : (this.porCliente()[nombre] ?? general));
+    if (nombre === null) this.general.set(null);
+  }
+
+  private guardarCliente(nombre: string, f: FotoPeriodo): void {
+    const general = this.general() ?? this.foto();
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      if (mismaFoto(f, general)) delete resto[nombre];
+      else resto[nombre] = f;
+      return resto;
+    });
+  }
+
+  /** «Usar el de todos»: el cliente del panel vuelve a lo general. */
+  protected usarGeneral(): void {
+    const nombre = this.clienteActivo();
+    if (nombre === null) return;
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      delete resto[nombre];
+      return resto;
+    });
+    this.mostrar(this.general() ?? this.foto());
+  }
+
+  /** Período (DD/MM/AAAA) y operaciones con los que va a correr ese cliente. */
+  protected efectivo(nombre: string): { desde: string; hasta: string; ventas: boolean; compras: boolean } {
+    const f = this.fotoDe(nombre);
+    const r = rangoDeFoto(f);
+    return { desde: r?.desde ?? '', hasta: r?.hasta ?? '', ventas: f.operaciones.ventas, compras: f.operaciones.compras };
+  }
+
+  /** «Ventas», «Compras» o las dos, según lo que corre ese cliente. */
+  protected opsDe(nombre: string): ('Ventas' | 'Compras')[] {
+    const e = this.efectivo(nombre);
+    return (['Ventas', 'Compras'] as const).filter((op) => (op === 'Ventas' ? e.ventas : e.compras));
+  }
+
+  /** La etiqueta de la fila cuando el cliente tiene período u operaciones propios. */
+  protected textoPropio(nombre: string): string | null {
+    if (!this.tienePropio(nombre)) return null;
+    const f = this.fotoDe(nombre);
+    const e = this.efectivo(nombre);
+    const periodo =
+      f.periodo.modo === 'mes' ? nombreDelMes(f.periodo.mes) : f.periodo.modo === 'anio' ? `año ${f.periodo.anio}` : `${e.desde.slice(0, 5)} – ${e.hasta.slice(0, 5)}`;
+    const ops = e.ventas && e.compras ? 'V y C' : e.ventas ? 'Ventas' : e.compras ? 'Compras' : 'sin operación';
+    return `${periodo} · ${ops}`;
+  }
+
+  /** Lo que está mal en lo propio de los clientes que no están a la vista (frena «Ejecutar»). */
+  protected readonly erroresPropios = computed(() => {
+    this.valor();
+    const errores: string[] = [];
+    for (const nombre of this.seleccion()) {
+      if (nombre === this.clienteActivo() || !this.porCliente()[nombre]) continue;
+      const f = this.porCliente()[nombre];
+      const r = rangoDeFoto(f);
+      if (!r) errores.push(`${nombre}: completá su período.`);
+      else if (dmyAIso(r.hasta) < dmyAIso(r.desde)) errores.push(`${nombre}: «Hasta» es anterior a «Desde».`);
+      if (!f.operaciones.ventas && !f.operaciones.compras) errores.push(`${nombre}: elegí Ventas, Compras o las dos.`);
+    }
+    return errores;
+  });
+
+  /** Para el servidor: lo propio de cada cliente, con las fechas en DD/MM/AAAA. */
+  private pedidoPorCliente(clientes: string[]): NonNullable<PedidoEjecucion['por_cliente']> {
+    const salida: NonNullable<PedidoEjecucion['por_cliente']> = {};
+    for (const nombre of clientes) {
+      if (!this.porCliente()[nombre]) continue;
+      salida[nombre] = this.efectivo(nombre);
+    }
+    return salida;
+  }
 
   /** Solo clientes sin Xubio (MATERIALES): el control es ARCA contra el Libro IVA cargado. */
   protected readonly soloPropios = computed(() => this.elegidos().length > 0 && !this.necesitaXubio());
@@ -372,6 +532,11 @@ export class NuevoControl {
     const cargados = this.libros()[cliente] ?? {};
     const ventas = !!cargados.Ventas || subido.operacion === 'Ventas';
     const compras = !!cargados.Compras || subido.operacion === 'Compras';
+    // El período y las operaciones del libro son de ESTE cliente: quedan como suyos
+    // y no cambian los de los demás. Si es el único elegido, también van al general.
+    // Con otros clientes elegidos, el período y las operaciones del libro son solo de
+    // este cliente: el panel pasa a mostrarlo y los demás siguen con lo de todos.
+    if (this.seleccion().some((n) => n !== cliente)) this.verPeriodoDe(cliente);
     if (ventas || compras) {
       operaciones.setValue({ ventas, compras });
       operaciones.markAsDirty();
@@ -390,7 +555,7 @@ export class NuevoControl {
       periodo.controls.hasta.setValue(hasta > this.hoyIso ? this.hoyIso : hasta);
     }
     periodo.markAsDirty();
-    this.periodoDelLibro.set(`Tomado del Libro IVA: del ${subido.desde} al ${subido.hasta}.`);
+    this.periodoDelLibro.set(`Tomado del Libro IVA de ${cliente}: del ${subido.desde} al ${subido.hasta}.`);
   }
 
   protected quitarLibro(cliente: string, op: 'Ventas' | 'Compras'): void {
@@ -412,6 +577,7 @@ export class NuevoControl {
     if (f.operaciones.invalid) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
     this.libros();
     if (this.librosFaltantes().length) p.push({ texto: 'Libro IVA del sistema', seccion: 't-libros' });
+    if (this.erroresPropios().length) p.push({ texto: 'Revisar el período de un cliente', seccion: 't-clientes' });
     if (this.necesitaXubio() && f.xubio.invalid) p.push({ texto: 'Cuenta de Xubio', seccion: 't-xubio' });
     return p;
   });
@@ -446,8 +612,8 @@ export class NuevoControl {
 
   protected etiquetasControl(nombre: string): { texto: string; titulo: string; repetido: boolean }[] {
     const c = this.controles()[nombre];
-    const o = this.valor().operaciones;
-    if (!c || !this.periodo()) return [];
+    const o = this.efectivo(nombre);
+    if (!c || !o.desde) return [];
     const ops = [o?.ventas && (['Ventas', c.ventas] as const), o?.compras && (['Compras', c.compras] as const)].filter(
       (x): x is readonly ['Ventas' | 'Compras', ResumenControl] => !!x,
     );
@@ -468,7 +634,14 @@ export class NuevoControl {
   private async cargarControles(clientes: string[], desde: string): Promise<void> {
     const n = ++this.pedidoControles;
     try {
-      const r = await this.api.controles(clientes, desde);
+      // Cada cliente con su período: se pregunta una vez por cada «desde» distinto.
+      const grupos = new Map<string, string[]>();
+      for (const nombre of clientes) {
+        const d = untracked(() => this.efectivo(nombre).desde) || desde;
+        grupos.set(d, [...(grupos.get(d) ?? []), nombre]);
+      }
+      const partes = await Promise.all([...grupos].map(([d, nombres]) => this.api.controles(nombres, d)));
+      const r = Object.assign({}, ...partes) as ControlesPorCliente;
       if (n === this.pedidoControles) this.controles.set(r);
     } catch {
       // Es solo informativo: si falla, no se muestran las etiquetas.
@@ -481,6 +654,8 @@ export class NuevoControl {
     effect(() => {
       const clientes = this.seleccion();
       const desde = this.periodo()?.desde;
+      this.porCliente();
+      this.clienteActivo();
       untracked(() => {
         if (!clientes.length || !desde) {
           this.pedidoControles++;
@@ -676,6 +851,12 @@ export class NuevoControl {
   }
 
   protected quitar(nombre: string): void {
+    if (this.clienteActivo() === nombre) this.verPeriodoDe(null, false);
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      delete resto[nombre];
+      return resto;
+    });
     this.setClientes(this.form.controls.clientes.value.filter((n) => n !== nombre));
   }
 
@@ -685,7 +866,9 @@ export class NuevoControl {
   }
 
   protected limpiar(): void {
+    this.verPeriodoDe(null, false);
     this.setClientes([]);
+    this.porCliente.set({});
   }
 
   /** Enter en el buscador: si queda uno solo, se suma. */
@@ -716,10 +899,17 @@ export class NuevoControl {
   protected async ejecutar(): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
     this.intentado.set(true);
+    // Lo del cliente que está a la vista se guarda y el panel vuelve a lo de todos.
+    this.verPeriodoDe(null);
     const periodo = this.periodo();
     const f = this.form.controls;
     const incompleto =
-      f.clientes.invalid || f.periodo.invalid || f.operaciones.invalid || (this.necesitaXubio() && f.xubio.invalid) || this.librosFaltantes().length > 0;
+      f.clientes.invalid ||
+      f.periodo.invalid ||
+      f.operaciones.invalid ||
+      (this.necesitaXubio() && f.xubio.invalid) ||
+      this.librosFaltantes().length > 0 ||
+      this.erroresPropios().length > 0;
     if (incompleto || !periodo) {
       // Sin ventana: lo que falta está escrito al lado del botón; se lleva a la primera sección.
       this.form.markAllAsTouched();
@@ -762,8 +952,9 @@ export class NuevoControl {
         carpeta: '',
         xubio: { usuario: v.xubio.usuario.trim(), clave: v.xubio.clave, recordar: v.xubio.recordar },
         libros: Object.fromEntries(
-          this.propios().map((c) => [c.nombre, Object.fromEntries(this.opsElegidas().map((op) => [op, this.libros()[c.nombre]?.[op]?.id ?? '']))]),
+          this.propios().map((c) => [c.nombre, Object.fromEntries(this.opsDe(c.nombre).map((op) => [op, this.libros()[c.nombre]?.[op]?.id ?? '']))]),
         ),
+        por_cliente: this.pedidoPorCliente(v.clientes),
       });
       this.form.controls.xubio.controls.clave.reset('');
       const p = v.periodo;
