@@ -101,6 +101,18 @@ export class HistorialConversor {
     this.lista.update((ls) => [registro, ...ls.filter((r) => r.clave !== clave)].slice(0, MAXIMO));
     escribir(this.lista());
   }
+
+  /** Saca un comprobante del historial (no toca lo que ya se subió a Xubio ni el Excel bajado). */
+  borrar(clave: string): void {
+    this.lista.update((ls) => ls.filter((r) => r.clave !== clave));
+    escribir(this.lista());
+  }
+
+  /** Vacía el historial. */
+  borrarTodo(): void {
+    this.lista.set([]);
+    localStorage.removeItem(CLAVE_STORAGE);
+  }
 }
 
 function leer(): RegistroHistorial[] {
