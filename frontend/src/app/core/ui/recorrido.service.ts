@@ -223,13 +223,17 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
   ],
 };
 
-/** Ya se mostró solo una vez en esta computadora. */
+/**
+ * Ya se mostró sola. Guarda la instalación en la que se vio: en la app de escritorio
+ * cada instalación (o reinstalación) tiene su marca, así sale una vez después de
+ * cada una. En el navegador no hay instalación: una vez por computadora («1»).
+ */
 const CLAVE_VISTO = 'cf-recorrido-inicial-visto';
 
 /**
  * Recorrido guiado: señala las partes de una pantalla una por una. Se abre solo una
- * única vez en cada computadora (la primera vez que se abre la app, en la primera
- * pantalla); después, solo con el «?» del encabezado.
+ * única vez después de cada instalación o reinstalación de la app (en el navegador,
+ * una vez por computadora), en la primera pantalla; después, solo con el «?».
  */
 @Injectable({ providedIn: 'root' })
 export class RecorridoService {
@@ -237,6 +241,18 @@ export class RecorridoService {
   readonly actual = signal<{ pantalla: string; pasos: PasoRecorrido[]; indice: number } | null>(null);
 
   private espera: ReturnType<typeof setTimeout> | null = null;
+  /** La instalación de la app (undefined: todavía no se sabe; null: navegador). */
+  private instalacion: string | null | undefined = undefined;
+
+  /**
+   * Al abrir, cuando el servidor dice qué instalación es: si en esta todavía no se
+   * mostró, la ayuda sale sola en la pantalla en la que se está.
+   */
+  definirInstalacion(instalacion: string | null, url: string): void {
+    const primera = this.instalacion === undefined;
+    this.instalacion = instalacion;
+    if (primera && !this.yaVisto() && !this.actual() && !this.espera) this.esperarPrimeraVez(this.pantallaDe(url), 0);
+  }
 
   pantallaDe(url: string): string {
     return url.split(/[/?#]/).filter(Boolean)[0] ?? 'control';
@@ -251,7 +267,8 @@ export class RecorridoService {
     this.cerrar();
     if (this.espera) clearTimeout(this.espera);
     this.espera = null;
-    if (!this.yaVisto()) this.esperarPrimeraVez(this.pantallaDe(url), 0);
+    // Hasta saber qué instalación es no se abre (lo abre definirInstalacion).
+    if (this.instalacion !== undefined && !this.yaVisto()) this.esperarPrimeraVez(this.pantallaDe(url), 0);
   }
 
   /**
@@ -275,9 +292,13 @@ export class RecorridoService {
     }, intento ? 500 : 900);
   }
 
+  private marca(): string {
+    return this.instalacion ? `instalacion-${this.instalacion}` : '1';
+  }
+
   private yaVisto(): boolean {
     try {
-      return localStorage.getItem(CLAVE_VISTO) === '1';
+      return localStorage.getItem(CLAVE_VISTO) === this.marca();
     } catch {
       return true; // sin almacenamiento no se puede recordar: mejor no abrirlo en cada visita
     }
@@ -285,7 +306,7 @@ export class RecorridoService {
 
   private marcarVisto(): void {
     try {
-      localStorage.setItem(CLAVE_VISTO, '1');
+      localStorage.setItem(CLAVE_VISTO, this.marca());
     } catch {
       /* sin almacenamiento: queda como estaba */
     }

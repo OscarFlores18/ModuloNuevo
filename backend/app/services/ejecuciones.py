@@ -823,6 +823,16 @@ def _pasos_a_reintentar(ej: Ejecucion, cli: ClienteEnCurso) -> list[Paso]:
     ]
 
 
+def _esperar_o_cancelar(ej: Ejecucion, segundos: float) -> bool:
+    """Espera antes de un reintento; False si en el medio se canceló el control."""
+    fin = time.monotonic() + max(0.0, segundos)
+    while time.monotonic() < fin:
+        if ej.cancelar_pedido:
+            return False
+        time.sleep(min(0.5, max(0.0, fin - time.monotonic())))
+    return not ej.cancelar_pedido
+
+
 def _pausa(ej: Ejecucion, cliente: str) -> str:
     if not ej.preguntar:
         return "continuar"
@@ -1181,21 +1191,34 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     ej.preguntar = False
 
         # Reintento: lo que falló por ARCA o Xubio (sesión vencida, corte de
-        # internet, sitio lento) casi siempre anda en un segundo intento. Se
-        # vuelve a correr una vez, solo los pasos que fallaron.
-        a_reintentar = [
-            (indice, cli) for indice, cli in enumerate(ej.clientes) if _pasos_a_reintentar(ej, cli)
-        ]
-        if a_reintentar and not ej.cancelar_pedido:
+        # internet, sitio lento) casi siempre anda en otro intento. Se vuelve a
+        # probar solo lo que falló, hasta REINTENTOS_VUELTAS veces, con una espera
+        # antes de cada vuelta (el sitio suele estar lento un rato). El registro
+        # dice qué falló, en qué intento va y si se arregló.
+        vueltas = max(0, config.REINTENTOS_VUELTAS)
+        for vuelta in range(1, vueltas + 1):
+            a_reintentar = [
+                (indice, cli) for indice, cli in enumerate(ej.clientes) if _pasos_a_reintentar(ej, cli)
+            ]
+            if not a_reintentar or ej.cancelar_pedido:
+                break
+            espera = config.REINTENTO_ESPERA_S * vuelta
             ej.registrar(
-                f"[REINTENTO] {len(a_reintentar)} cliente(s) con fallas de ARCA o Xubio: "
-                "se vuelven a probar los pasos que fallaron.",
+                f"[REINTENTO] Intento {vuelta + 1} de {vueltas + 1}: {len(a_reintentar)} "
+                f"cliente(s) con fallas de ARCA o Xubio. Se vuelven a probar los pasos que "
+                f"fallaron{f' en {espera:g} s' if espera else ''}.",
                 "aviso",
             )
+            for _indice, cli in a_reintentar:
+                for x in _pasos_a_reintentar(ej, cli):
+                    ej.registrar(f"   · {cli.nombre} · {x.etiqueta}: {x.mensaje or 'falló'}", "aviso")
+            if not _esperar_o_cancelar(ej, espera):
+                break
             for indice, cli in a_reintentar:
                 if ej.cancelar_pedido:
                     break
                 fallidos = _pasos_a_reintentar(ej, cli)
+                etiquetas = [x.etiqueta for x in fallidos]
                 for x in fallidos:
                     x.estado, x.mensaje, x.inicio, x.fin = "pendiente", "", None, None
                 # Las auditorías que no se pudieron hacer por esas fallas, también.
@@ -1212,6 +1235,20 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     if not (a.get("cliente") == cli.nombre and a.get("tipo") == "paso_error")
                 ]
                 procesar_cliente(indice, cli, reintento=True)
+                siguen = [x for x in cli.pasos if x.etiqueta in etiquetas and x.estado == "error"]
+                if not siguen:
+                    ej.registrar(
+                        f"[REINTENTO OK] {cli.nombre}: {', '.join(etiquetas)} se arregló en el intento {vuelta + 1}.",
+                        "ok",
+                    )
+                elif vuelta == vueltas or any(id(x) in ej._no_reintentar for x in siguen):
+                    for x in siguen:
+                        x.mensaje = f"{x.mensaje} (se probó {vuelta + 1} veces)".strip()
+                    ej.registrar(
+                        f"[REINTENTO] {cli.nombre}: {', '.join(x.etiqueta for x in siguen)} sigue fallando "
+                        f"después de {vuelta + 1} intentos. Hay que revisarlo a mano.",
+                        "error",
+                    )
 
         if ej.cancelar_pedido:
             for c in ej.clientes:

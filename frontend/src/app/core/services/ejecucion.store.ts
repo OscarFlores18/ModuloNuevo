@@ -1,3 +1,4 @@
+import { periodoLegibleDe } from '../fechas';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { AccionPausa, DetalleEjecucion, LineaLog, PedidoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../models';
@@ -116,29 +117,40 @@ export class EjecucionStore {
     if (this.siguiendo === ej.id) this.mostrar(ej, true);
   }
 
-  /** Toast al terminar el control y, en la app de escritorio, parpadeo en la barra de tareas. */
+  /**
+   * Toast al terminar el control y, en la app de escritorio, si la ventana está atrás,
+   * notificación de Windows con el resumen y parpadeo en la barra de tareas.
+   */
   private avisarFin(ej: DetalleEjecucion): void {
     const { ok, con_errores } = ej.totales;
     const n = ej.clientes;
     const clientes = `${n} ${n === 1 ? 'cliente' : 'clientes'}`;
     let titulo: string;
+    let resumen: string;
     if (ej.estado === 'cancelada') {
       titulo = 'Control cancelado';
-      this.toast.info(titulo, `${ok} de ${clientes} llegaron a terminar.`);
+      resumen = `${ok} de ${clientes} llegaron a terminar.`;
+      this.toast.info(titulo, resumen);
     } else if (ej.estado === 'error' || (con_errores && !ok)) {
       titulo = 'El control terminó con errores';
-      this.toast.error(titulo, 'Mirá en «Qué hay que hacer» qué falló y volvé a correrlo.');
+      resumen = 'Mirá en «Qué hay que hacer» qué falló y volvé a correrlo.';
+      this.toast.error(titulo, resumen);
     } else if (con_errores) {
       titulo = 'Control terminado, con errores';
+      resumen = `${ok} de ${clientes} OK, ${con_errores} con errores o avisos.`;
       this.toast.aviso(titulo, `${ok} de ${clientes} OK. Los Excel bajados y el control quedaron en la carpeta de cada cliente.`);
     } else {
       titulo = 'Control terminado';
+      resumen = `${clientes} OK.`;
       this.toast.ok(titulo, `${clientes}: los Excel de ARCA y Xubio y el control quedaron en la carpeta de cada cliente.`);
     }
-    // App de escritorio (desktop.py expone `avisar`): si la ventana está atrás, parpadea.
-    const api = (globalThis as { pywebview?: { api?: { avisar?: (t: string) => unknown } } }).pywebview?.api;
+    const legible = ej.periodo ? periodoLegibleDe(ej.periodo) : '';
+    const periodo = legible ? `${legible.charAt(0).toUpperCase()}${legible.slice(1)} · ` : '';
+    // App de escritorio (desktop.py expone `avisar`): si la ventana está atrás,
+    // notificación de Windows y parpadeo en la barra de tareas.
+    const api = (globalThis as { pywebview?: { api?: { avisar?: (t: string, texto: string) => unknown } } }).pywebview?.api;
     try {
-      void api?.avisar?.(titulo);
+      void api?.avisar?.(titulo, periodo + resumen);
     } catch {
       // En el navegador no existe: alcanza con el toast.
     }

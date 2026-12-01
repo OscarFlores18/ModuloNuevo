@@ -13,10 +13,11 @@ import { RecorridoService } from './core/ui/recorrido.service';
 import { Toasts } from './core/ui/toast';
 import { UltimaDescarga, UltimaDescargaService } from './core/ui/ultima-descarga';
 import { ElegirPerfil } from './features/perfil/elegir-perfil';
+import { AvisoActualizacion } from './core/ui/aviso-actualizacion';
 
 @Component({
   host: { '(window:scroll)': 'medirScroll()', '(window:resize)': 'medirScroll()' },
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, UltimaDescarga],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, UltimaDescarga, AvisoActualizacion],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -51,8 +52,9 @@ export class App {
         this.faltaChrome.set(a.chrome_instalado === false);
         this.version.set(a.version ?? '');
         this.compilado.set(a.compilado ?? null);
+        this.recorrido.definirInstalacion(a.instalacion ?? null, this.router.url);
       },
-      () => undefined,
+      () => this.recorrido.definirInstalacion(null, this.router.url),
     );
     // App de escritorio: la ventana avisa cuando termina de guardar un archivo (ver
     // desktop.py). Se muestra solo la última descarga, no la lista entera.
@@ -62,7 +64,7 @@ export class App {
       ok,
       tamano = 0,
     ) => this.ultimaDescarga.mostrar({ nombre, ruta, ok, tamano, cuando: new Date() });
-    // El recorrido sale solo la primera vez que se abre la app en esta PC; después, con el «?».
+    // El recorrido sale solo una vez después de cada instalación (ver definirInstalacion); después, con el «?».
     // Al cambiar de pantalla se cierra.
     this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd), takeUntilDestroyed())

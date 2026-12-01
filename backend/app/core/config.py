@@ -53,6 +53,11 @@ ARCA_PING_MIN = int(os.getenv("MODULONUEVO_ARCA_PING_MIN", "9"))
 # Antes de reabrir Mis Comprobantes cuando ARCA tarda en responder.
 ARCA_ESPERA_REINTENTO_S = float(os.getenv("MODULONUEVO_ARCA_ESPERA_REINTENTO_S", "5"))
 ARCA_RENOVAR_MIN = int(os.getenv("MODULONUEVO_ARCA_RENOVAR_MIN", "50"))
+# Reintento al final del control: los pasos de ARCA o Xubio que fallaron por algo
+# pasajero (sitio lento, sesión vencida, corte de internet) se vuelven a probar
+# hasta REINTENTOS_VUELTAS veces, esperando antes de cada vuelta (más cada vez).
+REINTENTOS_VUELTAS = int(os.getenv("MODULONUEVO_REINTENTOS", "2"))
+REINTENTO_ESPERA_S = float(os.getenv("MODULONUEVO_REINTENTO_ESPERA_S", "20"))
 
 # Navegador de los bots. Por defecto corre oculto: los controles no abren
 # ventanas de Chrome ni muestran lo que hace el bot en ARCA y Xubio.
