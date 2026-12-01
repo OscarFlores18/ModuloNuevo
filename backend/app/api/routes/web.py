@@ -462,13 +462,42 @@ class GenerarAExcelRequest(LecturaRequest):
 
 
 @router.post("/a-excel/generar")
-def generar_a_excel(body: GenerarAExcelRequest) -> dict:
+def generar_a_excel(body: GenerarAExcelRequest, clientes: ClientesRepository = Depends(get_clientes)) -> dict:
     lectura = body.lectura
     lectura.verificaciones = a_excel.verificar(lectura)
+    proveedor, conceptos = "", []
+    if body.operacion and body.empresa:
+        # Del maestro de Xubio del cliente: el proveedor con su nombre en Xubio (por CUIT)
+        # y sus conceptos de percepción (para respetar los personalizados).
+        from ...extraccion.conversor.revision_xubio import catalogo_de, proveedor_de_xubio
+        from ...services import productos_xubio as productos_srv
+
+        maestro = productos_srv.guardados(body.empresa, clientes)
+        conceptos = catalogo_de(maestro)
+        if body.operacion == "Compras":
+            proveedor = proveedor_de_xubio(lectura, maestro)
+    contenido = a_excel.generar(lectura, body.operacion, body.extras, proveedor, conceptos)
     return {
         "nombre": a_excel.nombre_excel(lectura, body.operacion, body.empresa),
-        "contenido": base64.b64encode(a_excel.generar(lectura, body.operacion, body.extras)).decode("ascii"),
+        "contenido": base64.b64encode(contenido).decode("ascii"),
     }
+
+
+class RevisarXubioRequest(LecturaRequest):
+    operacion: Literal["Compras", "Ventas"]
+    empresa: str = Field(min_length=1, max_length=200)
+    extras: a_excel.Extras | None = None
+
+
+@router.post("/a-excel/xubio/revisar")
+def revisar_para_xubio(body: RevisarXubioRequest, clientes: ClientesRepository = Depends(get_clientes)) -> dict:
+    """Dry-run antes de descargar o subir el .xls: número y tipo, y los nombres
+    (proveedor por CUIT, productos y percepciones) contra lo que se trajo de Xubio."""
+    from ...extraccion.conversor.revision_xubio import revisar
+    from ...services import productos_xubio as productos_srv
+
+    r = revisar(body.lectura, body.operacion, body.extras, productos_srv.guardados(body.empresa, clientes))
+    return {"proveedor": r["proveedor"], "verificaciones": [v.model_dump() for v in r["verificaciones"]]}
 
 
 class XubioAExcelRequest(LecturaRequest):
@@ -493,11 +522,75 @@ def preparar_xubio_a_excel(body: XubioAExcelRequest) -> dict:
 
 
 @router.get("/a-excel/xubio/productos")
-def productos_xubio(cliente: str) -> dict:
+def productos_xubio(cliente: str, clientes: ClientesRepository = Depends(get_clientes)) -> dict:
     """Los productos de Xubio de la empresa (Compras y Ventas) que ya se trajeron."""
     from ...services import productos_xubio as productos_srv
 
-    return productos_srv.guardados(cliente)
+    return productos_srv.guardados(cliente, clientes)
+
+
+@router.get("/xubio/maestros/{cuit}")
+def leer_maestro_xubio(cuit: str) -> dict:
+    """El maestro de Xubio del cliente (proveedores, productos, percepciones) por su CUIT."""
+    from ...services.maestros_xubio import limpiar_cuit
+    from ...services.productos_xubio import maestros
+
+    if not limpiar_cuit(cuit):
+        raise HTTPException(status_code=422, detail={"mensaje": "El CUIT tiene que tener 11 dígitos."})
+    return maestros.obtener(cuit).model_dump()
+
+
+@router.put("/xubio/maestros/{cuit}", dependencies=[Depends(exigir_acceso_clientes)])
+def guardar_maestro_xubio(cuit: str, body: dict) -> dict:
+    """Reemplaza el maestro del cliente (para corregirlo a mano o cargarlo sin el bot)."""
+    from pydantic import ValidationError
+
+    from ...services.maestros_xubio import MaestroXubio, limpiar_cuit
+    from ...services.productos_xubio import maestros
+
+    if not limpiar_cuit(cuit):
+        raise HTTPException(status_code=422, detail={"mensaje": "El CUIT tiene que tener 11 dígitos."})
+    try:
+        return maestros.guardar(cuit, MaestroXubio.model_validate(body)).model_dump()
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": f"Maestro inválido: {str(exc)[:400]}"}) from exc
+
+
+class TributosXubioRequest(BaseModel):
+    empresa: str = Field(default="", max_length=200)
+    descripciones: list[str] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/a-excel/xubio/tributos")
+def tributos_xubio(body: TributosXubioRequest, clientes: ClientesRepository = Depends(get_clientes)) -> dict:
+    """El catálogo de tributos de la empresa (fuente única de lo que se muestra y se
+    exporta): `opciones` del desplegable y, para cada descripción leída, su concepto
+    literal («» si no se reconoce y hay que elegirlo)."""
+    from ...extraccion.conversor.percepciones import opciones_tributo, resolver_tributo_xubio
+    from ...extraccion.conversor.revision_xubio import catalogo_de
+    from ...services import productos_xubio as productos_srv
+
+    catalogo = catalogo_de(productos_srv.guardados(body.empresa, clientes)) if body.empresa else []
+    return {
+        "opciones": opciones_tributo(catalogo),
+        "conceptos": [resolver_tributo_xubio(d[:200], catalogo) for d in body.descripciones],
+    }
+
+
+class ProductoXubioRequest(BaseModel):
+    rubro: str = Field(default="", max_length=200)
+    descripciones: list[str] = Field(default_factory=list, max_length=200)
+    alicuotas: list[float] = Field(default_factory=list, max_length=200)
+    lista: list[str] = Field(min_length=1, max_length=2000)
+
+
+@router.post("/a-excel/xubio/elegir-producto")
+def elegir_producto_xubio(body: ProductoXubioRequest) -> dict:
+    """De la lista de Xubio de la empresa, el producto que corresponde a la factura
+    (según su detalle y el rubro del emisor). Vacío si Gemini no está o no sabe."""
+    from ...extraccion.conversor.rubro import elegir_producto
+
+    return {"producto": elegir_producto(body.rubro, [d[:300] for d in body.descripciones], body.alicuotas, [p[:200] for p in body.lista])}
 
 
 class ClienteXubioRequest(BaseModel):

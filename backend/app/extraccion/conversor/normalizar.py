@@ -18,6 +18,7 @@ from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tip
 from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
 from ..texto_pdf import datos_del_codigo_de_barras
+from .percepciones import PERCEPCION_BUENOS_AIRES, es_iibb, provincia, resolver_tributo_xubio
 from .datos import ALICUOTAS, AlicuotaIva, ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, Hoja, Item, Lectura, MAX_FILAS, TOLERANCIA, TOTALES, Tributo
 
 logger = logging.getLogger(__name__)
@@ -791,6 +792,9 @@ def _desde_json(lectura: Lectura, datos: dict, metodo: Literal["ia", "ocr"]) -> 
     # El CAE no se muestra, pero se guarda: lo pide la importación de Xubio.
     if len(cae := re.sub(r"\D", "", str(_primero(g, "cae", "codigo_autorizacion") or ""))) == 14:
         e["cae"] = cae
+    # La actividad impresa (oculta): de ella sale el rubro (ver rubro.py).
+    if actividad := str(_primero(g, "emisor_actividad", "actividad") or "").strip():
+        e["actividad"] = actividad[:300]
     lectura.tipo = "comprobante"
     lectura.encabezado = e
     lectura.items = [
@@ -802,7 +806,6 @@ def _desde_json(lectura: Lectura, datos: dict, metodo: Literal["ia", "ocr"]) -> 
             alicuota=_numero(_primero(x, "alicuota_iva", "alicuota")),
             importe=_numero(x.get("importe")),
             impuestos_internos=_numero(x.get("impuestos_internos")),
-            producto=str(x.get("producto") or "")[:60],
         )
         for x in (datos.get("items") or [])[:2000]
         if isinstance(x, dict)
@@ -859,6 +862,10 @@ def grupo_tributo(x: Tributo) -> str:
     d = norm(f"{x.descripcion}")
     if _ES_IMP_INTERNO.search(d):
         return "impuestos_internos"
+    # Una percepción de IIBB con provincia (normalizada o no): Bs. As. va a su total,
+    # las demás jurisdicciones a otros tributos.
+    if es_iibb(x.descripcion) and (p := provincia(x.descripcion)):
+        return "percepcion_iibb" if p == PERCEPCION_BUENOS_AIRES else "otros_tributos"
     if _ES_PERC_IIBB.search(d) and not _OTRA_JURISDICCION.search(d):
         return "percepcion_iibb"
     return "otros_tributos"
@@ -883,6 +890,18 @@ def totales_efectivos(lectura: Lectura) -> dict[str, float | None]:
 
 
 GRUPOS_TRIBUTO = ("impuestos_internos", "percepcion_iibb", "otros_tributos")
+
+
+def normalizar_tributos(lectura: Lectura, catalogo: list[str] | None = None) -> None:
+    """Cada renglón de tributos pasa al concepto de Xubio apenas se lee («Bs As - 4%
+    Part.» -> «Ingresos Brutos Buenos Aires (Percepción)», o el nombre literal del
+    `catalogo` del cliente si se conoce); el texto de la factura queda en
+    `descripcion_original`. Lo que no se reconoce queda como vino: la pantalla lo marca
+    y no deja exportarlo hasta elegir un concepto válido."""
+    for x in lectura.tributos:
+        if (concepto := resolver_tributo_xubio(x.descripcion, catalogo)) and concepto != x.descripcion:
+            x.descripcion_original = x.descripcion_original or x.descripcion
+            x.descripcion = concepto
 
 
 def _tributos_sueltos_a_renglones(lectura: Lectura) -> None:
@@ -966,95 +985,6 @@ def _aplicar_qr(lectura: Lectura, qr: dict) -> Lectura:
         aviso += " Corrigió lo leído: " + "; ".join(cambios) + "."
     lectura.avisos.append(aviso)
     return lectura
-
-
-# Los productos/servicios cargados en Xubio: lo que va en PRODUCTOSERVICIO del Excel.
-PRODUCTOS_XUBIO = (
-    "Campañas Publicitarias", "Campañas Publicitarias 10.5%", "COMBUSTIBLE", "Combustible al 27%", "Combustible exento",
-    "Equipos de Computación", "Equipos de Computacion 10,5", "GASTOS BANCARIOS", "GASTOS BANCARIOS 10.5",
-    "Gastos de asesoramiento", "Gastos de capacitación", "Gastos de certificaciones y legalizaciones",
-    "Gastos de certificaciones y legalizaciones 21%", "Gastos de Libreria", "Gastos de limpieza, libreria y refrigerio",
-    "Gastos de Mantenimiento", "Gastos de movilidad y viáticos", "Gastos de Organización", "Gastos de Seguridad",
-    "GASTOS DE SEGUROS", "Gastos de sistemas", "Gastos de sistemas (Exento)", "GASTOS VARIOS", "Gastos Varios al 10,5%",
-    "Gastos varios de admnistracion exento", "Herramientas", "HONORARIOS PROFESIONALES", "Honorarios profesionales (exento)",
-    "IMPUESTO A LOS CR BANCARIOS", "IMPUESTO A LOS DB BANCARIOS", "Impuesto país", "Instalaciones", "INSTALACIONES 10,50%",
-    "Intereses financieros", "Luz, Gas, Telefono e internet 21%", "Luz, Gas, Telefono e internet 27%",
-    "Luz, Gas, Telefono e internet exento", "Mejoras en inmuebles de terceros", "Muebles y Utiles", "Muebles y Utiles 10,5%",
-    "Muebles y útiles exento", "Pagina web, redes, facebook, Instagram, etc", "Préstamo BBVA", "Producto al 10.5%",
-    "Producto al 21% (PROD21)", "Producto Exento (Compra de Servicios)", "Publicidad", "ROPA DE TRABAJO",
-    "Servicio de consultoria y procesamiento de datos", "Servidores - Emails", "SOFTWARE", "Software exento",
-)
-
-
-# Categorías para reconocer el ítem (también las que propone la IA); después se pasan
-# al producto de Xubio que corresponde según la alícuota (`producto_xubio`).
-PRODUCTOS = ("Mercaderías", "Servicios", "Honorarios", "Combustible", "Refrigerio", "Gastos de limpieza", "Alquiler")
-
-
-_REGLAS_PRODUCTO = (
-    ("Combustible", r"nafta|gas\s?oil|diesel|combustible|infinia|v.?power|\bgnc\b|lubric|\bquantium\b"),
-    ("Gastos de limpieza", r"lavandina|detergente|limpi|desinfect|papel\s+higien|rollo\s+cocina|trapo|escoba|jabon|lysoform|cif\b|libreria|resma|birome|lapicera|cuaderno"),
-    ("Bancarios", r"comision\s+banc|mantenimiento\s+de\s+cuenta|gastos?\s+banc"),
-    ("Intereses", r"interes"),
-    ("Seguros", r"seguro|poliza"),
-    ("Ropa", r"ropa\s+de\s+trabajo|uniforme|botin|guante|mameluco"),
-    ("Herramientas", r"herramienta|taladro|destornillador|amoladora|martillo|pinza|llave\s+(?:de|inglesa)"),
-    ("Computacion", r"computadora|notebook|\bpc\b|monitor|impresora|teclado|mouse|disco\s+(?:rigido|ssd)|memoria\s+ram"),
-    ("Muebles", r"mueble|silla|escritorio|estanteria|armario|mesa\s+de\s+trabajo"),
-    ("Movilidad", r"\btaxi\b|\buber\b|\bcabify\b|remis|peaje|estacionamiento|viatico|pasaje"),
-    ("Servidores", r"hosting|servidor|dominio|\bemails?\b|correo\s+electronico"),
-    ("Software", r"software|licencia"),
-    ("Web", r"pagina\s+web|redes\s+sociales|facebook|instagram|community"),
-    ("Publicidad", r"publicidad|campa[nñ]a|google\s+ads|\bmeta\s+ads"),
-    ("Capacitacion", r"capacitacion|curso|seminario|taller\s+de"),
-    ("Certificaciones", r"certificacion|legalizacion|apostilla"),
-    ("Servicios publicos", r"\bluz\b|energia\s+electrica|edenor|edesur|\bgas\s+natural|metrogas|naturgy|telefon|internet|fibertel|movistar|telecom"),
-    ("Mantenimiento", r"mantenimiento|reparacion|arreglo"),
-    ("Alquiler", r"alquiler|locacion|expensas"),
-    ("Honorarios", r"honorario"),
-    ("Asesoramiento", r"asesor|consultor|auditoria|\bfee\b"),
-    ("Servicios", r"servicio|abono|suscrip|flete|envio"),
-    ("Refrigerio", r"\bagua\b|gaseosa|\bcafe\b|cortado|medialuna|sandwich|\bmenu\b|almuerzo|cena|empanada|pizza|cerveza|\bvino\b|"
-                   r"\bpapas?\b|pure|carne|entra[nñ]a|salm|salh|pollo|ensalada|postre|helado|hamburg|coleslaw|bife|porcion|"
-                   r"bebida|jugo|cubierto|guarnicion|milanesa|tostado|factura[s]?\s+dulce|desayuno|merienda|\bmesa\b"),
-)
-
-
-def producto_xubio(categoria: str, alicuota: float | None) -> str:
-    """El producto/servicio de Xubio para la categoría, con la variante de la alícuota
-    del ítem (10,5 %, 27 % o exento) cuando Xubio la tiene."""
-    a = alicuota
-    exento, diez, veintisiete = a == 0, a == 10.5, a == 27
-
-    def segun(general: str, con_10=None, con_27=None, sin_iva=None) -> str:
-        return (diez and con_10) or (veintisiete and con_27) or (exento and sin_iva) or general
-
-    return {
-        "Combustible": segun("COMBUSTIBLE", con_27="Combustible al 27%", sin_iva="Combustible exento"),
-        "Gastos de limpieza": "Gastos de limpieza, libreria y refrigerio",
-        "Refrigerio": "Gastos de limpieza, libreria y refrigerio",
-        "Bancarios": segun("GASTOS BANCARIOS", con_10="GASTOS BANCARIOS 10.5"),
-        "Intereses": "Intereses financieros",
-        "Seguros": "GASTOS DE SEGUROS",
-        "Ropa": "ROPA DE TRABAJO",
-        "Herramientas": "Herramientas",
-        "Computacion": segun("Equipos de Computación", con_10="Equipos de Computacion 10,5"),
-        "Muebles": segun("Muebles y Utiles", con_10="Muebles y Utiles 10,5%", sin_iva="Muebles y útiles exento"),
-        "Movilidad": "Gastos de movilidad y viáticos",
-        "Servidores": "Servidores - Emails",
-        "Software": segun("SOFTWARE", sin_iva="Software exento"),
-        "Web": "Pagina web, redes, facebook, Instagram, etc",
-        "Publicidad": segun("Publicidad", con_10="Campañas Publicitarias 10.5%"),
-        "Capacitacion": "Gastos de capacitación",
-        "Certificaciones": "Gastos de certificaciones y legalizaciones 21%" if a == 21 else "Gastos de certificaciones y legalizaciones",
-        "Servicios publicos": segun("Luz, Gas, Telefono e internet 21%", con_27="Luz, Gas, Telefono e internet 27%", sin_iva="Luz, Gas, Telefono e internet exento"),
-        "Mantenimiento": "Gastos de Mantenimiento",
-        "Honorarios": segun("HONORARIOS PROFESIONALES", sin_iva="Honorarios profesionales (exento)"),
-        "Asesoramiento": "Gastos de asesoramiento",
-        "Servicios": segun("GASTOS VARIOS", con_10="Gastos Varios al 10,5%", sin_iva="Gastos varios de admnistracion exento"),
-        "Alquiler": segun("GASTOS VARIOS", con_10="Gastos Varios al 10,5%", sin_iva="Gastos varios de admnistracion exento"),
-        "Mercaderías": segun("Producto al 21% (PROD21)", con_10="Producto al 10.5%", sin_iva="Producto Exento (Compra de Servicios)"),
-    }.get(categoria, "")
 
 
 # Palabras de comercios (comida, bebidas, combustible, limpieza, servicios) para corregir
@@ -1169,26 +1099,12 @@ def corregir_importes_items(items: list[Item], t: dict[str, float | None]) -> in
     return 1
 
 
-def sugerir_producto(descripcion: str) -> str:
-    d = norm(descripcion)
-    for producto, patron in _REGLAS_PRODUCTO:
-        if re.search(patron, d):
-            return producto
-    return ""
-
-
-def sugerir_productos(items: list[Item]) -> None:
-    """Completa «producto» donde falta, con un producto/servicio de Xubio. Si casi todo
-    el detalle es comida (un restaurante), lo que no se reconoce también va como
-    refrigerio; si no, como producto (al 21 %, 10,5 % o exento según el ítem)."""
-    sugeridos = [sugerir_producto(i.descripcion) or (i.producto if i.producto in PRODUCTOS else "") for i in items]
-    conocidos = [x for x in sugeridos if x]
-    resto = "Refrigerio" if conocidos and conocidos.count("Refrigerio") >= len(conocidos) * 0.6 else "Mercaderías"
-    for item, sugerido in zip(items, sugeridos):
-        if item.producto in PRODUCTOS_XUBIO:
-            continue  # ya es un producto de Xubio (lo eligió la persona)
-        categoria = sugerido or (resto if item.descripcion.strip() else "")
-        item.producto = producto_xubio(categoria, item.alicuota) if categoria else ""
+def sugerir_productos(items: list[Item], rubro: str = "") -> None:
+    """El producto/servicio de cada ítem es el rubro del emisor (la actividad impresa
+    en la factura, en pocas palabras: ver rubro.py). Sin rubro, queda vacío para
+    elegirlo en pantalla."""
+    for item in items:
+        item.producto = rubro[:60]
 
 
 def _celda(v):

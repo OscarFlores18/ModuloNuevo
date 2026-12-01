@@ -23,7 +23,34 @@ export const CAMPOS_ENCABEZADO: { id: string; etiqueta: string; ancho: number; a
   { id: 'numero', etiqueta: 'Número', ancho: 2, ayuda: '00001-00000001' },
   { id: 'fecha', etiqueta: 'Fecha', ancho: 2, ayuda: 'DD/MM/AAAA' },
   { id: 'vencimiento', etiqueta: 'Vencimiento', ancho: 2, ayuda: 'DD/MM/AAAA' },
+  { id: 'rubro', etiqueta: 'Rubro del emisor', ancho: 4, ayuda: 'Sale de la actividad impresa en la factura' },
 ];
+
+/** Las 9 opciones literales de la columna TIPO de Xubio (lo mismo que tipos_xubio.py). */
+export const TIPOS_XUBIO = [
+  'Factura', 'Nota de Débito', 'Nota de Crédito', 'Otros Comprobantes', 'Recibo', 'Tique',
+  'Extracto Bancario', 'Despacho de Importación', 'Liquidación',
+] as const;
+/** Sin IVA discriminado, estos van sin IVA y sin exigir alícuotas. */
+export const TIPOS_SIN_IVA_SI_NO_DISCRIMINA = ['Tique', 'Extracto Bancario', 'Recibo'];
+
+/** El tipo de Xubio de la lectura: el elegido si es uno de los 9; si no, «Factura». */
+export function tipoXubio(l: LecturaExcel | null | undefined): string {
+  const t = l?.encabezado['tipo_xubio'] ?? '';
+  return (TIPOS_XUBIO as readonly string[]).includes(t) ? t : 'Factura';
+}
+
+/** Nota de crédito: todos los importes en positivo (Xubio invierte el movimiento por el TIPO). */
+export function enPositivo(l: LecturaExcel): LecturaExcel {
+  const abs = (v: number | null | undefined) => (typeof v === 'number' ? Math.abs(v) : v);
+  return {
+    ...l,
+    totales: Object.fromEntries(Object.entries(l.totales).map(([k, v]) => [k, abs(v) ?? null])),
+    items: l.items.map((it) => ({ ...it, cantidad: abs(it.cantidad) ?? null, precio: abs(it.precio) ?? null, importe: abs(it.importe) ?? null, impuestos_internos: abs(it.impuestos_internos) })),
+    iva_alicuotas: l.iva_alicuotas.map((x) => ({ ...x, base: abs(x.base) ?? null, importe: abs(x.importe) ?? null })),
+    tributos: (l.tributos ?? []).map((x) => ({ ...x, base: abs(x.base) ?? null, importe: abs(x.importe) ?? null })),
+  };
+}
 
 /** Bases y totales (el IVA va aparte, por alícuota). */
 export const CAMPOS_TOTALES: { id: string; etiqueta: string }[] = [
@@ -156,13 +183,53 @@ export function conDesglose(lectura: LecturaExcel, filas: AlicuotaIva[]): Lectur
 
 type GrupoTributo = 'impuestos_internos' | 'percepcion_iibb' | 'otros_tributos';
 
+/** Las 24 percepciones de IIBB estándar de Xubio (lo mismo que percepciones.py). En una
+ *  factura, IIBB siempre es percepción: nunca los conceptos «(Retención)». */
+export const PERCEPCIONES_XUBIO = [
+  'Ingresos Brutos Buenos Aires (Percepción)', 'Ingresos Brutos CABA (Percepción)', 'Ingresos Brutos Catamarca (Percepción)',
+  'Ingresos Brutos Chaco (Percepción)', 'Ingresos Brutos Chubut (Percepción)', 'Ingresos Brutos Córdoba (Percepción)',
+  'Ingresos Brutos Corrientes (Percepción)', 'Ingresos Brutos Entre Ríos (Percepción)', 'Ingresos Brutos Formosa (Percepción)',
+  'Ingresos Brutos Jujuy (Percepción)', 'Ingresos Brutos La Pampa (Percepción)', 'Ingresos Brutos La Rioja (Percepción)',
+  'Ingresos Brutos Mendoza (Percepción)', 'Ingresos Brutos Misiones (Percepción)', 'Ingresos Brutos Neuquén (Percepción)',
+  'Ingresos Brutos Río Negro (Percepción)', 'Ingresos Brutos Salta (Percepción)', 'Ingresos Brutos San Juan (Percepción)',
+  'Ingresos Brutos San Luis (Percepción)', 'Ingresos Brutos Santa Cruz (Percepción)', 'Ingresos Brutos Santa Fe (Percepción)',
+  'Ingresos Brutos Santiago del Estero (Percepción)', 'Ingresos Brutos Tierra del Fuego (Percepción)', 'Ingresos Brutos Tucumán (Percepción)',
+] as const;
+export const PERCEPCION_BUENOS_AIRES = PERCEPCIONES_XUBIO[0];
+/** Los conceptos estándar de Xubio que no son IIBB. */
+export const OTROS_CONCEPTOS_XUBIO = ['IVA (Percepción)', 'Ganancias (Percepción)', 'Impuestos Internos'];
+
+function sinTildes(texto: string): string {
+  return (texto ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+/** La percepción estándar de la provincia que nombra el texto (CABA antes que Buenos Aires), o ''. */
+export function provinciaDe(texto: string): string {
+  const d = ` ${sinTildes(texto).replace(/[^a-z0-9]+/g, ' ')} `;
+  if (/ (?:caba|capital federal|capital|agip|ciudad autonoma|ciudad de buenos aires) /.test(d)) return PERCEPCIONES_XUBIO[1];
+  if (/ (?:buenos aires|bs as|bsas|arba|pba) /.test(d)) return PERCEPCION_BUENOS_AIRES;
+  return PERCEPCIONES_XUBIO.slice(2).find((p) => d.includes(` ${sinTildes(p).replace(/^ingresos brutos | \(percepcion\)$/g, '')} `)) ?? '';
+}
+
+/**
+ * Los conceptos estándar de Xubio (las 24 percepciones de IIBB, IVA, Ganancias e Impuestos
+ * Internos): las opciones mientras no llega el catálogo de la empresa del backend
+ * (/a-excel/xubio/tributos, que suma los nombres literales del cliente).
+ */
+export function conceptosTributo(): string[] {
+  return [...PERCEPCIONES_XUBIO, ...OTROS_CONCEPTOS_XUBIO];
+}
+
 /**
  * A qué total va una fila de otros tributos (lo mismo que `grupo_tributo` en
  * a_excel.py): impuestos internos, percepción IIBB Bs. As. o el resto.
  */
 export function grupoTributo(t: TributoLeido): GrupoTributo {
-  const d = t.descripcion.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const d = sinTildes(t.descripcion);
   if (/\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b/.test(d)) return 'impuestos_internos';
+  // Una percepción de IIBB con provincia (como la deja el backend): Bs. As. a su total, el resto a otros tributos.
+  const prov = provinciaDe(t.descripcion);
+  if (prov && /\b(?:perc|iibb|ingresos brutos|ing\.? brutos)/.test(d)) return prov === PERCEPCION_BUENOS_AIRES ? 'percepcion_iibb' : 'otros_tributos';
   if (/\bperc\w*\.?.*\b(?:i[il1t]bb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos|arba)\b/.test(d) && !/\b(?:caba|ciudad|agip|capital)\b/.test(d)) {
     return 'percepcion_iibb';
   }
@@ -417,65 +484,6 @@ export function sinCae(texto: string): string {
 
 const CLAVE_PRODUCTOS = 'cf-productos-por-empresa';
 
-/** Los productos/servicios cargados en Xubio (los mismos para compras y ventas). */
-export const PRODUCTOS_XUBIO: string[] = [
-  'Campañas Publicitarias',
-  'Campañas Publicitarias 10.5%',
-  'COMBUSTIBLE',
-  'Combustible al 27%',
-  'Combustible exento',
-  'Equipos de Computación',
-  'Equipos de Computacion 10,5',
-  'GASTOS BANCARIOS',
-  'GASTOS BANCARIOS 10.5',
-  'Gastos de asesoramiento',
-  'Gastos de capacitación',
-  'Gastos de certificaciones y legalizaciones',
-  'Gastos de certificaciones y legalizaciones 21%',
-  'Gastos de Libreria',
-  'Gastos de limpieza, libreria y refrigerio',
-  'Gastos de Mantenimiento',
-  'Gastos de movilidad y viáticos',
-  'Gastos de Organización',
-  'Gastos de Seguridad',
-  'GASTOS DE SEGUROS',
-  'Gastos de sistemas',
-  'Gastos de sistemas (Exento)',
-  'GASTOS VARIOS',
-  'Gastos Varios al 10,5%',
-  'Gastos varios de admnistracion exento',
-  'Herramientas',
-  'HONORARIOS PROFESIONALES',
-  'Honorarios profesionales (exento)',
-  'IMPUESTO A LOS CR BANCARIOS',
-  'IMPUESTO A LOS DB BANCARIOS',
-  'Impuesto país',
-  'Instalaciones',
-  'INSTALACIONES 10,50%',
-  'Intereses financieros',
-  'Luz, Gas, Telefono e internet 21%',
-  'Luz, Gas, Telefono e internet 27%',
-  'Luz, Gas, Telefono e internet exento',
-  'Mejoras en inmuebles de terceros',
-  'Muebles y Utiles',
-  'Muebles y Utiles 10,5%',
-  'Muebles y útiles exento',
-  'Pagina web, redes, facebook, Instagram, etc',
-  'Préstamo BBVA',
-  'Producto al 10.5%',
-  'Producto al 21% (PROD21)',
-  'Producto Exento (Compra de Servicios)',
-  'Publicidad',
-  'ROPA DE TRABAJO',
-  'Servicio de consultoria y procesamiento de datos',
-  'Servidores - Emails',
-  'SOFTWARE',
-  'Software exento',
-];
-
-/** Los de siempre, según la operación, para arrancar. */
-export const PRODUCTOS_BASE: Record<Operacion, string[]> = { Compras: PRODUCTOS_XUBIO, Ventas: PRODUCTOS_XUBIO };
-
 function leerProductos(): Record<string, string[]> {
   try {
     const crudo = JSON.parse(localStorage.getItem(CLAVE_PRODUCTOS) ?? '{}');
@@ -487,8 +495,9 @@ function leerProductos(): Record<string, string[]> {
 
 /**
  * Primero los que ya usó esa empresa (el último arriba), después los de Xubio. Con la
- * lista traída de Xubio (la de esa empresa y esa operación) se ofrece solo esa; sin
- * ella, la lista base.
+ * lista traída de Xubio (la de esa empresa y esa operación) se ofrecen solo los que
+ * existen ahí; sin ella, solo los usados (no hay lista fija: el producto sale del
+ * rubro del emisor).
  */
 export function productosSugeridos(empresa: string, operacion: Operacion, deXubio: string[] = []): string[] {
   const usados = empresa ? (leerProductos()[`${empresa}|${operacion}`] ?? []) : [];
@@ -498,7 +507,7 @@ export function productosSugeridos(empresa: string, operacion: Operacion, deXubi
     const existen = new Set(deXubio.map(clave));
     return [...usados.filter((x) => existen.has(clave(x))), ...deXubio].filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x)));
   }
-  return [...usados, ...PRODUCTOS_BASE[operacion]].filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x)));
+  return usados.filter((x) => !vistos.has(clave(x)) && !!vistos.add(clave(x)));
 }
 
 /**

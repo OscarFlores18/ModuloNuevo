@@ -36,17 +36,15 @@ describe('Conversor: para el estudio', () => {
 describe('Conversor: productos de cada empresa', () => {
   beforeEach(() => localStorage.clear());
 
-  it('primero los que usó la empresa, después todos los productos de Xubio', async () => {
-    const { PRODUCTOS_XUBIO, productosSugeridos, recordarProducto } = await import('./logica');
-    expect(productosSugeridos('', 'Ventas')).toEqual(PRODUCTOS_XUBIO);
-    expect(PRODUCTOS_XUBIO).toContain('Producto al 21% (PROD21)');
+  it('sin lista fija: los que usó la empresa y, si se trajo, la lista de Xubio', async () => {
+    const { productosSugeridos, recordarProducto } = await import('./logica');
+    expect(productosSugeridos('', 'Ventas')).toEqual([]);
     recordarProducto('Logys', 'Publicidad', 'Compras');
     recordarProducto('Logys', 'COMBUSTIBLE', 'Compras');
-    const p = productosSugeridos('Logys', 'Compras');
-    expect(p.slice(0, 2)).toEqual(['COMBUSTIBLE', 'Publicidad']);
-    expect(p.filter((x) => x === 'COMBUSTIBLE')).toHaveLength(1);
-    expect(p).toHaveLength(PRODUCTOS_XUBIO.length);
-    expect(productosSugeridos('Otra', 'Compras')[0]).toBe(PRODUCTOS_XUBIO[0]);
+    expect(productosSugeridos('Logys', 'Compras')).toEqual(['COMBUSTIBLE', 'Publicidad']);
+    expect(productosSugeridos('Otra', 'Compras')).toEqual([]);
+    // Con la lista de Xubio: primero los usados que existen ahí, sin repetir.
+    expect(productosSugeridos('Logys', 'Compras', ['Publicidad', 'SOFTWARE'])).toEqual(['Publicidad', 'SOFTWARE']);
   });
 });
 

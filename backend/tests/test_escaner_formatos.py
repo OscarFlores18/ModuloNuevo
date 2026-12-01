@@ -120,7 +120,7 @@ def test_excel_con_el_modelo_de_importacion_de_xubio():
         "Conversor de facturas Ventas con AFIP - 11-26 - Vendedora Prueba S.A.xls"
     filas = [list(f) for f in _hojas_xls(excel_importacion(lectura, "Ventas", Extras(productos=["Honorarios"])))["Sheet0"]]
     assert filas[0][:4] == ["NUMERODECONTROL", "CLIENTE", "TIPO", "NUMERO"]
-    assert filas[1][1:4] == ["CLIENTE PRUEBA S.A.", 1, "A-00004-00000751"]
+    assert filas[1][1:4] == ["CLIENTE PRUEBA S.A.", "Factura", "A-00004-00000751"]
     assert filas[2][10] == "Honorarios" and filas[2][13:] == [1, 2479338.84, None, 2479338.84, 21]
 
 
@@ -139,29 +139,21 @@ def test_impuestos_internos_y_percepcion_iibb():
     assert any(v.campo == "total" and v.nivel == "ok" for v in verificar(lectura))
     # Compras: como filas del modelo de Xubio. Ventas: en la hoja aparte.
     filas = _hojas_xls(excel_importacion(lectura, "Compras"))["Hoja1"]
-    assert [(f[10], f[15]) for f in filas[3:]] == [("Impuestos Internos", 50), ("Percepción IIBB Buenos Aires", 30)]
+    assert [(f[10], f[15]) for f in filas[3:]] == [("Impuestos Internos", 50), ("Ingresos Brutos Buenos Aires (Percepción)", 30)]
     filas = _hojas_xls(excel_importacion(lectura, "Ventas"))["Impuestos y percepciones"]
-    assert filas[1:] == [("Impuestos internos", 1, "Gaseosa", 50), ("Percepción IIBB Bs. As.", None, None, 30)]
+    assert filas[1:] == [("Impuestos internos", 1, "Gaseosa", 50), ("Ingresos Brutos Buenos Aires (Percepción)", None, None, 30)]
 
 
-def test_producto_sugerido_por_item():
+def test_producto_es_el_rubro_del_emisor():
     from backend.app.extraccion.a_excel import Item, sugerir_productos
 
-    # Siempre un producto/servicio de Xubio, con la variante de la alícuota del ítem.
-    restaurante = [Item(descripcion=d) for d in ("AGUA NWINERA", "ENTRANA", "SALHON ROSAI", "DOBLE OKLAHOMA")]
-    sugerir_productos(restaurante)
-    assert {i.producto for i in restaurante} == {"Gastos de limpieza, libreria y refrigerio"}
-    varios = [Item(descripcion=d, alicuota=a) for d, a in (
-        ("Nafta Infinia", 27), ("Lavandina 1L", 21), ("Fee de acceso mensual", 21), ("Tornillos x100", 10.5),
-        ("Abono internet", 27), ("Honorarios", 0), ("Hosting anual", 21))]
-    sugerir_productos(varios)
-    assert [i.producto for i in varios] == [
-        "Combustible al 27%", "Gastos de limpieza, libreria y refrigerio", "Gastos de asesoramiento", "Producto al 10.5%",
-        "Luz, Gas, Telefono e internet 27%", "Honorarios profesionales (exento)", "Servidores - Emails"]
-    # Lo que la persona ya eligió de Xubio no se pisa.
-    elegido = [Item(descripcion="Nafta", producto="GASTOS VARIOS")]
-    sugerir_productos(elegido)
-    assert elegido[0].producto == "GASTOS VARIOS"
+    items = [Item(descripcion=d) for d in ("Nafta Infinia", "Art. 1234")]
+    sugerir_productos(items, "Servicios contables y asesoría fiscal")
+    assert {i.producto for i in items} == {"Servicios contables y asesoría fiscal"}
+    # Sin rubro (la factura no imprime la actividad), queda vacío para elegirlo en pantalla.
+    sin_rubro = [Item(descripcion="Nafta Infinia", producto="Combustible")]
+    sugerir_productos(sin_rubro)
+    assert sin_rubro[0].producto == ""
 
 
 def test_autocorrige_descripciones_mal_leidas():
@@ -241,19 +233,19 @@ def test_refrigerio_agrupa_la_factura_de_referencia():
     # Las columnas, tal cual el modelo de compras de Xubio.
     assert list(filas[0]) == list(filas[0].values()) == COLUMNAS_COMPRAS
     cab = filas[1]
-    # Tique Factura A: tipo 5 en compras.
-    assert (cab["PROVEEDOR"], cab["TIPO"], cab["NUMERO"], cab["MONEDA"]) == ("FGC FUELS MARKETING SA", 5, "A-00103-00000524", "pesos argentinos")
+    # Tique Factura A: en Xubio, «Factura» (el TIPO va literal).
+    assert (cab["PROVEEDOR"], cab["TIPO"], cab["NUMERO"], cab["MONEDA"]) == ("FGC FUELS MARKETING SA", "Factura", "A-00103-00000524", "pesos argentinos")
     assert cab["FECHA"].strftime("%d/%m/%Y") == cab["FECHAFISCAL"].strftime("%d/%m/%Y") == "25/10/2026"
     assert all(f["NUMERODECONTROL"] == 1 for f in filas[1:])
-    # Una sola fila de detalle (todo al 21 %) y una por impuesto, sin tocar los importes.
+    # Una sola fila de detalle (todo al 21 %) con el IVA en pesos (el de la factura) y una por impuesto.
     assert len(filas) == 5
     d = filas[2]
-    assert (d["PRODUCTOSERVICIOPERCEPCION"], d["CANTIDAD"], d["PRECIO"], d["IMPORTE"], d["IVA"]) == ("Refrigerio", 1, 83974.75, 83974.75, 21)
+    assert (d["PRODUCTOSERVICIOPERCEPCION"], d["CANTIDAD"], d["PRECIO"], d["IMPORTE"], d["IVA"]) == ("Refrigerio", 1, 83974.75, 83974.75, 17634.71)
     for x in ("1x AGUA MINERAL SMART WATER 591ML", "2x DOBLE OKLAHOMA FRIED ONION", "1x COLESLAW DE REMOLACHA", "1x ENTRAÑA"):
         assert x in d["PRODUCTOOBSERVACION"]
     assert d["PRODUCTOOBSERVACION"].count("x ") == 8
     assert [(f["PRODUCTOSERVICIOPERCEPCION"], f["CANTIDAD"], f["IMPORTE"]) for f in filas[3:]] == [
-        ("Impuestos Internos", 1, 90.54), ("Percepción IIBB Buenos Aires", 1, 6717.98)]
+        ("Impuestos Internos", 1, 90.54), ("Ingresos Brutos Buenos Aires (Percepción)", 1, 6717.98)]
     # Neto + IVA + impuestos = total; el IVA que calcula Xubio difiere en un centavo: se avisa.
     assert round(83974.75 + 17634.71 + 90.54 + 6717.98, 2) == l.totales["total"]
     v = verificar(l)

@@ -68,10 +68,34 @@ export class ApiService {
         .pipe(errorLegible('No se pudo preparar para Xubio.')),
     );
   }
+  /** Dry-run del .xls: número/tipo y nombres (proveedor por CUIT, productos, percepciones) contra lo traído de Xubio. */
+  revisarParaXubio(lectura: LecturaExcel, operacion: string, empresa: string, extras: unknown): Promise<{ proveedor: string; verificaciones: Verificacion[] }> {
+    return firstValueFrom(
+      this.http
+        .post<{ proveedor: string; verificaciones: Verificacion[] }>(`${this.url}/a-excel/xubio/revisar`, { lectura, operacion, empresa, extras })
+        .pipe(errorLegible('No se pudo revisar contra Xubio.')),
+    );
+  }
+  /** Catálogo de tributos de la empresa (opciones del desplegable) y el concepto literal de cada descripción leída. */
+  tributosXubio(empresa: string, descripciones: string[]): Promise<{ opciones: string[]; conceptos: string[] }> {
+    return firstValueFrom(
+      this.http
+        .post<{ opciones: string[]; conceptos: string[] }>(`${this.url}/a-excel/xubio/tributos`, { empresa, descripciones })
+        .pipe(errorLegible('No se pudo armar el catálogo de tributos.')),
+    );
+  }
   /** Los productos de Xubio de la empresa ya traídos (Compras y Ventas). */
   productosXubio(cliente: string): Promise<ProductosXubio> {
     return firstValueFrom(
       this.http.get<ProductosXubio>(`${this.url}/a-excel/xubio/productos`, { params: { cliente } }).pipe(errorLegible('No se pudieron ver los productos de Xubio.')),
+    );
+  }
+  /** De la lista de Xubio de la empresa, el producto para la factura (lo elige la IA por el detalle y el rubro). */
+  elegirProductoXubio(rubro: string, descripciones: string[], alicuotas: number[], lista: string[]): Promise<{ producto: string }> {
+    return firstValueFrom(
+      this.http
+        .post<{ producto: string }>(`${this.url}/a-excel/xubio/elegir-producto`, { rubro, descripciones, alicuotas, lista })
+        .pipe(errorLegible('No se pudo elegir el producto de Xubio.')),
     );
   }
   /** Abre Xubio en la empresa y trae sus productos (tarda: entra con el bot). */
@@ -284,6 +308,8 @@ export interface ProductoXubio {
 export interface ProductosXubio {
   Compras: ProductoXubio[];
   Ventas: ProductoXubio[];
+  Proveedores?: { nombre: string; cuit: string }[];
+  Percepciones?: { nombre: string }[];
   actualizado: string | null;
 }
 

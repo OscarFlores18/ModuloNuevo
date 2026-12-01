@@ -441,7 +441,10 @@ export interface AlicuotaIva {
 /** Una fila de «otros tributos»: percepción, impuesto interno, tasa… */
 export interface TributoLeido {
   codigo: string;
+  /** El concepto de Xubio (una percepción de IIBB llega ya normalizada). */
   descripcion: string;
+  /** Lo que decía la factura («Bs As - 4% Part.»), solo para auditoría. */
+  descripcion_original?: string;
   base: number | null;
   importe: number | null;
 }

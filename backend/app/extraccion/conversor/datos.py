@@ -63,9 +63,11 @@ ETIQUETAS_ENCABEZADO = {
     "receptor": "Receptor",
     "receptor_cuit": "CUIT del receptor",
     "tipo": "Tipo de comprobante",
+    "tipo_xubio": "Tipo (Xubio)",
     "numero": "Número",
     "fecha": "Fecha",
     "vencimiento": "Vencimiento",
+    "rubro": "Rubro del emisor",
 }
 
 
@@ -88,7 +90,7 @@ class Item(BaseModel):
     alicuota: float | None = None
     importe: float | None = None
     impuestos_internos: float | None = None
-    # Producto o servicio sugerido para Xubio (lo propone la IA o las reglas de abajo).
+    # Producto o servicio: el rubro del emisor (ver rubro.py), o lo que se elija en pantalla.
     producto: str = Field(default="", max_length=60)
     # Lo que decía antes de autocorregirlo (vacío si no se tocó).
     leido: str = Field(default="", max_length=300)
@@ -114,11 +116,15 @@ class Tributo(BaseModel):
     """Una fila de «otros tributos»: percepción, impuesto interno, tasa…"""
 
     codigo: str = Field(default="", max_length=10)
+    # El concepto de Xubio: una percepción de IIBB va ya normalizada («Ingresos Brutos
+    # Buenos Aires (Percepción)»), nunca el texto crudo de la factura.
     descripcion: str = Field(default="", max_length=120)
+    # Lo que decía la factura («Bs As - 4% Part.»), solo para auditoría.
+    descripcion_original: str = Field(default="", max_length=120)
     base: float | None = None
     importe: float | None = None
 
-    @field_validator("codigo", "descripcion", mode="before")
+    @field_validator("codigo", "descripcion", "descripcion_original", mode="before")
     @classmethod
     def _recortar(cls, v, info):
         return _cortar(v, cls.model_fields[info.field_name])

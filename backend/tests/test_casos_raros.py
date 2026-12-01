@@ -187,7 +187,7 @@ def test_total_suelto_sin_renglon_pasa_a_renglon(gemini_responde):
     }}
     gemini_responde(datos)
     l = a_excel.leer("factura.jpg", _png())
-    assert [(x.descripcion, x.importe) for x in l.tributos] == [("PERCEPCION IIBB BS AS", 6717.98), ("Impuestos internos", 90.54)]
+    assert [(x.descripcion, x.importe) for x in l.tributos] == [("Ingresos Brutos Buenos Aires (Percepción)", 6717.98), ("Impuestos Internos", 90.54)]
     assert _no_ok(l) == []
 
 

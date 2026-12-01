@@ -214,7 +214,7 @@ def test_esquema_nuevo_con_desglose_de_iva(con_gemini):
     assert l.totales["iva"] == 220.5  # la suma del desglose
     assert l.items[1].precio == 100 and l.items[1].alicuota == 10.5
     assert [(x.codigo, x.descripcion, x.importe) for x in l.tributos] == [
-        ("10", "IMPUESTOS INTERNOS ITEMS", 90.54), ("07", "PERCEPCION IIBB BS AS", 6717.98)]
+        ("10", "Impuestos Internos", 90.54), ("07", "Ingresos Brutos Buenos Aires (Percepción)", 6717.98)]
     # Cada fila en su total, una sola vez: internos, IIBB Bs. As. y ningún «otro».
     assert (l.totales["impuestos_internos"], l.totales["percepcion_iibb"], l.totales["otros_tributos"]) == (90.54, 6717.98, None)
     assert not any("borroso" in a for a in l.avisos)  # las advertencias de Gemini no se muestran

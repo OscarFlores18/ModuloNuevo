@@ -12,8 +12,9 @@ import { ToastService } from '../../core/ui/toast';
 import {
   ACEPTA, ALICUOTAS_IVA, CAMPOS_ENCABEZADO, CAMPOS_TOTALES, EmpresaEstudio, FORMATOS_A_EXCEL, FacturaDelEstudio, Operacion, aNumero, aTexto, adaptar, contar,
   cuitConGuiones, detectarEmpresa, empresaDeTrabajo, recordarEmpresaDeTrabajo, itemVacio, nivelDe, sinCae, sinDuda, sumaItems, usarSugerencia,
-  alicuotaLibre, conDesglose, conTotal, conTributos, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
+  alicuotaLibre, conDesglose, conTotal, conTributos, conceptosTributo, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
   aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
+  TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, tipoXubio,
 } from './logica';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
@@ -361,6 +362,12 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                 @if (generando()) { <span class="cf-spinner" aria-hidden="true"></span> Armando… } @else { Descargar Excel }
               </button>
             </div>
+            @if (revisionErrores().length) {
+              <app-alerta class="cf-alerta-lectura" nivel="error" [mensajes]="revisionErrores()" />
+            }
+            @if (revisionAvisos().length) {
+              <app-alerta class="cf-alerta-lectura" nivel="aviso" [mensajes]="revisionAvisos()" />
+            }
           }
 
           @if (l.error) {
@@ -436,6 +443,14 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   <section class="cf-bloque" aria-labelledby="cf-comp-t">
                     <div class="cf-bloque-cab"><h3 id="cf-comp-t">Comprobante</h3></div>
                     <div class="cf-comp">
+                      <!-- La columna TIPO del .xls: una de las 9 opciones de Xubio, tal cual (por defecto, Factura). -->
+                      <label class="cf-campo">Tipo (Xubio)
+                        <select class="cf-in" [attr.title]="'Va así en la columna TIPO del Excel de Xubio'" (change)="cambiarTipoXubio($any($event.target).value)">
+                          @for (t of tiposXubio; track t) {
+                            <option [value]="t" [selected]="t === tipoXubio(l)">{{ t }}</option>
+                          }
+                        </select>
+                      </label>
                       @for (c of camposComprobante; track c.id) {
                         <label class="cf-campo">{{ c.etiqueta }}
                           <input class="cf-in" [class]="nivel(c.id)" [attr.title]="explicar(c.id, estadoCampo(c.id, l.encabezado[c.id]))" [placeholder]="c.ayuda ?? ''" [value]="l.encabezado[c.id] ?? ''" (change)="cambiarEncabezado(c.id, $any($event.target).value)" />
@@ -452,6 +467,12 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <label class="cf-campo">CUIT
                             <input class="cf-in" inputmode="numeric" [class]="nivel(rol + '_cuit')" [attr.title]="explicar(rol + '_cuit', estadoCampo(rol + '_cuit', l.encabezado[rol + '_cuit']))" [value]="l.encabezado[rol + '_cuit'] ?? ''" (change)="cambiarEncabezado(rol + '_cuit', $any($event.target).value)" />
                           </label>
+                          @if (rol === 'emisor') {
+                            <!-- La actividad impresa en la factura, en pocas palabras (ver backend rubro.py). -->
+                            <label class="cf-campo">Rubro
+                              <input class="cf-in" [attr.title]="l.encabezado['actividad'] || 'Sale de la actividad impresa en la factura'" placeholder="Sin actividad impresa" [value]="l.encabezado['rubro'] ?? ''" (change)="cambiarEncabezado('rubro', $any($event.target).value)" />
+                            </label>
+                          }
                         </fieldset>
                       }
                     </div>
@@ -506,14 +527,25 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                               <th scope="row">
                                 <div class="cf-concepto">
                                   <input class="cf-in cf-cod" [attr.aria-label]="'Código del tributo ' + (i + 1)" placeholder="Cód." [value]="t.codigo" (change)="cambiarTributo(i, 'codigo', $any($event.target).value)" />
-                                  <input class="cf-in" [attr.aria-label]="'Descripción del tributo ' + (i + 1)" placeholder="Ej.: Percepción IIBB Bs. As." [attr.title]="t.descripcion || null" [value]="t.descripcion" (change)="cambiarTributo(i, 'descripcion', $any($event.target).value)" />
+                                  <!-- Concepto cerrado: el nombre literal del catálogo del cliente en Xubio (o el
+                                       estándar), el mismo que va al .xls. Si no es válido, en rojo y no se exporta. -->
+                                  @let invalido = !conceptosTributo().includes(t.descripcion);
+                                  <select class="cf-in" [class.error]="invalido" [attr.aria-invalid]="invalido" [attr.aria-label]="'Concepto del tributo ' + (i + 1)"
+                                    [attr.title]="invalido ? 'Elegí un concepto de Xubio: este no se puede exportar' : (t.descripcion_original ? 'En la factura: ' + t.descripcion_original : null)"
+                                    (change)="cambiarTributo(i, 'descripcion', $any($event.target).value)">
+                                    @if (invalido) {
+                                      <option value="" selected disabled>{{ t.descripcion ? t.descripcion + ' — elegí uno de Xubio' : 'Elegí el concepto' }}</option>
+                                    }
+                                    @for (c of conceptosTributo(); track c) {
+                                      <option [value]="c" [selected]="c === t.descripcion">{{ c }}</option>
+                                    }
+                                  </select>
                                 </div>
                               </th>
                               <td><input class="cf-in num" inputmode="decimal" [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'el tributo ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
                               <td><input class="cf-in num" inputmode="decimal" [class]="estado === 'ok' ? '' : (estado ?? '')" [attr.aria-label]="'Importe de ' + (t.descripcion || 'el tributo ' + (i + 1))" [attr.title]="explicar('tributo_' + i, estado)" [value]="texto(t.importe)" (change)="cambiarTributo(i, 'importe', $any($event.target).value)" /></td>
                               <td><button type="button" class="cf-x" (click)="sacarTributo(i)" [attr.aria-label]="'Quitar ' + (t.descripcion || 'el tributo ' + (i + 1))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                             </tr>
-                            <tr class="cf-nota"><td colspan="4"><p>En el Excel: {{ columnaTributo(t) }}@if (porcentaje(t); as p) { · {{ p }} de la base }</p></td></tr>
                           } @empty {
                             <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin otros tributos.</div></td></tr>
                           }
@@ -683,7 +715,7 @@ export class PasarAExcel implements OnDestroy {
   protected readonly acepta = ACEPTA;
   protected readonly roles = ['emisor', 'receptor'] as const;
   /** Tipo, número y fecha (emisor y receptor van aparte, cada uno en su lado). */
-  protected readonly camposComprobante = CAMPOS_ENCABEZADO.filter((c) => !/^(emisor|receptor)/.test(c.id));
+  protected readonly camposComprobante = CAMPOS_ENCABEZADO.filter((c) => !/^(emisor|receptor|rubro)/.test(c.id));
   protected readonly subiendo = signal(false);
   /** archivo → lo que contestó Xubio al subirlo (se borra al cambiar algo de la factura). */
   private readonly xubio = signal<Record<string, { ok: boolean; texto: string }>>({});
@@ -801,8 +833,21 @@ export class PasarAExcel implements OnDestroy {
   });
   protected readonly hayErrores = computed(() => this.aMirar().some((v) => v.nivel === 'error'));
   protected readonly puedeAgregarAlicuota = computed(() => alicuotaLibre(this.actual()?.iva_alicuotas ?? []) !== null);
-  /** FC A, NC A, ND A (y M): siempre discriminan IVA; si no se leyó, se pide cargarlo. */
-  protected readonly discriminaIva = computed(() => / [AM]$/.test((this.actual()?.encabezado['tipo'] ?? '').trim()));
+  /** FC A, NC A, ND A (y M): siempre discriminan IVA; si no se leyó, se pide cargarlo. Un
+   *  tique, extracto bancario o recibo no: ahí no se exigen alícuotas. */
+  protected readonly discriminaIva = computed(() =>
+    / [AM]$/.test((this.actual()?.encabezado['tipo'] ?? '').trim()) && !TIPOS_SIN_IVA_SI_NO_DISCRIMINA.includes(tipoXubio(this.actual())),
+  );
+  protected readonly tiposXubio = TIPOS_XUBIO;
+  protected readonly tipoXubio = tipoXubio;
+
+  /** El tipo de Xubio elegido. Nota de crédito: los importes pasan a positivo también en pantalla. */
+  protected cambiarTipoXubio(valor: string): void {
+    const l = this.actual();
+    if (!l) return;
+    const nueva = { ...l, encabezado: { ...l.encabezado, tipo_xubio: valor } };
+    this.reemplazar(valor === 'Nota de Crédito' ? enPositivo(nueva) : nueva);
+  }
   protected readonly nombreAlicuota = nombreAlicuota;
 
   protected readonly errores = (l: LecturaExcel) => contar(l, 'error');
@@ -857,19 +902,55 @@ export class PasarAExcel implements OnDestroy {
     return (l && this.extrasPorArchivo()[l.archivo]) || { productos: [] };
   });
 
-  /** Lo sugerido para el ítem: lo que se eligió antes para esa descripción o lo que propuso la IA. */
+  /** «empresa|operación|archivo» → el producto de Xubio que eligió la IA para esa factura. */
+  private readonly elegidosIA = signal<Record<string, string>>({});
+  private readonly pedidosIA = new Set<string>();
+  private claveIA(): string {
+    const f = this.estudio();
+    const l = this.actual();
+    return f && l ? `${f.empresa}|${f.operacion}|${l.archivo}` : '';
+  }
+
+  /**
+   * Lo sugerido para el ítem: lo que se eligió antes para esa descripción; si no, el
+   * producto de la lista de Xubio que eligió la IA (por el detalle y el rubro del
+   * emisor); sin lista, el rubro tal cual.
+   */
   protected sugerido(i: number): string {
     const x = this.actual()?.items[i];
     if (!x) return '';
-    const crudo = productoRecordado(this.estudio()?.empresa ?? '', x.descripcion) || x.producto || '';
     const lista = this.listaXubio();
+    const recordado = productoRecordado(this.estudio()?.empresa ?? '', x.descripcion);
     // Con la lista de Xubio, solo productos que existen ahí (si no, Xubio no lo importa).
-    return lista.length ? productoMasParecido(crudo, lista) : crudo;
+    if (recordado) return lista.length ? productoMasParecido(recordado, lista) : recordado;
+    if (!lista.length) return x.producto || '';
+    return this.elegidosIA()[this.claveIA()] || productoMasParecido(x.producto || '', lista);
   }
 
   protected origenSugerido(i: number): string {
     const x = this.actual()?.items[i];
-    return x && productoRecordado(this.estudio()?.empresa ?? '', x.descripcion) ? 'lo que elegiste la otra vez' : 'según la descripción';
+    if (x && productoRecordado(this.estudio()?.empresa ?? '', x.descripcion)) return 'lo que elegiste la otra vez';
+    return this.elegidosIA()[this.claveIA()] ? 'elegido por IA según el detalle y el rubro del emisor' : 'según el rubro del emisor';
+  }
+
+  /** Pide a la IA el producto de Xubio de la factura actual (una vez por factura, empresa y operación). */
+  private async elegirConIA(): Promise<void> {
+    const clave = this.claveIA();
+    const l = this.actual();
+    const lista = this.listaXubio();
+    if (!clave || !l || l.tipo !== 'comprobante' || !lista.length || this.pedidosIA.has(clave)) return;
+    this.pedidosIA.add(clave);
+    try {
+      const { producto } = await this.api.elegirProductoXubio(
+        l.encabezado['rubro'] ?? '',
+        l.items.map((x) => x.descripcion),
+        l.items.map((x) => x.alicuota).filter((a): a is number => a !== null && a !== undefined),
+        lista,
+      );
+      if (producto) this.elegidosIA.update((m) => ({ ...m, [clave]: producto }));
+    } catch {
+      this.pedidosIA.delete(clave); // se vuelve a probar la próxima vez que se mire
+    }
   }
 
   /** El producto que se ve: el elegido o, si no, el sugerido (autocompletado, en naranja). */
@@ -905,9 +986,10 @@ export class PasarAExcel implements OnDestroy {
       if (p) cuenta.set(p, (cuenta.get(p) ?? 0) + 1);
     });
     const [mejor] = [...cuenta].sort((a, b) => b[1] - a[1])[0] ?? [];
-    const generico = 'Gastos de limpieza, libreria y refrigerio';
+    // Sin sugeridos: el rubro del emisor (llevado a la lista de Xubio si la hay).
+    const rubro = this.actual()?.encabezado['rubro'] ?? '';
     const lista = this.listaXubio();
-    return mejor ?? (lista.length ? productoMasParecido(generico, lista) || lista[0] : generico);
+    return mejor ?? (lista.length ? productoMasParecido(rubro, lista) : rubro);
   }
 
   protected agruparEn(nombre: string): void {
@@ -1038,6 +1120,19 @@ export class PasarAExcel implements OnDestroy {
         void this.cargarProductos(empresa);
       }
     });
+    // Con la factura, su empresa y la lista de Xubio a mano: la IA elige el producto.
+    effect(() => {
+      this.actual();
+      this.listaXubio();
+      void this.elegirConIA();
+    });
+    // Los tributos con el nombre literal del catálogo de Xubio de la empresa.
+    effect(() => {
+      this.actual();
+      this.estudio();
+      this.listas();
+      void this.alinearTributos();
+    });
   }
 
   private vistaDe(blob: Blob, tipo: 'imagen' | 'pdf'): Vista {
@@ -1096,14 +1191,42 @@ export class PasarAExcel implements OnDestroy {
     }
   }
 
-  /** El Excel de Xubio (el mismo que «Descargar Excel»): los productos elegidos y el agrupado. */
-  private async armarExcel(l: LecturaExcel): Promise<{ nombre: string; contenido: string }> {
-    const est = this.estudio();
-    const extras = {
+  /** Lo que se completa «como en Xubio»: los productos elegidos y el agrupado. */
+  private extrasDe(l: LecturaExcel) {
+    return {
       condicion: 'Cuenta Corriente', vencimiento: '', productos: l.items.map((_, i) => this.productoDe(i)), centros: [], dto: [],
       agrupar: this.agrupado(),
     };
-    return this.api.generarAExcel(l, est ? { operacion: est.operacion, empresa: est.empresa, extras } : {});
+  }
+
+  /** El Excel de Xubio (el mismo que «Descargar Excel»). */
+  private async armarExcel(l: LecturaExcel): Promise<{ nombre: string; contenido: string }> {
+    const est = this.estudio();
+    return this.api.generarAExcel(l, est ? { operacion: est.operacion, empresa: est.empresa, extras: this.extrasDe(l) } : {});
+  }
+
+  /** Dry-run antes de descargar o subir: lo que Xubio va a rechazar (proveedor, productos,
+   *  percepciones que no están; punto de venta y letra/tipo). Queda en pantalla. */
+  protected readonly revisionXubio = signal<{ archivo: string; items: Verificacion[] } | null>(null);
+  protected readonly revisionActual = computed(() => {
+    const r = this.revisionXubio();
+    return r && r.archivo === this.actual()?.archivo ? r.items.filter((v) => v.nivel !== 'ok') : [];
+  });
+  protected readonly revisionErrores = computed(() => this.revisionActual().filter((v) => v.nivel === 'error').map((v) => v.mensaje));
+  protected readonly revisionAvisos = computed(() => this.revisionActual().filter((v) => v.nivel === 'aviso').map((v) => v.mensaje));
+
+  /** Los errores de la revisión (vacío si no hay estudio elegido o no es un comprobante). */
+  private async revisarParaXubio(l: LecturaExcel): Promise<string[]> {
+    const est = this.estudio();
+    if (!est || l.tipo !== 'comprobante') return [];
+    try {
+      const r = await this.api.revisarParaXubio(l, est.operacion, est.empresa, this.extrasDe(l));
+      this.revisionXubio.set({ archivo: l.archivo, items: r.verificaciones });
+      return r.verificaciones.filter((v) => v.nivel === 'error').map((v) => v.mensaje);
+    } catch (err) {
+      this.toast.aviso('No se pudo revisar contra Xubio', mensajeDeError(err, ''));
+      return [];
+    }
   }
 
   /** Arma el .xls y el bot lo importa en Xubio (Compras o Ventas > Importar > Desde Excel). */
@@ -1111,6 +1234,7 @@ export class PasarAExcel implements OnDestroy {
     const l = this.actual();
     const f = this.estudio();
     if (!l || !f || this.subiendo()) return;
+    if (!this.tributosListos()) return;
     const sinProducto = this.agrupado() ? 0 : l.items.filter((_, i) => !this.productoDe(i)).length;
     const errores = this.aMirar().filter((v) => v.nivel === 'error').length;
     const avisos = [
@@ -1120,6 +1244,7 @@ export class PasarAExcel implements OnDestroy {
     ];
     if (errores) avisos.unshift(`Quedan ${errores} ${errores === 1 ? 'dato mal leído' : 'datos mal leídos'} sin corregir.`);
     if (sinProducto) avisos.unshift(`${sinProducto} ${sinProducto === 1 ? 'ítem no tiene' : 'ítems no tienen'} producto de Xubio.`);
+    avisos.unshift(...(await this.revisarParaXubio(l)));
     const seguir = await this.alertas.confirmar(
       `Subir a Xubio como ${f.operacion === 'Compras' ? 'compra' : 'venta'}`,
       `${l.archivo} → ${f.empresa}`,
@@ -1450,16 +1575,51 @@ export class PasarAExcel implements OnDestroy {
     this.cambiarTributos((filas) => [...filas, { codigo: '', descripcion: '', base: null, importe: filas.length ? null : otros || null }]);
   }
 
-  /** La columna del Excel donde suma ese tributo. */
-  protected columnaTributo(t: TributoLeido): string {
-    return COLUMNA_TRIBUTO[grupoTributo(t)];
+  /** Catálogo de tributos de la empresa elegida (fuente única de lo que se muestra y se
+   *  exporta): los nombres literales del cliente en Xubio y los estándar que le faltan.
+   *  Lo arma el backend; hasta que contesta, los estándar. */
+  private readonly opcionesTributo = signal<{ empresa: string; opciones: string[] } | null>(null);
+  protected readonly conceptosTributo = computed(() => {
+    const o = this.opcionesTributo();
+    return o && o.empresa === (this.estudio()?.empresa ?? '') ? o.opciones : conceptosTributo();
+  });
+  /** Los tributos con un concepto que Xubio no reconoce: no se deja exportar. */
+  protected readonly tributosInvalidos = computed(() =>
+    (this.actual()?.tributos ?? []).filter((t) => !this.conceptosTributo().includes(t.descripcion)),
+  );
+  private ultimoPedidoTributos = '';
+
+  /** Trae el catálogo de la empresa y pasa cada tributo leído a su nombre literal en Xubio
+   *  («Bs As - 4% Part.» → «Percepción IIBB Bs. As.» si así se llama en su Xubio). */
+  private async alinearTributos(): Promise<void> {
+    const l = this.actual();
+    const empresa = this.estudio()?.empresa ?? '';
+    if (!l || l.tipo !== 'comprobante') return;
+    const descripciones = (l.tributos ?? []).map((t) => t.descripcion);
+    const clave = JSON.stringify([l.archivo, empresa, descripciones, this.listas()[empresa]?.actualizado ?? null]);
+    if (clave === this.ultimoPedidoTributos) return;
+    this.ultimoPedidoTributos = clave;
+    try {
+      const r = await this.api.tributosXubio(empresa, descripciones);
+      this.opcionesTributo.set({ empresa, opciones: r.opciones });
+      const actual = this.actual();
+      if (!actual || actual.archivo !== l.archivo || !r.conceptos.some((c, i) => c && c !== descripciones[i])) return;
+      this.reemplazar(conTributos(actual, (actual.tributos ?? []).map((t, i) =>
+        r.conceptos[i] && r.conceptos[i] !== t.descripcion && t.descripcion === descripciones[i]
+          ? { ...t, descripcion: r.conceptos[i], descripcion_original: t.descripcion_original || t.descripcion }
+          : t,
+      )));
+    } catch {
+      this.ultimoPedidoTributos = '';
+    }
   }
 
-  /** 6717,98 sobre 83974,76 → «8%». Null si no hay con qué calcularlo. */
-  protected porcentaje(t: TributoLeido): string | null {
-    if (t.base === null || t.importe === null || !t.base) return null;
-    const p = Math.round((t.importe / t.base) * 10000) / 100;
-    return `${String(p).replace('.', ',')}%`;
+  /** Antes de descargar o subir: ningún tributo con un concepto que Xubio no reconoce. */
+  private tributosListos(): boolean {
+    const malos = this.tributosInvalidos();
+    if (!malos.length) return true;
+    this.toast.error('Hay tributos sin concepto de Xubio', `Elegí el concepto en Otros tributos: ${malos.map((t) => t.descripcion || 'sin concepto').join(', ')}.`);
+    return false;
   }
 
   protected sacarTributo(i: number): void {
@@ -1489,8 +1649,11 @@ export class PasarAExcel implements OnDestroy {
   protected async generar(): Promise<void> {
     const l = this.actual();
     if (!l) return;
+    if (l.tipo === 'comprobante' && !this.tributosListos()) return;
     this.generando.set(true);
     try {
+      const faltan = await this.revisarParaXubio(l);
+      if (faltan.length && !(await this.alertas.confirmar('Xubio va a rechazar este Excel', l.archivo, 'Descargar igual', faltan))) return;
       const r = await this.armarExcel(l);
       const bytes = Uint8Array.from(atob(r.contenido), (c) => c.charCodeAt(0));
       // El modelo de Xubio es .xls (Excel 97-2003); lo demás, .xlsx.
