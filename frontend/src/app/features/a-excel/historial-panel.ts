@@ -9,7 +9,7 @@ import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, tex
 @Component({
   selector: 'app-historial-panel',
   styles: `
-    :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: #16a34a; }
+    :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: var(--color-ok); }
     .fondo { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .28); animation: aparece .15s ease-out; }
     .panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(440px, 100vw); background: #fff; border-left: 1px solid var(--h-borde); box-shadow: -12px 0 32px rgba(15, 23, 42, .14); animation: entra .18s ease-out; font-size: .92rem; color: var(--color-texto); }
     @keyframes aparece { from { opacity: 0; } }
@@ -35,7 +35,7 @@ import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, tex
     .razon { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--h-suave); }
     .fecha { flex: none; font-variant-numeric: tabular-nums; }
     .badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--h-acento-suave); color: var(--h-acento); font-size: .72rem; font-weight: 600; white-space: nowrap; }
-    .badge.xubio { background: #f0fdf4; color: var(--h-ok); }
+    .badge.xubio { background: var(--color-ok-suave); color: var(--h-ok); }
     .reabrir { flex: none; border: 0; background: none; padding: 0; color: var(--h-acento); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
     .reabrir:hover { text-decoration: underline; }
     li.vacio { padding: 24px 16px; color: var(--h-tenue); font-size: .86rem; text-align: center; }

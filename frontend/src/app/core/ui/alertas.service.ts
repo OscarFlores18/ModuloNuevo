@@ -37,7 +37,7 @@ export class AlertasService {
   async mostrarExito(titulo: string, mensaje = ''): Promise<void> {
     await Swal.fire({
       icon: 'success',
-      iconColor: '#15803d',
+      iconColor: '#2f855a',
       title: titulo,
       text: mensaje || undefined,
       confirmButtonText: 'Aceptar',

@@ -333,6 +333,8 @@ class Ejecucion:
 _ejecuciones: dict[str, Ejecucion] = {}
 _orden: list[str] = []
 _lock = threading.Lock()
+# Toma todo `iniciar`: entre ver que no hay uno activo y registrar el nuevo.
+_lock_inicio = threading.Lock()
 # La carpeta de la que ya se leyó el historial (cambia en los tests).
 _historial_de: Path | None = None
 
@@ -476,6 +478,17 @@ def iniciar(
     credenciales_repo: CredencialesXubioRepository,
 ) -> Ejecucion:
     """Valida el pedido y arranca el hilo. Devuelve la ejecución nueva."""
+    # Dos pedidos juntos (doble clic) no pueden pasar los dos el «no hay otro en curso».
+    with _lock_inicio:
+        return _iniciar(usuario, pedido, clientes_repo, credenciales_repo)
+
+
+def _iniciar(
+    usuario: str,
+    pedido: dict,
+    clientes_repo: ClientesRepository,
+    credenciales_repo: CredencialesXubioRepository,
+) -> Ejecucion:
     if activa() is not None:
         raise ErrorEjecucion(
             "Ya hay un control en curso. Esperá a que termine o cancelalo.", 409
@@ -855,13 +868,19 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             else:
                 ej.registrar(f"[{indice + 1}/{len(ej.clientes)}] PROCESANDO: {cli.nombre}")
 
+            # Si la credencial de este cliente no se puede leer (clave que no se
+            # descifra, cliente borrado), fallan sus pasos de ARCA y el control
+            # sigue con los demás clientes en vez de cortarse entero.
+            error_credencial: BaseException | None = None
+            cuit_login = clave_arca = cuit_repres = ""
             if any(paso.id.startswith("arca_") and toca(paso) for paso in cli.pasos):
-                cred = servicio.arca(cli.nombre)
-                cuit_login = cred.cuit_login
-                clave_arca = cred.clave
-                cuit_repres = cred.cuit_representado
-            else:
-                cuit_login = clave_arca = cuit_repres = ""
+                try:
+                    cred = servicio.arca(cli.nombre)
+                    cuit_login = cred.cuit_login
+                    clave_arca = cred.clave
+                    cuit_repres = cred.cuit_representado
+                except Exception as exc:
+                    error_credencial = exc
 
             # Cada control tiene su carpeta: Control de facturas/1er control, 2do...
             # El reintento usa la misma (si no se borró por quedar vacía).
@@ -943,6 +962,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         tipo = "Emitidos" if paso.id == "arca_ventas" else "Recibidos"
 
                         def hacer_paso_arca(_tipo=tipo):
+                            if error_credencial is not None:
+                                raise error_credencial
                             sesion = gestor.arca(cuit_login, clave_arca)
                             return hacer_arca(sesion, _tipo)
 

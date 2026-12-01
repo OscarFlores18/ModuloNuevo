@@ -158,12 +158,19 @@ def _correr(
 ) -> dict:
     cred = ServicioCredenciales(clientes, credenciales).xubio()
 
-    if not _en_curso.acquire(blocking=False):
+    # Se suelta el mismo objeto que se tomó (aunque después se reemplace el global).
+    bloqueo = _en_curso
+    if not bloqueo.acquire(blocking=False):
         raise ErrorImportacion("Ya hay una carga en Xubio abierta: cerrá esa ventana de Chrome primero.", 409)
 
-    carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
-    ruta_zip = carpeta / nombre_archivo
-    ruta_zip.write_bytes(contenido)
+    try:
+        carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
+        ruta_zip = carpeta / nombre_archivo
+        ruta_zip.write_bytes(contenido)
+    except OSError as exc:
+        # Sin esto el bloqueo quedaba tomado y ninguna carga más andaba hasta reiniciar.
+        bloqueo.release()
+        raise ErrorImportacion(f"No se pudo preparar el archivo para Xubio: {exc}", 500) from exc
 
     listo = threading.Event()
     salida: dict = {}
@@ -208,9 +215,13 @@ def _correr(
                 carpeta.rmdir()
             except OSError:
                 pass
-            _en_curso.release()
+            bloqueo.release()
 
-    threading.Thread(target=trabajar, name="xubio-importar", daemon=True).start()
+    try:
+        threading.Thread(target=trabajar, name="xubio-importar", daemon=True).start()
+    except RuntimeError:
+        bloqueo.release()
+        raise
     if not listo.wait(ESPERA_RESULTADO_S):
         raise ErrorImportacion("Xubio tardó demasiado en importar: revisá en Xubio si se importó antes de volver a subirlo.", 504)
     if "error" in salida:

@@ -49,8 +49,10 @@
             @for (c of disponibles(); track c.nombre) {
               <li>
                 <button type="button" class="mf-item !py-1" [class.nc-destacado]="destacado(c.nombre)" (click)="agregar(c.nombre)" [attr.aria-label]="'Sumar ' + c.nombre">
-                  <span class="min-w-0 flex-1 truncate font-semibold" [title]="c.nombre">{{ c.nombre }}</span>
-                  <span class="mono mf-tenue text-xs">{{ c.arca.cuit_representado | cuit }}</span>
+                  <span class="min-w-0 flex-1" [title]="c.nombre">
+                    <span class="nc-nombre font-semibold">{{ c.nombre }}</span>
+                    <span class="mono mf-tenue block text-xs">{{ c.arca.cuit_representado | cuit }}</span>
+                  </span>
                   @if (c.faltantes.length) { <span class="mf-badge mf-badge-aviso" [title]="'Falta: ' + c.faltantes.join(', ')">!</span> }
                   <span class="text-acento" aria-hidden="true">+</span>
                 </button>
@@ -79,7 +81,7 @@
             @for (c of elegidos(); track c.nombre; let i = $index, primero = $first, ultimo = $last) {
               <li class="mf-item mf-item-elegido !py-1 flex-wrap" [class.nc-destacado]="destacado(c.nombre)">
                 <span class="mono w-5 shrink-0 text-center text-xs font-bold text-acento">{{ i + 1 }}</span>
-                <span class="min-w-[4.5rem] flex-1 truncate font-semibold" [title]="c.nombre">{{ c.nombre }}</span>
+                <span class="nc-nombre min-w-[4.5rem] flex-1 font-semibold" [title]="c.nombre">{{ c.nombre }}</span>
                 @if (c.faltantes.length) { <span class="mf-badge mf-badge-aviso" [title]="'Falta: ' + c.faltantes.join(', ')">Faltan datos</span> }
                 @for (e of etiquetasControl(c.nombre); track e.texto) {
                   <span class="mf-badge shrink-0" [class.mf-badge-aviso]="e.repetido" [class.mf-badge-ok]="!e.repetido" [title]="e.titulo">{{ e.texto }}</span>

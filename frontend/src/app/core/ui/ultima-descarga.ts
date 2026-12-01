@@ -106,7 +106,7 @@ export class UltimaDescargaService {
       flex: none; display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem;
       border-radius: 0.3rem; background: #1d6f42; color: #fff; font-size: 0.7rem; font-weight: 700;
     }
-    .ud-item-error .ud-icono { background: #b91c1c; }
+    .ud-item-error .ud-icono { background: var(--color-error-texto); }
     .ud-texto { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 0.2rem; }
     .ud-nombre {
       font-weight: 600; font-size: 0.875rem; line-height: 1.3; overflow-wrap: anywhere;

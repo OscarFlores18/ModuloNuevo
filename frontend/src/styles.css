@@ -4,6 +4,20 @@
    Sistema de diseño compartido con el módulo «Bot modulo Arca» (Mis Facilidades):
    tema claro (fondo blanco), encabezado arriba, tarjetas, paneles, tablas y badges `mf-*`.
    Tailwind queda para la grilla y los espaciados; el aspecto sale de acá.
+
+   Índice (buscar el título «--- X ---»):
+     Variables (@theme)        colores, estados suaves (ok / error / aviso / info)
+     Piezas comunes            Botones y campos · Layout · Tarjetas · Paneles · Tablas ·
+                               Listas · Badges y avisos · Diálogos · Pie · Encabezado ·
+                               Zona para soltar archivos · Pantallas vacías · Ayuda «?» ·
+                               Recorrido guiado
+     Por pantalla              Nuevo control (nc-*) · Ejecuciones (ej-*, tr-*) ·
+                               Clientes (cl-*) · Subir a Xubio (fx-*) · Perspectiva (pf-*)
+     Vista compacta            al final: ajusta los mismos bloques para que todo entre
+                               en el alto de la ventana (pisa espaciados de arriba).
+
+   Colores de estado: siempre con las variables --color-{ok,error,aviso,info}-{suave,borde}
+   y --color-*-texto. No usar hex sueltos: así los avisos se ven igual en toda la app.
    --------------------------------------------------------------------------- */
 
 @theme {
@@ -20,14 +34,25 @@
   --color-acento-fuerte: #1d4ed8;
   --color-vivo: #06b6d4;
   --color-marino: #1b2f57;
-  --color-ok: #15803d;
+  /* Estados: el color fuerte es solo para la línea de la izquierda, los íconos y
+     los bordes de un campo inválido; los fondos y bordes de avisos y badges son
+     las versiones «suave» y «borde», para que avisen sin gritar. */
+  --color-ok: #2f855a;
   --color-error: #c53030;
   --color-aviso: #b7791f;
   /* Texto de los badges y avisos sobre su fondo tenue. */
   --color-acento-texto: #1d4ed8;
-  --color-ok-texto: #22643f;
+  --color-ok-texto: #276749;
   --color-error-texto: #9b2c2c;
   --color-aviso-texto: #7a4f0f;
+  --color-ok-suave: #f1f8f4;
+  --color-ok-borde: #cfe5d8;
+  --color-error-suave: #fdf5f5;
+  --color-error-borde: #f0d4d4;
+  --color-aviso-suave: #fdf9f0;
+  --color-aviso-borde: #eedfbf;
+  --color-info-suave: #f3f7fd;
+  --color-info-borde: #d6e2f6;
 }
 
 :root {
@@ -111,12 +136,12 @@ code {
 .mf-btn-peligro {
   background: transparent;
   box-shadow: none;
-  border-color: rgba(197, 48, 48, 0.45);
+  border-color: var(--color-error-borde);
   color: var(--color-error-texto);
 }
 
 .mf-btn-peligro:hover:not(:disabled) {
-  background: rgba(197, 48, 48, 0.08);
+  background: var(--color-error-suave);
   filter: none;
   box-shadow: none;
 }
@@ -326,12 +351,12 @@ input[type='checkbox'] {
 
 .mf-card-alerta {
   border-color: var(--color-error);
-  background: linear-gradient(180deg, rgba(197, 48, 48, 0.08), var(--color-panel));
+  background: linear-gradient(180deg, var(--color-error-suave), var(--color-panel));
 }
 
 .mf-card-ok {
-  border-color: rgba(47, 133, 90, 0.6);
-  background: linear-gradient(180deg, rgba(47, 133, 90, 0.08), var(--color-panel));
+  border-color: var(--color-ok-borde);
+  background: linear-gradient(180deg, var(--color-ok-suave), var(--color-panel));
 }
 
 .mf-card-num {
@@ -372,7 +397,7 @@ input[type='checkbox'] {
 
 .mf-panel-alerta {
   border-top: 3px solid var(--color-error);
-  background: #fffafa;
+  background: var(--color-error-suave);
 }
 
 .mf-panel-titulo {
@@ -542,12 +567,12 @@ input[type='checkbox'] {
 
 .nc-destacado,
 .nc-destacado.mf-item-elegido {
-  background: #fefce8;
-  box-shadow: inset 3px 0 0 #fcd34d;
+  background: var(--color-aviso-suave);
+  box-shadow: inset 3px 0 0 var(--color-aviso-borde);
 }
 
 .nc-destacado:hover {
-  background: #fef9c3;
+  background: #fbf3e1;
 }
 
 .nc-libro {
@@ -592,7 +617,7 @@ input[type='checkbox'] {
 
 .mf-icono-btn-peligro:hover:not(:disabled) {
   color: var(--color-error-texto);
-  border-color: rgba(197, 48, 48, 0.45);
+  border-color: var(--color-error-borde);
 }
 
 /* --- Opciones tipo tarjeta (operaciones y pasos) ---------------------------- */
@@ -652,20 +677,20 @@ input[type='checkbox'] {
 
 .mf-badge-ok {
   color: var(--color-ok-texto);
-  background: rgba(47, 133, 90, 0.1);
-  border-color: rgba(47, 133, 90, 0.35);
+  background: var(--color-ok-suave);
+  border-color: var(--color-ok-borde);
 }
 
 .mf-badge-error {
   color: var(--color-error-texto);
-  background: rgba(197, 48, 48, 0.08);
-  border-color: rgba(197, 48, 48, 0.35);
+  background: var(--color-error-suave);
+  border-color: var(--color-error-borde);
 }
 
 .mf-badge-aviso {
   color: var(--color-aviso-texto);
-  background: rgba(183, 121, 31, 0.1);
-  border-color: rgba(183, 121, 31, 0.35);
+  background: var(--color-aviso-suave);
+  border-color: var(--color-aviso-borde);
 }
 
 .mf-badge-tenue {
@@ -696,9 +721,9 @@ input[type='checkbox'] {
 }
 
 .mf-aviso {
-  border: 1px solid var(--color-borde);
-  border-left: 4px solid var(--color-acento);
-  background: var(--color-panel-alt);
+  border: 1px solid var(--color-info-borde);
+  border-left: 3px solid var(--color-acento);
+  background: var(--color-info-suave);
   border-radius: 8px;
   padding: 12px 16px;
   font-size: 0.9rem;
@@ -714,15 +739,21 @@ input[type='checkbox'] {
 }
 
 .mf-aviso-error {
+  border-color: var(--color-error-borde);
   border-left-color: var(--color-error);
+  background: var(--color-error-suave);
 }
 
 .mf-aviso-ok {
+  border-color: var(--color-ok-borde);
   border-left-color: var(--color-ok);
+  background: var(--color-ok-suave);
 }
 
 .mf-aviso-alerta {
+  border-color: var(--color-aviso-borde);
   border-left-color: var(--color-aviso);
+  background: var(--color-aviso-suave);
 }
 
 .mf-ayuda {
@@ -1178,8 +1209,8 @@ input[type='checkbox'] {
 }
 
 .ej-kpi-error {
-  border-color: rgba(197, 48, 48, 0.5);
-  background: rgba(197, 48, 48, 0.07);
+  border-color: var(--color-error-borde);
+  background: var(--color-error-suave);
   color: var(--color-error-texto);
 }
 
@@ -1249,8 +1280,10 @@ input[type='checkbox'] {
   height: 22px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--color-aviso);
-  color: #ffffff;
+  /* Contador tenue: dice cuántas hay sin alarmar (el color fuerte queda para el borde). */
+  border: 1px solid var(--color-aviso-borde);
+  background: var(--color-aviso-suave);
+  color: var(--color-aviso-texto);
   font-size: 0.75rem;
   font-weight: 800;
 }
@@ -1260,9 +1293,9 @@ input[type='checkbox'] {
   border-top-left-radius: 0;
 }
 
-.ej-pestana-num-grave { background: var(--color-error); }
-.ej-pestana-num-ok { background: var(--color-ok); }
-.ej-pestana-num-tenue { background: #e2e8f0; color: #475569; }
+.ej-pestana-num-grave { border-color: var(--color-error-borde); background: var(--color-error-suave); color: var(--color-error-texto); }
+.ej-pestana-num-ok { border-color: var(--color-ok-borde); background: var(--color-ok-suave); color: var(--color-ok-texto); }
+.ej-pestana-num-tenue { border-color: var(--color-borde); background: #e2e8f0; color: #475569; }
 
 /* Dentro del cliente: lo suyo por hacer, arriba y con un solo botón. */
 .ej-cliente-cuerpo {
@@ -1278,9 +1311,9 @@ input[type='checkbox'] {
   justify-content: space-between;
   gap: 8px 14px;
   padding: 10px 14px;
-  border: 1px solid rgba(183, 121, 31, 0.35);
+  border: 1px solid var(--color-aviso-borde);
   border-radius: 10px;
-  background: rgba(253, 240, 217, 0.55);
+  background: var(--color-aviso-suave);
   font-size: 0.9rem;
 }
 
@@ -1771,18 +1804,13 @@ details[open] > summary .ej-chevron {
 }
 
 .nc-falta {
-  color: var(--color-aviso-texto);
+  color: var(--color-tenue);
 }
 
 @media (min-width: 1024px) {
   .nc-grilla {
     grid-template-columns: minmax(0, 1fr) clamp(380px, 27vw, 520px);
     align-items: start;
-  }
-  /* La columna de la derecha acompaña al bajar: «Ejecutar» siempre a mano. */
-  .nc-lado {
-    position: sticky;
-    top: 124px;
   }
   /* Las listas usan el alto de la pantalla. */
   .nc-lista-alta {
@@ -1791,19 +1819,34 @@ details[open] > summary .ej-chevron {
   }
 }
 
+/* «Ejecutar» queda pegado abajo en cualquier ancho: si la columna es más alta que
+   la ventana (pantallas de 1024 px, con Xubio y el Libro IVA), no se va de la vista. */
+.nc-ejecutar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.12);
+}
+
 @media (max-width: 1023px) {
-  /* En pantallas chicas «Ejecutar» queda pegado abajo. */
   .nc-ejecutar {
-    position: sticky;
     bottom: 8px;
-    z-index: 10;
     flex-direction: row;
     align-items: center;
-    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.12);
   }
   .nc-boton {
     width: auto;
   }
+}
+
+/* Nombre de cliente en las listas: hasta dos renglones (antes se cortaba a pocas letras). */
+.nc-nombre {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 
 /* --- Ejecuciones: historial como bandeja + detalle ---------------------------- */
@@ -1881,8 +1924,8 @@ details[open] > summary .ej-chevron {
 }
 
 .ej-hist-borrar:hover {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--color-error-borde);
+  background: var(--color-error-suave);
   color: #c53030;
 }
 
@@ -1946,14 +1989,14 @@ details[open] > summary .ej-chevron {
   margin-top: 3px;
   padding: 2px 10px;
   border-radius: 999px;
-  background: #e7f5ec;
-  color: #166534;
+  background: var(--color-ok-suave);
+  color: var(--color-ok-texto);
   font-size: 0.84rem;
   font-weight: 700;
 }
 
-.ej-hist-res-mal { background: #fdf0d9; color: #92400e; }
-.ej-hist-res-error { background: #fde2e2; color: #b91c1c; }
+.ej-hist-res-mal { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+.ej-hist-res-error { background: var(--color-error-suave); color: var(--color-error-texto); }
 .ej-hist-res-gris { background: #eef2f7; color: #475569; }
 .ej-hist-res-curso { background: #e0ebff; color: #1d4ed8; }
 
@@ -1966,7 +2009,7 @@ details[open] > summary .ej-chevron {
 }
 
 .ej-hist-punto { width: 9px; height: 9px; }
-.ej-hist-finalizada { color: #15803d; }
+.ej-hist-finalizada { color: var(--color-ok); }
 .ej-hist-en_curso { color: var(--color-acento); }
 .ej-hist-esperando { color: #b7791f; }
 .ej-hist-cancelada { color: #94a3b8; }
@@ -2059,10 +2102,10 @@ details[open] > summary .ej-chevron {
   border-width: 2px;
 }
 
-.ej-etapa-chip[data-estado='ok'] { background: #e7f5ec; color: #15803d; }
-.ej-etapa-chip[data-estado='error'] { background: #fde2e2; color: #b91c1c; }
+.ej-etapa-chip[data-estado='ok'] { background: var(--color-ok-suave); color: var(--color-ok); }
+.ej-etapa-chip[data-estado='error'] { background: var(--color-error-suave); color: var(--color-error-texto); }
 .ej-etapa-chip[data-estado='procesando'] { background: #e0ebff; color: #1d4ed8; }
-.ej-etapa-chip[data-estado='aviso'] { background: #fdf0d9; color: #92400e; }
+.ej-etapa-chip[data-estado='aviso'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
 
 @media (max-width: 640px) {
   .ej-cliente summary {
@@ -2182,8 +2225,8 @@ details[open] > summary .ej-chevron {
 }
 
 .cl-filtro-alerta:not(.activo) .cl-filtro-num {
-  background: #fde2e2;
-  color: #b91c1c;
+  background: var(--color-error-suave);
+  color: var(--color-error-texto);
 }
 
 .cl-resumen {
@@ -2224,11 +2267,11 @@ details[open] > summary .ej-chevron {
 }
 
 .cl-resumen .cl-ok {
-  color: #15803d;
+  color: var(--color-ok);
 }
 
 .cl-resumen .cl-mal {
-  color: #b91c1c;
+  color: var(--color-error-texto);
 }
 
 /* --- Clientes: «Cargar desde JSON» ------------------------------------------------ */
@@ -2484,7 +2527,7 @@ details[open] > summary .ej-chevron {
 }
 
 .tr-grupo[data-grupo='primero'] .tr-tarea {
-  border-color: rgba(197, 48, 48, 0.35);
+  border-color: var(--color-error-borde);
 }
 
 .tr-check {
@@ -2533,16 +2576,16 @@ label.tr-texto {
 
 /* Aplicar cambios: elegido (todavía no hecho), en curso y confirmado por el servidor */
 .tr-elegida {
-  background: #f0fdf4;
+  background: var(--color-ok-suave);
   border-radius: 8px;
 }
 
 .tr-check-aplicar {
-  accent-color: #15803d;
+  accent-color: var(--color-ok);
 }
 
 .tr-pendiente-aplicar {
-  color: #15803d;
+  color: var(--color-ok);
 }
 
 .tr-aplicando {
@@ -2561,10 +2604,10 @@ label.tr-texto {
   gap: 10px 14px;
   margin: 12px 0 4px;
   padding: 10px 14px;
-  border: 1px solid #bbf7d0;
-  border-left: 4px solid #15803d;
+  border: 1px solid var(--color-ok-borde);
+  border-left: 4px solid var(--color-ok);
   border-radius: 10px;
-  background: #f0fdf4;
+  background: var(--color-ok-suave);
   color: #14532d;
   font-size: 0.9rem;
 }
@@ -2573,7 +2616,7 @@ label.tr-texto {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  color: #15803d;
+  color: var(--color-ok);
 }
 
 .tr-arreglos {
@@ -2588,11 +2631,11 @@ label.tr-texto {
 }
 
 .tr-arreglo-antes {
-  color: #b91c1c;
+  color: var(--color-error-texto);
 }
 
 .tr-arreglo-despues {
-  color: #15803d;
+  color: var(--color-ok);
 }
 
 .tr-info {
@@ -2637,11 +2680,12 @@ label.tr-texto {
 }
 
 .nc-falta-chip:hover {
-  background: rgba(197, 48, 48, 0.08);
+  background: var(--color-info-suave);
+  color: var(--color-acento-texto);
 }
 
 .nc-falta-fuerte {
-  color: var(--color-error);
+  color: var(--color-error-texto);
   font-size: 0.85rem;
 }
 
@@ -3071,6 +3115,49 @@ label.tr-texto {
   list-style: decimal;
 }
 
+/* --- Zona para soltar archivos: la misma en «Subir a Xubio» y el Conversor ---- */
+.mf-zona {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  border: 2px dashed #c3cfe4;
+  border-radius: 12px;
+  background: #f8fafc;
+  text-align: center;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.mf-zona.encima,
+.mf-zona[role='button']:hover {
+  border-color: var(--color-acento);
+  background: #eff6ff;
+}
+
+.mf-zona-icono {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  color: var(--color-acento);
+}
+
+.mf-zona-titulo {
+  color: var(--color-texto);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.mf-zona-sub {
+  color: #475569;
+}
+
+.mf-zona-nota {
+  color: var(--color-tenue);
+  font-size: 0.82rem;
+}
+
 /* --- Nuevo control: lo recordado y el atajo --------------------------------- */
 .nc-recordado {
   display: flex;
@@ -3245,9 +3332,6 @@ app-encabezado .mf-sub {
   gap: 6px;
 }
 @media (min-width: 1024px) {
-  .nc-lado {
-    top: 0;
-  }
   .nc-lista-alta {
     min-height: 8rem;
     max-height: calc(100dvh - 310px);

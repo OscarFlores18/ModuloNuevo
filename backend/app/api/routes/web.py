@@ -10,8 +10,6 @@ Las rutas `/api/jobs` siguen existiendo para uso programático.
 
 from __future__ import annotations
 
-from typing import Literal
-
 import base64
 import binascii
 import io
@@ -272,6 +270,10 @@ def renombrar_cliente(
     repo: ClientesRepository = Depends(get_clientes),
 ) -> dict:
     nuevo = _validar_nombre(body.nuevo)
+    if nuevo != nombre and repo.obtener_publico(nuevo) is not None:
+        raise HTTPException(
+            status_code=409, detail={"mensaje": f"Ya hay un cliente llamado «{nuevo}»."}
+        )
     try:
         repo.renombrar(nombre, nuevo)
     except Exception as exc:

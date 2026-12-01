@@ -343,9 +343,8 @@ export class NuevoControl {
       const subido = await this.api.subirLibroPropio(archivo.name, await base64De(archivo));
       const destino = subido.operacion ?? op;
       if (!destino) {
-        void this.alertas.mostrarErrorHumano(
+        this.toast.aviso(
           'No se sabe si es de Compras o de Ventas',
-          '',
           `El nombre «${archivo.name}» no dice COMPRAS ni VENTAS: elegí la operación y cargalo en su fila.`,
         );
         return;
@@ -503,7 +502,7 @@ export class NuevoControl {
     // Solo depende del error: el toast se dispara fuera del seguimiento del effect.
     effect(() => {
       const e = this.clientes.error();
-      if (e) untracked(() => void this.alertas.mostrarErrorHumano('No se pudieron cargar los clientes', '', e));
+      if (e) untracked(() => this.toast.error('No se pudieron cargar los clientes', e));
     });
 
     // Si un cliente recordado ya no existe, se saca de la selección.
@@ -612,8 +611,13 @@ export class NuevoControl {
     const [dd, mm, aaaa] = r.desde.split('/');
     const [hd, hm, ha] = r.hasta.split('/');
     const { periodo, operaciones, clientes } = this.form.controls;
-    const finDeAnio = (hm === '12' && hd === '31') || r.hasta === isoADmy(this.hoyIso);
-    if (dd === '01' && mm === hm && aaaa === ha) {
+    const hoyDmy = isoADmy(this.hoyIso);
+    const finDeAnio = (hm === '12' && hd === '31') || r.hasta === hoyDmy;
+    // Mes completo solo si llega al último día del mes (o a hoy, si el mes corre):
+    // un rango del 01/11 al 15/11 tiene que volver como rango, no como todo noviembre.
+    const ultimoDia = dos(new Date(Number(ha), Number(hm), 0).getDate());
+    const finDeMes = hd === ultimoDia || r.hasta === hoyDmy;
+    if (dd === '01' && mm === hm && aaaa === ha && finDeMes) {
       periodo.controls.modo.setValue('mes');
       periodo.controls.mes.setValue(`${aaaa}-${mm}`);
     } else if (dd === '01' && mm === '01' && aaaa === ha && finDeAnio && this.anios.includes(aaaa)) {
@@ -648,7 +652,7 @@ export class NuevoControl {
       // La clave guardada cambia lo que valida Xubio.
       this.form.controls.xubio.updateValueAndValidity();
     } catch (e) {
-      void this.alertas.mostrarErrorHumano('No se pudo hablar con el servidor', '', mensajeDeError(e, 'No se cargaron los ajustes.'));
+      this.toast.error('No se pudo hablar con el servidor', mensajeDeError(e, 'No se cargaron los ajustes.'));
     }
   }
 

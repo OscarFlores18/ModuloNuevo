@@ -159,6 +159,9 @@ class ClientesRepository:
             clientes = data["clientes"]
             if viejo not in clientes:
                 raise ConfigInvalida(f"No existe el cliente '{viejo}'")
+            if nuevo != viejo and nuevo in clientes:
+                # Sin esto se pisaban los datos (y la clave fiscal) del otro cliente.
+                raise ConfigInvalida(f"Ya hay un cliente llamado '{nuevo}'")
             datos = clientes.pop(viejo)
             clientes[nuevo] = datos
             data["clientes"] = dict(
