@@ -1,7 +1,8 @@
 """Vista previa de un archivo del control (Excel o CSV) sin descargarlo.
 
 Devuelve las hojas como filas de texto, ya formateadas como se ven en Excel
-(fechas dd/mm/aaaa, importes con coma decimal), cortadas en ``MAX_FILAS``. De
+(fechas dd/mm/aaaa, importes con coma decimal), enteras hasta ``MAX_FILAS``
+(el navegador las dibuja de a tandas mientras se baja). De
 los .xlsx también calcula las fórmulas (openpyxl las graba sin resultado) y
 trae el color de fondo y la negrita de cada celda.
 """
@@ -13,7 +14,7 @@ import io
 from datetime import date, datetime
 from pathlib import Path
 
-MAX_FILAS = 500
+MAX_FILAS = 50_000
 MAX_COLUMNAS = 60
 MAX_HOJAS = 20
 EXTENSIONES = (".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".zip")  # .zip: el CSV de ARCA
@@ -149,7 +150,7 @@ def _xlsx(contenido: bytes) -> list[dict]:
                     guardado = valores_guardados.get((f, c + 1))
                     if guardado is not None:
                         v = guardado
-                    elif len(filas) <= MAX_FILAS + 50:
+                    elif len(filas) <= MAX_FILAS:
                         v = calculo.valor(ws.title, f, c + 1)
                     else:
                         v = "·"

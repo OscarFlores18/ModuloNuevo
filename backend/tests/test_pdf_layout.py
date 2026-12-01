@@ -217,3 +217,35 @@ def test_nota_de_credito_va_a_xubio_en_positivo():
     assert nc.encabezado["tipo"] == "3 - Nota de Crédito A"
     assert nc.totales["total"] == 57000.0 and nc.items[0].importe == 47107.44 and nc.iva_alicuotas[0].importe == 9892.56
     assert l.totales["total"] == -57000.0  # el original no se toca
+
+
+def test_descripcion_en_dos_columnas_se_junta_por_columna():
+    """Xubio: «Artículo» y «Observaciones» partidas en varios renglones cada una."""
+    from backend.app.extraccion.conversor.normalizar import items_pdf
+
+    lineas = [
+        "Cód.   Artículo   Observaciones   Cantidad   Precio % Dto.   Importe Alíc. IVA Impt. c/IVA",
+        "0003   Servicios   Anticipo Cuota 3 - Balance   1.00 2,479,338.84 0.00 2,479,338.84 21.00% 3,000,000.00",
+        "profesionales de   legal cierre 31-12-2025",
+        "auditoria de estados",
+        "contables.",
+        "Observaciones:",
+    ]
+    (item,) = items_pdf(lineas)
+    assert item.descripcion == (
+        "Servicios profesionales de auditoria de estados contables. Anticipo Cuota 3 - Balance legal cierre 31-12-2025"
+    )
+    assert item.importe == 2479338.84
+
+
+def test_numero_al_final_de_la_descripcion_no_es_otra_columna():
+    """Abate: «… 512 GB SSD 16   1,00 unidades   …» y abajo «GB RAM DDR5…»."""
+    from backend.app.extraccion.conversor.normalizar import items_pdf
+
+    lineas = [
+        "Código Producto / Servicio   Cantidad U. medida Precio Unit. % Bonif   Subtotal   Subtotal c/IVA",
+        "DELL 15 DC15250 i5-1334U 512 GB SSD 16   1,00 unidades   1502262,44 0,00   1502262,44 10,5%   1660000,00",
+        "GB RAM DDR5 15.6 FHD Touch- 10 Núcleos",
+    ]
+    (item,) = items_pdf(lineas)
+    assert item.descripcion == "DELL 15 DC15250 i5-1334U 512 GB SSD 16 GB RAM DDR5 15.6 FHD Touch- 10 Núcleos"

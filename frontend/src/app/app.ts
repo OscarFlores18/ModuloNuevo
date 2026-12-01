@@ -39,19 +39,6 @@ export class App {
   protected readonly version = signal('');
   protected readonly compilado = signal<string | null>(null);
 
-  /** Cuándo se trajeron por última vez los clientes y las ejecuciones del servidor. */
-  protected readonly ultimaActualizacion = signal<Date | null>(null);
-  protected readonly actualizando = signal(false);
-
-  private readonly formatoFecha = new Intl.DateTimeFormat('es-AR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-
   /** El botón flotante «Volver arriba». */
   protected readonly hayScroll = signal(false);
 
@@ -103,16 +90,9 @@ export class App {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  /** «Actualizar» del encabezado: vuelve a pedir clientes, la ejecución en curso y el historial. */
+  /** Al abrir: trae clientes, la ejecución en curso y el historial. */
   protected async actualizar(): Promise<void> {
-    if (this.actualizando()) return;
-    this.actualizando.set(true);
-    try {
-      await Promise.all([this.clientes.cargar(true), this.ejecucion.revisarActiva(), this.ejecucion.cargarHistorial()]);
-      if (!this.clientes.error()) this.ultimaActualizacion.set(new Date());
-    } finally {
-      this.actualizando.set(false);
-    }
+    await Promise.all([this.clientes.cargar(true), this.ejecucion.revisarActiva(), this.ejecucion.cargarHistorial()]);
   }
 
   /** Vuelve a «¿Cómo deseas ingresar?». */
@@ -123,10 +103,6 @@ export class App {
   /** Recién elegido: a la pantalla de inicio de esa perspectiva (el empleado no ve Nuevo control). */
   protected alElegirPerfil(): void {
     void this.router.navigateByUrl('/');
-  }
-
-  protected formatearFecha(d: Date): string {
-    return this.formatoFecha.format(d).replace(',', '');
   }
 
   protected rolesDe(u: Usuario): string {

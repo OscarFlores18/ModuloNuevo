@@ -80,6 +80,8 @@ export interface PedidoEjecucion {
   xubio: { usuario: string; clave: string; recordar: boolean };
   /** Clientes sin Xubio: {cliente: {Compras: id, Ventas: id}} de /libros-propios. */
   libros?: Record<string, Record<string, string>>;
+  /** Clientes con otro período u otras operaciones que el resto (desde/hasta en DD/MM/AAAA). */
+  por_cliente?: Record<string, { desde?: string; hasta?: string; ventas?: boolean; compras?: boolean }>;
 }
 
 export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
