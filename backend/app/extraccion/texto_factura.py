@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 from .modelo import (
-    EXENTO, IVAS, NETO_TOTAL, NO_GRAVADO, OTROS, TOTAL,
+    EXENTO, IVAS, NETO_TOTAL, NO_GRAVADO, OTROS, TIPOS, TOTAL,
     Comprobante, Parte, codigo_tipo, cuit_valido, fecha, importe, norm,
 )
 
@@ -49,13 +49,16 @@ def _razones_sociales(texto: str) -> list[str]:
 
 
 def _tipo(texto: str) -> int | None:
-    if m := _buscar(r"C[OÓ]D(?:IGO)?\.?\s*(?:N[°º.*o]?\s*)?:?\s*(\d{2,3})\b", texto):
-        return int(m.group(1))
+    # «COD. 01», «COD 03», «Código Nº 01», «Codigo N? 01» (el «°» mal codificado), «COD. 011».
+    if m := _buscar(r"C[OÓ]D(?:IGO)?\.?\s*(?:N\s*[°º.*o?]?\s*)?:?\s*0?(\d{1,3})\b", texto):
+        if (codigo := int(m.group(1))) in TIPOS:
+            return codigo
     n = norm(texto)
     letra = None
-    # La letra suele estar sola en una línea, en el recuadro de arriba.
-    if m := re.search(r"(?m)^\s*([ABCEM])\s*$", texto):
-        letra = m.group(1)
+    # La letra suele estar sola en una línea, en el recuadro de arriba, o al principio
+    # del renglón del tipo («A   Nota de Credito», «C FACTURA»).
+    if m := re.search(r"(?m)^\s*([ABCEM])\s*$", texto) or re.search(r"(?im)^\s*([ABCEM])\s+(?=factura|nota\s+de|n[uú]mero|n[°º])", texto):
+        letra = m.group(1).upper()
     clase = None
     if re.search(r"nota de credito", n):
         clase = "nota de credito"

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
 from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
+from ..texto_pdf import datos_del_codigo_de_barras
 from .datos import ALICUOTAS, AlicuotaIva, ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, Hoja, Item, Lectura, MAX_FILAS, TOLERANCIA, TOTALES, Tributo
 
 logger = logging.getLogger(__name__)
@@ -61,39 +62,121 @@ def tiene(linea: str, frase: str, umbral: float = 0.75) -> bool:
     return False
 
 
+def _desplegar_tablas(lineas: list[str]) -> list[str]:
+    """Pie en forma de tabla: los rótulos en un renglón y los importes en el de abajo
+    («Sub-Total: IVA 21%: IVA 10,5%: Total:» / «47107.44 9892.56 0.00 $ 57000.00»):
+    queda un renglón por rótulo con su importe («Sub-Total: 47107.44»…)."""
+    salida: list[str] = []
+    i = 0
+    while i < len(lineas):
+        linea = lineas[i]
+        rotulos = [r.strip() for r in linea.split(":")[:-1]] if linea.rstrip().endswith(":") else []
+        valores = [m.group(0) for m in _NUMERO.finditer(lineas[i + 1])] if i + 1 < len(lineas) else []
+        sin_letras = i + 1 < len(lineas) and not re.search(r"[A-Za-zÁÉÍÓÚáéíóú]", lineas[i + 1])
+        if len(rotulos) >= 2 and all(re.search(r"[A-Za-z]", r) for r in rotulos) and sin_letras and len(valores) == len(rotulos):
+            salida += [f"{r}: {v}" for r, v in zip(rotulos, valores)]
+            i += 2
+            continue
+        salida.append(linea)
+        i += 1
+    return salida
+
+
+def _segmentos(lineas: list[str]) -> list[str]:
+    """Varios importes en una línea («Bruto: 100 Impuestos: 21 Total: 121»): cada uno con
+    su rótulo. También se separan las columnas del PDF (3+ espacios) entre un texto sin
+    importe y otro rótulo («…RESPECTO A LA LEY   PERCEPCION DE IVA $ 13.590,41»)."""
+    return [
+        s
+        for linea in _desplegar_tablas(lineas)
+        for s in re.split(r"(?<=\d)\s+(?=[A-Za-zÁÉÍÓÚáéíóú])|(?<=[A-Za-zÁÉÍÓÚáéíóú.:)])\s{3,}(?=[A-Za-zÁÉÍÓÚáéíóú])", linea)
+    ]
+
+
+# «IVA 21%», «IVA 10,5 %:», «IVA INSCRIPTO 10.50 %» (no «IVA NO INSCRIPTO» ni «Neto Grav. IVA 21%»).
+_IVA_ALICUOTA = re.compile(r"^\s*(?:i\.?v\.?a\.?)(?:\s+inscripto)?\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*%")
+# Lo que no es el total del comprobante aunque diga «total».
+_NO_ES_TOTAL = re.compile(r"adeudad|saldo|\ben\s+letras\b")
+
+
+def alicuotas_de_texto(lineas: list[str]) -> list[tuple[float, float]]:
+    """Cada «IVA x%» con importe: [(21.0, 9892.56), (10.5, …)], sin repetir alícuota."""
+    vistas: dict[float, float] = {}
+    for linea in _segmentos(lineas):
+        if not (m := _IVA_ALICUOTA.match(norm(linea))):
+            continue
+        alicuota, v = importe(m.group(1)), _ultimo_importe(linea)
+        if alicuota and alicuota in ALICUOTAS and v and v > 0:
+            vistas.setdefault(alicuota, v)
+    return list(vistas.items())
+
+
+# Percepciones y tributos con su renglón: IVA (RG 3337), IIBB (cada jurisdicción), Ganancias, impuestos internos.
+_TRIBUTO = re.compile(r"\bperc\w*\.?|\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b")
+
+
+def tributos_de_texto(lineas: list[str]) -> list[Tributo]:
+    """Los tributos uno por uno. Si un renglón es la suma de otros (Galeno: «Percep.
+    Ing.Brutos (Ver detalle adjunto)» y, en la hoja 2, cada jurisdicción), quedan los
+    del detalle."""
+    leidos: list[Tributo] = []
+    for linea in _segmentos(lineas):
+        n = norm(linea)
+        if not _TRIBUTO.search(n) or re.match(r"^\s*(?:importe\s+)?(?:total\s+)?otros\s+tributos", n):
+            continue
+        v = _ultimo_importe(linea)
+        if not v or v <= 0:
+            continue
+        # La descripción: el rótulo sin el importe, el «$» ni el porcentaje del final.
+        desc = re.sub(r"\s*[:$]?\s*\$?\s*-?[\d.,]+\s*$", "", linea).strip()
+        desc = re.sub(r"\s*\d{1,2}(?:[.,]\d{1,2})?\s*%\s*$", "", desc).strip(" :$")
+        leidos.append(Tributo(descripcion=re.sub(r"\s{2,}", " ", desc)[:120], importe=v))
+    for t in list(leidos):
+        otros = [x for x in leidos if x is not t]
+        if len(otros) >= 2 and any(abs(t.importe - sum(x.importe for x in combo)) <= TOLERANCIA
+                                   for k in range(2, len(otros) + 1) for combo in itertools.combinations(otros, k)):
+            leidos.remove(t)
+    return leidos
+
+
 def _totales(lineas: list[str]) -> dict[str, float | None]:
     t: dict[str, float | None] = {}
     iva_por_alicuota = 0.0
     neto_sin_rotulo = None
-    # Varios importes en una línea («Bruto: 100 Impuestos: 21 Total: 121»): cada uno con su rótulo.
-    segmentos = [s for linea in lineas for s in re.split(r"(?<=\d)\s+(?=[A-Za-zÁÉÍÓÚáéíóú])", linea)]
-    for linea in segmentos:
+    for linea in _segmentos(lineas):
         v = _ultimo_importe(linea)
         if v is None:
             continue
+        n = norm(linea)
         if tiene(linea, "no gravado"):
             t.setdefault("no_gravado", v)
-        elif tiene(linea, "neto gravado") or tiene(linea, "subtotal gravado"):
+        elif tiene(linea, "neto gravado") or tiene(linea, "subtotal gravado") or re.match(r"^\s*importe\s+gravado\b", n):
             t.setdefault("neto_gravado", v)
-        elif re.match(r"^\s*(?:importe\s+neto|bruto|subtotal)\b", norm(linea)):
+        elif re.match(r"^\s*(?:importe\s+neto|bruto|sub\s*-?\s*total)\b", n):
             neto_sin_rotulo = neto_sin_rotulo if neto_sin_rotulo is not None else v
-        elif re.match(r"^\s*importe\s+iva\b", norm(linea)):
+        elif re.match(r"^\s*importe\s+iva\b", n):
             t.setdefault("iva", v)
         elif tiene(linea, "exento") or tiene(linea, "exentas"):
             t.setdefault("exento", v)
-        elif re.search(r"\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b", norm(linea)):
+        elif re.search(r"\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b", n):
             t["impuestos_internos"] = round((t.get("impuestos_internos") or 0) + v, 2)
-        elif re.search(r"\bperc\w*\.?\s*(?:de\s+)?(?:iibb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos)", norm(linea)):
+        elif re.search(r"\bperc\w*\.?\s*(?:de\s+)?(?:iibb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos)", n):
             # Bs. As. (ARBA) aparte; las de otras jurisdicciones (CABA…) van a otros tributos.
-            clave = "otros_tributos_det" if re.search(r"\b(caba|ciudad|agip|capital)\b", norm(linea)) else "percepcion_iibb"
+            clave = "otros_tributos_det" if re.search(r"\b(caba|ciudad|agip|capital)\b", n) else "percepcion_iibb"
             t[clave] = round((t.get(clave) or 0) + v, 2)
+        elif re.search(r"\bperc\w*\.?\s*(?:de\s+)?(?:l\s+)?i\.?v\.?a\b", n):
+            # Percepción de IVA (RG 3337): un tributo más.
+            t["otros_tributos_det"] = round((t.get("otros_tributos_det") or 0) + v, 2)
         elif tiene(linea, "otros tributos"):
             t.setdefault("otros_tributos", v)
         elif tiene(linea, "total iva"):
             t.setdefault("iva", v)
-        elif re.search(r"\biva\s*\d{1,2}(?:[.,]\d{1,2})?\s*(?:%|:)", norm(linea)):
-            iva_por_alicuota += v
-        elif re.match(r"^\s*(?:importe\s+)?total\b(?!\s+(?:iva|otros|neto))", norm(linea)) or tiene(linea, "total a pagar"):
+        elif _IVA_ALICUOTA.match(n) or re.search(r"\biva\s*\d{1,2}(?:[.,]\d{1,2})?\s*(?:%|:)", n):
+            if "no inscripto" not in n:
+                iva_por_alicuota += v
+        elif _NO_ES_TOTAL.search(n):
+            continue
+        elif re.match(r"^\s*(?:importe\s+)?total\b(?!\s+(?:iva|otros|neto))", n) or tiene(linea, "total a pagar"):
             t.setdefault("total", v)
     if "iva" not in t and iva_por_alicuota:
         t["iva"] = round(iva_por_alicuota, 2)
@@ -119,15 +202,48 @@ def _separar_tributos(t: dict[str, float | None]) -> dict[str, float | None]:
     return t
 
 
-def _nombre_cerca(lineas: list[str], indice: int) -> str:
-    """La razón social: la línea con letras más cercana arriba del CUIT."""
-    for j in range(indice - 1, max(-1, indice - 4), -1):
-        linea = lineas[j].strip()
-        letras = sum(ch.isalpha() for ch in linea)
-        if letras >= 4 and letras >= 0.6 * len(linea.replace(" ", "")) and ":" not in linea:
-            # «$A» / «$RL» al final es «SA» / «SRL» mal leído.
-            return re.sub(r"\$(?=(?:A|RL|AS)\b)", "S", re.sub(r"\s{2,}", " ", linea))[:200]
-    return ""
+# Lo que nunca es una razón social: mails, webs, teléfonos, la leyenda de la copia, domicilios…
+_NO_ES_NOMBRE = re.compile(
+    r"@|\bwww\b|https?:|\b(?:original|duplicado|triplicado)\b|\btel\b|tel[eé]fono|\bpiso\b|\bdpto\b|domicilio"
+    r"|\biva\b|i\.v\.a|ingresos\s+brutos|ing\.\s*brutos|inicio\s+de\s+act|\bcuit\b|c\.u\.i\.t|capital\s+federal|\(\d{4}\)",
+    re.IGNORECASE,
+)
+_SOCIEDAD_EN = re.compile(r"\b(?:S\.?\s?A\.?(?:\s?U\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?|S\.?\s?C\.?\s?A\.?|S\.?\s?H\.?|SOC(?:IEDAD)?)\s*$", re.IGNORECASE)
+
+
+def _candidato_nombre(linea: str) -> str:
+    """La primera columna de la línea si puede ser una razón social; si no, ""."""
+    texto = re.split(r"\s{3,}", linea.strip())[0].strip(" :-")
+    # Un número suelto pegado al final (n.º de socio, de cliente) no es parte del nombre.
+    texto = re.sub(r"\s+\d{4,}\s*$", "", texto)
+    letras = sum(ch.isalpha() for ch in texto)
+    if letras < 4 or letras < 0.6 * len(texto.replace(" ", "")) or ":" in texto or _NO_ES_NOMBRE.search(texto):
+        return ""
+    # «$A» / «$RL» al final es «SA» / «SRL» mal leído.
+    return re.sub(r"\$(?=(?:A|RL|AS)\b)", "S", re.sub(r"\s{2,}", " ", texto))[:200]
+
+
+def _nombre_cerca(lineas: list[str], indice: int, hasta: int = 6) -> str:
+    """La razón social arriba del CUIT: mejor la que termina en S.A./S.R.L./…; si no,
+    la línea con letras más cercana (nunca un mail, una web, un teléfono ni «ORIGINAL»)."""
+    candidatos = [c for j in range(indice - 1, max(-1, indice - hasta), -1) if (c := _candidato_nombre(lineas[j]))]
+    return next((c for c in candidatos if _SOCIEDAD_EN.search(c)), candidatos[0] if candidatos else "")
+
+
+# El bloque del receptor: «Apellido y Nombre / Razón Social:», «Señor(es):», «Cliente:», «Titular:», «DNI/CUIT:».
+_ROTULO_RECEPTOR = re.compile(
+    r"apellido\s+y\s+nombre|se[ñn]or(?:\s*\(?es\)?)?\s*:|\bsr\.?\s*\(?es\)?\s*:|\bcliente\s*:|\btitular\s*:|dni\s*/\s*cuit|destinatario",
+    re.IGNORECASE,
+)
+
+
+def cuits_propios() -> set[str]:
+    """La CUIT del estudio (CUIT_PROPIO, varias separadas por coma): ancla para saber
+    quién es quién cuando la factura no lo dice con rótulos."""
+    import os
+
+    crudo = os.getenv("CUIT_PROPIO", "30710809883")
+    return {d for c in crudo.split(",") if len(d := re.sub(r"\D", "", c)) == 11}
 
 
 def _encabezado(texto: str, lineas: list[str]) -> dict[str, str]:
@@ -147,32 +263,71 @@ def _encabezado(texto: str, lineas: list[str]) -> dict[str, str]:
         elif m := re.fullmatch(r"\s*(\d{2})-(\d{8})-(\d)\s*", linea):
             if cuit_valido("".join(m.groups())):
                 posiciones.append((i, "".join(m.groups())))
-    vistos: list[str] = []
+    # Quién es quién: el CUIT en el bloque del receptor («Apellido y Nombre», «Señor(es):»,
+    # «Cliente:», «Titular:», «DNI/CUIT:», en su línea o en las 3 de arriba) es del
+    # receptor; el primero de los demás, del emisor.
+    unicos: list[tuple[int, str, bool]] = []
     for i, c in posiciones:
-        if c in vistos:
+        if any(c == u[1] for u in unicos):
             continue
-        vistos.append(c)
-        rol = "emisor" if len(vistos) == 1 else "receptor" if len(vistos) == 2 else None
-        if rol:
-            e[f"{rol}_cuit"] = c
-            if nombre := _nombre_cerca(lineas, i):
-                e[rol] = nombre
-    if not posiciones and encontrados:
-        e["emisor_cuit"] = encontrados[0]
-        if len(encontrados) > 1:
-            e["receptor_cuit"] = encontrados[1]
-    # Con rótulo, la razón social manda: «Sr.(es):» / «Apellido y Nombre» / «Cliente:» es
-    # el receptor; la primera otra «Razón Social:», el emisor.
+        cerca = [lineas[i], *lineas[max(0, i - 3):i]]
+        unicos.append((i, c, any(_ROTULO_RECEPTOR.search(l) for l in cerca)))
+    if not unicos and encontrados:
+        unicos = [(-1, c, False) for c in encontrados]
+    del_receptor = [u for u in unicos if u[2]]
+    del_emisor = [u for u in unicos if not u[2]]
+    # El código de barras de ARCA trae el CUIT del emisor (Galeno no lo imprime en otro lado).
+    barras = datos_del_codigo_de_barras(texto)
+    if barras and not any(u[1] == barras["cuit"] for u in del_emisor):
+        del_receptor = [u for u in unicos if u[1] != barras["cuit"]][:1] or del_receptor
+        del_emisor = [(-1, barras["cuit"], False)]
+    # El CUIT del estudio, si no lo resolvieron los rótulos: solo en la factura, o
+    # debajo del otro, es el receptor (compra); arriba de todo, el emisor (venta).
+    propios = cuits_propios()
+    if not del_receptor and del_emisor and del_emisor[0][1] in propios and len(del_emisor) == 1:
+        del_receptor, del_emisor = del_emisor, []
+    elif not del_receptor and len(del_emisor) > 1:
+        del_receptor = [del_emisor.pop(1)]
+    for rol, lista in (("emisor", del_emisor), ("receptor", del_receptor)):
+        if not lista:
+            continue
+        i, c, _ = lista[0]
+        e[f"{rol}_cuit"] = c
+        if i >= 0 and (nombre := _nombre_cerca(lineas, i)):
+            e[rol] = nombre
+    if "emisor" not in e and e.get("emisor_cuit"):
+        # Sin nombre arriba del CUIT (o sin CUIT impreso): la razón social con S.A./S.R.L.
+        # que no es la del receptor.
+        receptor = norm(e.get("receptor", ""))
+        for linea in lineas:
+            c = _candidato_nombre(linea)
+            if c and _SOCIEDAD_EN.search(c) and norm(c) != receptor and not (receptor and norm(c)[:8] == receptor[:8]):
+                e["emisor"] = c
+                break
+    # Con rótulo, la razón social manda: «Sr.(es):» / «Apellido y Nombre» / «Cliente:» /
+    # «Titular:» es el receptor; la primera otra «Razón Social:», el emisor.
     con_rotulo: dict[str, str] = {}
-    for m in re.finditer(r"^(.*?)(?:raz[oó]n\s+social|se[ñn]or(?:\s*\(?es\)?)?|sr\.?\s*\(?es\)?)\s*:\s*(.+)$", texto, re.IGNORECASE | re.MULTILINE):
-        nombre = re.sub(r"\s{2,}", " ", m.group(2)).strip()[:200]
-        if sum(ch.isalpha() for ch in nombre) < 3:
+    for m in re.finditer(
+        r"^(.*?)(?:raz[oó]n\s+social|se[ñn]or(?:\s*\(?es\)?)?|sr\.?\s*\(?es\)?|titular|cliente)\s*:\s*(.+)$", texto, re.IGNORECASE | re.MULTILINE
+    ):
+        # Hasta la columna siguiente («MERITI SRL   CUIT: …»).
+        nombre = re.split(r"\s{3,}", m.group(2).strip())[0]
+        nombre = re.sub(r"\s{2,}", " ", nombre).strip()[:200]
+        if sum(ch.isalpha() for ch in nombre) < 3 or _NO_ES_NOMBRE.search(nombre):
             continue
-        receptor = re.search(r"apellido|cliente|se[ñn]or|\bsr\b", (m.group(0)[: m.start(2) - m.start(0)]).lower())
+        receptor = re.search(r"apellido|cliente|se[ñn]or|\bsr\b|titular", (m.group(0)[: m.start(2) - m.start(0)]).lower())
         con_rotulo.setdefault("receptor" if receptor or "emisor" in con_rotulo else "emisor", nombre)
     e.update(con_rotulo)
+    if barras and len(cae := barras["cae"]) == 14:
+        e.setdefault("cae", cae)
+    if m := re.search(r"C\.?\s?A\.?\s?E\.?\s*(?:N(?:ro|[°º])?\.?)?\s*:?\s*(\d{14})\b", texto, re.IGNORECASE) or re.search(
+        r"(?m)^(?=.*\bCAE\b).*?(?<!\d)(\d{14})(?!\d)", texto
+    ):
+        e["cae"] = m.group(1)
 
     codigo = tipo_del_texto(texto)
+    if codigo is None and barras:
+        codigo = int(barras["tipo"])
     if codigo is None and (m := re.search(r"\b0?(\d{2,3})\s*[-~—]\s*\S*\s*(?:tique\s+)?factura", norm(texto))):
         codigo = int(m.group(1))
     if codigo is None and (m := re.search(r"t\w?que\s+factura\W+([abc])\b", norm(texto))):
@@ -211,7 +366,7 @@ _CANT_PRECIO = re.compile(r"^\s*\*?\s*(\d+(?:[.,]\d+)?)\s*[-x×*]\s*(\d[\d.,]*)"
 
 def _es_fin_del_detalle(linea: str) -> bool:
     return any(tiene(linea, f) for f in ("subtotal", "neto gravado", "no gravado", "total iva", "otros tributos", "ajuste")) or bool(
-        re.match(r"^\s*(?:importe\s+(?:total|neto|iva)|total|bruto|iva\s*\d|observaciones\s*:)", norm(linea))
+        re.match(r"^\s*(?:importe\s+(?:total|neto|iva|gravado|exento|otros)|total|bruto|iva\s*\d|sub\s*-\s*total|observaciones\s*:)", norm(linea))
     )
 
 
@@ -282,6 +437,150 @@ def _items(lineas: list[str]) -> list[Item]:
             descripcion_previa = limpia
             partida = [*partida, limpia][-8:]
     return items
+
+
+# Lo que puede ir entre los números de un renglón del detalle (unidad de medida).
+_UNIDAD = re.compile(r"^(?:unidad(?:es)?|un|u|uni|kg|kgs|gr|lts?|litros?|mts?|m2|m3|hs|horas?|servicios?|meses?|dias?)\.?$", re.IGNORECASE)
+_FECHA_SUELTA = re.compile(r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$")
+
+
+def _es_numero(token: str) -> bool:
+    return bool(re.fullmatch(r"\$?-?\d[\d.,]*%?|\$|-?\d[\d.,]*\s*%", token))
+
+
+def _fila_pdf(linea: str, con_iva_al_final: bool, numerado: bool) -> Item | None:
+    """Un renglón del detalle de una factura en PDF: descripción y, a la derecha, los
+    números (cantidad, precio, bonificación, alícuota, subtotal…). La cantidad y el
+    precio son el par cuyo producto da el subtotal; lo que sobra a la izquierda es
+    parte de la descripción («TC CCL: $1673.75»)."""
+    tokens = linea.split()
+    if tokens and _FECHA_SUELTA.match(tokens[0]):
+        tokens = tokens[1:]
+    # Desde la derecha: números, «$», porcentajes y la unidad de medida.
+    fin = len(tokens)
+    while fin and (_es_numero(tokens[fin - 1]) or _UNIDAD.match(tokens[fin - 1])):
+        fin -= 1
+    izquierda, derecha = tokens[:fin], [t for t in tokens[fin:] if t != "$" and not _UNIDAD.match(t)]
+    alicuota = None
+    numeros_: list[tuple[str, float]] = []
+    for t in derecha:
+        if t.endswith("%"):
+            a = importe(t.rstrip("%"))
+            # La alícuota de IVA (el «0%» de un descuento no).
+            if a in ALICUOTAS:
+                alicuota = a
+            continue
+        if (v := importe(t)) is not None:
+            numeros_.append((t, v))
+    if not numeros_:
+        return None
+    valores = [v for _, v in numeros_]
+    if con_iva_al_final and len(valores) >= 2:
+        subtotal = valores[-2]  # «Subtotal | Subtotal c/IVA»: el sin IVA es el anteúltimo
+    else:
+        subtotal = valores[-1]
+
+    def igual(a: float, b: float) -> bool:
+        return abs(a - b) <= max(TOLERANCIA, abs(b) * 0.001)
+
+    cant = precio = None
+    sobra: list[str] = []
+    for i in range(len(valores) - 1):
+        producto = valores[i] * valores[i + 1]
+        if not valores[i]:
+            continue
+        # El subtotal sin IVA es cantidad × precio: está más a la derecha, o la última
+        # columna es con IVA («% IVA | Imp. IVA | Total»: Bacc).
+        sin_iva = next((v for v in valores[i + 2 :] if igual(producto, v)), None)
+        con_iva = alicuota is not None and igual(round(producto * (1 + alicuota / 100), 2), valores[-1])
+        if sin_iva is not None or con_iva or igual(producto, subtotal):
+            cant, precio = valores[i], valores[i + 1]
+            subtotal = sin_iva if sin_iva is not None else round(producto, 2) if con_iva else subtotal
+            sobra = [t for t, _ in numeros_[:i]]
+            break
+    descripcion = " ".join([*izquierda, *sobra]).strip()
+    if not re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}", descripcion) and not sobra:
+        return None
+    codigo = ""
+    palabras = descripcion.split()
+    if numerado and palabras and palabras[0].isdigit():
+        palabras = palabras[1:]  # «1 FMTV50 Servicio…»: el n.º de renglón
+    if palabras and len(palabras) > 1 and re.fullmatch(r"(?=.*\d)[A-Z0-9][A-Z0-9-]{1,11}", palabras[0]):
+        codigo, palabras = palabras[0], palabras[1:]
+    descripcion = " ".join(palabras)
+    return Item(codigo=codigo, descripcion=descripcion, cantidad=cant, precio=precio, alicuota=alicuota, importe=subtotal)
+
+
+def items_pdf(lineas: list[str]) -> list[Item]:
+    """El detalle de una factura en PDF (texto ya ordenado por coordenadas): cada
+    renglón con la descripción a la izquierda y los números a la derecha; los renglones
+    sin importe que siguen a un ítem son la continuación de su descripción."""
+    inicio = _inicio_del_detalle(lineas)
+    if inicio < 0:
+        return []
+    titulos = norm(lineas[inicio])
+    con_iva_al_final = bool(re.search(r"c\s*/\s*iva|con\s+iva", titulos))
+    numerado = bool(re.match(r"^\s*(?:n|n[°º]|item|it\.?|#)\s", titulos))
+    items: list[Item] = []
+    previa: list[str] = []
+    for linea in lineas[inicio + 1 :]:
+        # Una columna del renglón ya es el pie («Régimen de Transparencia…   Importe Neto: $ …»).
+        if any(_es_fin_del_detalle(s) for s in re.split(r"\s{3,}", linea.strip())):
+            break
+        if re.fullmatch(r"\s*(?:iva|alicuota)\s*", norm(linea)):
+            continue  # el título partido en dos renglones («Alicuota» / «IVA»)
+        con_importe = _ultimo_importe(linea) is not None
+        item = _fila_pdf(linea, con_iva_al_final, numerado) if con_importe else None
+        if item:
+            # Lo de arriba sin números es el principio de la descripción (Bacc: «Fee de acceso…» / «Contable Piccinini 1 …»).
+            if previa:
+                item.descripcion = " ".join([*previa, item.descripcion]).strip()[:300]
+            items.append(item)
+            previa = []
+        elif re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}", linea):
+            texto = linea.strip()
+            ultimo = items[-1].descripcion if items else ""
+            # Abajo de un ítem y sin importe: sigue su descripción (Abate: «GB RAM DDR5…»),
+            # salvo un rótulo («Referencia: …») o un texto en mayúsculas bajo uno que no lo es.
+            sigue = (
+                items and not previa and not con_importe and ":" not in texto
+                and not (texto.isupper() and re.search(r"[a-záéíóúñ]", ultimo))
+            )
+            if sigue:
+                items[-1].descripcion = f"{ultimo} {texto}".strip()[:300]
+            elif not items or previa or con_importe:
+                previa = [*previa, texto][-3:]
+    return items
+
+
+def desdoblar_neto(neto: float | None, alicuotas: list[tuple[float, float]]) -> list[AlicuotaIva]:
+    """El IVA por alícuota con su base. Con una sola, la base es el neto. Con varias y
+    un solo neto global, cada base es IVA / alícuota, ajustada para que sumen el neto
+    (así Xubio recibe una línea por alícuota)."""
+    if not alicuotas:
+        return []
+    if len(alicuotas) == 1:
+        a, iva = alicuotas[0]
+        return [AlicuotaIva(alicuota=a, base=neto, importe=iva)]
+    bases = [round(iva / (a / 100), 2) for a, iva in alicuotas]
+    if neto is not None and abs(sum(bases) - neto) <= max(1.0, 0.0005 * neto):
+        mayor = max(range(len(bases)), key=lambda i: bases[i])
+        bases[mayor] = round(bases[mayor] + neto - sum(bases), 2)
+    return [AlicuotaIva(alicuota=a, base=b, importe=iva) for (a, iva), b in zip(alicuotas, bases)]
+
+
+def _alicuota_de_items(items: list[Item], filas: list[AlicuotaIva]) -> None:
+    """Los ítems sin alícuota: la única del comprobante o la que da su IVA con el importe."""
+    for it in items:
+        if it.alicuota is not None or it.importe is None:
+            continue
+        if len(filas) == 1:
+            it.alicuota = filas[0].alicuota
+            continue
+        for f in filas:
+            if f.alicuota and f.importe and abs(it.importe * f.alicuota / 100 - f.importe) <= 0.05:
+                it.alicuota = f.alicuota
+                break
 
 
 def _separar_codigo(texto: str) -> tuple[str, str]:
@@ -367,17 +666,38 @@ def _combinar(pasadas: list[str]) -> tuple[str, dict[str, str], list[Item], dict
     return pasadas[mejor], encabezado, leidas[mejor][1], totales, dudas
 
 
-def _desde_texto(lectura: Lectura, pasadas: list[str]) -> Lectura:
+def _desde_texto(lectura: Lectura, pasadas: list[str], pdf_digital: bool = False) -> Lectura:
+    """`pdf_digital`: el texto de un PDF ya ordenado por coordenadas (ver texto_pdf.py):
+    el detalle se lee por columnas y el IVA y los tributos renglón por renglón."""
     texto, encabezado, items, totales, dudas = _combinar(pasadas)
     lectura.texto = texto
     if parece_comprobante(encabezado, totales):
         lectura.tipo = "comprobante"
         lectura.encabezado, lectura.items, lectura.dudas = encabezado, items, dudas
         lectura.totales = {k: totales.get(k) for k in TOTALES}
+        if pdf_digital:
+            _completar_pdf(lectura, texto)
     else:
         lectura.tipo = "tabla"
         lectura.hojas = [hoja_de_texto(texto)]
     return lectura
+
+
+def _completar_pdf(lectura: Lectura, texto: str) -> None:
+    """Lo que un PDF digital permite leer exacto: el detalle por columnas, el IVA de
+    cada alícuota (con el neto desdoblado si hay varias), cada tributo y el CAE."""
+    lineas = [l for l in texto.splitlines() if l.strip()]
+    if (items := items_pdf(lineas)) or not lectura.items:
+        lectura.items = items
+    t = lectura.totales
+    if filas := desdoblar_neto(t.get("neto_gravado"), alicuotas_de_texto(lineas)):
+        lectura.iva_alicuotas = filas
+        t["iva"] = round(sum(f.importe or 0 for f in filas), 2)
+    if tributos := tributos_de_texto(lineas):
+        lectura.tributos = tributos
+    _alicuota_de_items(lectura.items, lectura.iva_alicuotas)
+    if cae := _encabezado(texto, lineas).get("cae"):
+        lectura.encabezado["cae"] = cae
 
 
 def hoja_de_texto(texto: str, nombre: str = "Texto") -> Hoja:

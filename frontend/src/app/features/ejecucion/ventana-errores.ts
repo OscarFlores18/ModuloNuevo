@@ -1240,7 +1240,7 @@ export function avisoMail(texto: string, tipo: 'ok' | 'error' = 'ok'): HTMLEleme
   aviso.style.cssText =
     'position:fixed;right:20px;bottom:20px;z-index:2000;max-width:min(420px,calc(100vw - 40px));padding:12px 16px;' +
     'border-radius:10px;font:600 14px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(15,23,42,.3);' +
-    `background:${tipo === 'ok' ? '#15803d' : '#b91c1c'}`;
+    `background:${tipo === 'ok' ? 'var(--color-ok)' : 'var(--color-error-texto)'}`;
   document.body.appendChild(aviso);
   setTimeout(() => aviso.remove(), 6000);
   return aviso;
@@ -1439,17 +1439,22 @@ function bloqueSubir(
   const { ops, grupos, porOp, hoja } = sinCruce(items, cliente, hojas, 'arca', marcado.ejecucionId);
   if (!ops.length) return '';
   let n = 0;
-  const botones: string[] = [];
+  // Una fila de acciones por operación (con Ventas y Compras, cada una con su nombre adelante):
+  // subir, y avisarle al cliente que ya las cargamos (faltan percepciones, centro de costo y
+  // forma de pago) o, si las carga él, cuáles tiene que cargar.
+  const filasAcciones: string[] = [];
   for (const [op, { n: k, adv }] of porOp) {
     n += k;
     const a = adv ?? faltanteDesdeExcel(cliente, op, k);
     const tildadas = grupos.filter((g) => g.subir?.op === op && g.subir.incluida).length;
-    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, porOp.size > 1, tildadas));
-    // Avisarle al cliente: que ya las cargamos (faltan percepciones, centro de costo y
-    // forma de pago) o, si las carga él, cuáles tiene que cargar.
+    const botones: string[] = [];
+    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, false, tildadas));
     if (adv && (adv.comprobantes as FilaConError[]).some((f) => 'fila' in f && !f.motivo)) {
-      const varias = porOp.size > 1;
-      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, varias, 'cargadas')}${botonMail(adv, canEdit, undefined, varias, 'a_cargar')}</span>`);
+      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, false, 'cargadas')}${botonMail(adv, canEdit, undefined, false, 'a_cargar')}</span>`);
+    }
+    if (botones.length) {
+      const nombre = porOp.size > 1 ? `<span class="ve-op-nombre">${esc(op)}</span>` : '';
+      filasAcciones.push(`<div class="ve-op-acciones" role="group" aria-label="Acciones de ${esc(op)}">${nombre}${botones.join('')}</div>`);
     }
   }
   const tildadas = grupos.filter((g) => g.subir?.incluida).length;
@@ -1472,9 +1477,9 @@ function bloqueSubir(
           <span class="ve-titulo">Partidas de ARCA no encontradas en el ${esc(libroDe(ops))}${cantidadTexto(n)}</span>
           <span class="ve-que-hacer">${queHacer}</span>
         </span>
-        <span class="ve-derecha ve-derecha-subir"><span class="ve-metas">${meta}</span>${botones.length ? `<span class="ve-acciones ve-acciones-subir">${botones.join('')}</span>` : ''}</span>
+        <span class="ve-derecha"><span class="ve-metas">${meta}</span></span>
       </summary>
-      <div class="ve-cuerpo">${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
+      <div class="ve-cuerpo">${filasAcciones.length ? `<div class="ve-barra-subir">${filasAcciones.join('')}</div>` : ''}${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
     </details>`;
 }
 
@@ -1680,8 +1685,8 @@ const ESTILOS = `
     .ve-sub { margin: 0 0 14px; color: #64748b; font-size: 14.5px; font-weight: 600; }
 
     /* Solo si hay errores graves: el resultado no es confiable. */
-    .ve-grave-aviso { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid #fecaca; border-radius: 12px; background: #fef2f2; color: #7f1d1d; font-size: 14.5px; line-height: 1.4; }
-    .ve-grave-icono { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: #dc2626; color: #fff; font-weight: 900; }
+    .ve-grave-aviso { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--color-error-borde); border-radius: 12px; background: var(--color-error-suave); color: var(--color-error-texto); font-size: 14.5px; line-height: 1.4; }
+    .ve-grave-icono { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: #fff; border: 1.5px solid var(--color-error-borde); color: var(--color-error); font-weight: 900; }
 
     /* Resumen: una tarjeta por cliente, con Ventas y Compras adentro. */
     .ve-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 0 0 18px; padding: 0; list-style: none; }
@@ -1690,13 +1695,13 @@ const ESTILOS = `
     .ve-kpi-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 800; color: #0f172a; }
     .ve-kpi-mods { display: flex; flex-direction: column; gap: 12px; }
     /* Cada operación: etiqueta y el número grande. La raya: verde sin pendientes, ámbar con. */
-    .ve-kpi-mod { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 3px solid #16a34a; }
-    .ve-kpi-mod-mal { border-left-color: #f59e0b; }
+    .ve-kpi-mod { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 3px solid var(--color-ok); }
+    .ve-kpi-mod-mal { border-left-color: var(--color-aviso); }
     .ve-kpi-op { font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #475569; }
     .ve-kpi-num { font-size: 14px; color: #475569; line-height: 1.35; }
     .ve-kpi-num b { margin-right: 2px; font-size: 24px; color: #0f172a; font-variant-numeric: tabular-nums; }
     .ve-kpi-estado { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; }
-    .ve-kpi-ok .ve-kpi-estado { background: #e7f5ec; color: #166534; }
+    .ve-kpi-ok .ve-kpi-estado { background: var(--color-ok-suave); color: var(--color-ok-texto); }
     .ve-kpi-mal { border-color: #fcd9a0; }
     .ve-kpi-mal .ve-kpi-estado { background: #fdf0d9; color: #7a4f0f; }
     /* Tarjeta como filtro: clic para ver solo ese cliente, otro clic para ver todos. */
@@ -1734,10 +1739,10 @@ const ESTILOS = `
     .ve-chip:disabled { opacity: .45; cursor: not-allowed; }
     .ve-chip[hidden] { display: none; }
     /* «Error» solo aparece si hay: en rojo, para resolverlo primero. */
-    .ve-chip-error { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
-    .ve-chip-error:hover:not(:disabled) { border-color: #dc2626; background: #fee2e2; }
-    .ve-chip-error .ve-chip-num { background: #fee2e2; color: #b91c1c; }
-    .ve-chip-error[aria-pressed='true'] { background: #dc2626; border-color: #dc2626; color: #fff; }
+    .ve-chip-error { border-color: var(--color-error-borde); background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-chip-error:hover:not(:disabled) { border-color: var(--color-error); background: var(--color-error-suave); }
+    .ve-chip-error .ve-chip-num { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-chip-error[aria-pressed='true'] { background: var(--color-error); border-color: var(--color-error); color: #fff; }
     .ve-chip-num { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: #eef2f7; color: #334155; font-size: 12.5px; font-weight: 800; }
     .ve-chip[aria-pressed='true'] .ve-chip-num { background: rgba(255, 255, 255, 0.22); color: #fff; }
 
@@ -1768,17 +1773,22 @@ const ESTILOS = `
     .ve-acciones > [data-op-mail][hidden] { display: none; }
     /* «Subir a Xubio»: arriba lo que cuenta; abajo «Subir» a todo el ancho y, debajo,
        los dos mails al cliente lado a lado y del mismo ancho. */
-    .ve-derecha-subir { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
     .ve-metas { display: flex; justify-content: flex-end; gap: 10px; }
-    .ve-acciones-subir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .ve-acciones-subir > .ve-boton-chico { grid-column: 1 / -1; }
-    .ve-acciones-subir > [data-op-mail] { display: contents; }
-    .ve-acciones-subir [data-op-mail] .ve-boton { padding: 8px 14px; }
+    /* «Subir a Xubio»: las acciones en una barra a todo el ancho, una fila compacta por
+       operación (antes iban apiladas a la derecha y no entraban). */
+    .ve-barra-subir { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+    .ve-op-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ve-op-acciones > [data-op-mail] { display: contents; }
+    .ve-op-nombre { min-width: 68px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #475569; }
+    .ve-barra-subir .ve-boton { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico) { background: #fff; border: 1px solid #c3cfe4; color: #1d4ed8 !important; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):hover:not(:disabled) { background: #eff6ff; border-color: #1d4ed8; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: #f1f5f9; color: #94a3b8 !important; }
     .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 10px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
     .ve-boton:hover:not(:disabled) { background: #1d4ed8; }
     .ve-boton:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-    .ve-boton-chico { background: #15803d; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
-    .ve-boton-chico:hover:not(:disabled) { background: #166534; }
+    .ve-boton-chico { background: var(--color-ok); box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
+    .ve-boton-chico:hover:not(:disabled) { background: var(--color-ok-texto); }
     .ve-boton:disabled { background: #cbd5e1; color: #f8fafc !important; cursor: not-allowed; box-shadow: none; }
     .ve-plegar { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1px solid #dbe3ee; border-radius: 8px; background: #fff; font-size: 13.5px; font-weight: 700; color: #1d4ed8; white-space: nowrap; }
     .ve-error summary:hover .ve-plegar { border-color: #2563eb; background: #eff6ff; }
@@ -1787,28 +1797,29 @@ const ESTILOS = `
     .ve-cuerpo { padding: 0 18px 18px; }
 
     /* Jerarquía: color solo en lo que pide acción; lo informativo, neutro. */
-    .ve-grave { border-left: 5px solid #c53030; }
-    .ve-mal { border-left: 5px solid #dc2626; }
-    .ve-aviso { border-left: 5px solid #d97706; }
-    .ve-subir { border-left: 5px solid #2563eb; }
-    .ve-subir .ve-insignia { background: #dbeafe; color: #1d4ed8; }
-    .ve-info { border-left: 5px solid #cbd5e1; background: #fbfcfe; }
+    /* Línea fina de color a la izquierda y etiquetas tenues: avisan sin gritar. */
+    .ve-grave { border-left: 3px solid var(--color-error); }
+    .ve-mal { border-left: 3px solid var(--color-error); }
+    .ve-aviso { border-left: 3px solid var(--color-aviso); }
+    .ve-subir { border-left: 3px solid var(--color-acento); }
+    .ve-subir .ve-insignia { background: var(--color-info-suave); color: var(--color-acento-texto); }
+    .ve-info { border-left: 3px solid #cbd5e1; background: #fbfcfe; }
     .ve-info .ve-titulo { color: #334155; font-weight: 600; }
-    .ve-grave .ve-insignia { background: #c53030; color: #fff; }
-    .ve-mal .ve-insignia { background: #fde2e2; color: #9b2c2c; }
-    .ve-aviso .ve-insignia { background: #fdf0d9; color: #7a4f0f; }
+    .ve-grave .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); box-shadow: inset 0 0 0 1px var(--color-error-borde); }
+    .ve-mal .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-aviso .ve-insignia { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .ve-info .ve-insignia { background: #eef2f7; color: #475569; }
-    .ve-grave .ve-que-hacer, .ve-mal .ve-que-hacer { background: #fef2f2; color: #7f1d1d; }
-    .ve-grave .ve-que-hacer::before, .ve-mal .ve-que-hacer::before { background: #c53030; }
-    .ve-aviso .ve-que-hacer { background: #fffbeb; color: #78350f; }
-    .ve-aviso .ve-que-hacer::before { background: #b45309; }
+    .ve-grave .ve-que-hacer, .ve-mal .ve-que-hacer { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-grave .ve-que-hacer::before, .ve-mal .ve-que-hacer::before { background: var(--color-error-borde); color: var(--color-error-texto); }
+    .ve-aviso .ve-que-hacer { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+    .ve-aviso .ve-que-hacer::before { background: var(--color-aviso-borde); color: var(--color-aviso-texto); }
     /* Partidas de ARCA que hay que cargar: arriba y siempre abierta (no se pliega). */
     .ve-prioridad > summary { cursor: default; }
 
     .ve-vacio { margin: 0; padding: 12px 14px; border-radius: 10px; background: #fff; color: #475569; }
     .ve-resumen-info { margin: 0 0 10px; color: #334155; font-weight: 600; }
 
-    .ve-aviso-liq { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid #fcd34d; background: #fffbeb; color: #78350f; font-size: 14px; line-height: 1.5; }
+    .ve-aviso-liq { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--color-aviso-borde); background: var(--color-aviso-suave); color: var(--color-aviso-texto); font-size: 14px; line-height: 1.5; }
     .ve-detalle { margin: 0 0 12px; color: #475569; font-size: 14.5px; line-height: 1.55; }
     .ve-mas { margin: 8px 0 0; font-size: 13px; color: #64748b; }
 
@@ -1818,7 +1829,7 @@ const ESTILOS = `
     .ve-grilla table { border-collapse: collapse; width: 100%; table-layout: fixed; font: 13.5px 'Segoe UI', Arial, sans-serif; }
     .ve-grilla col.c-hecho { width: 42px; }
     .ve-grilla th.h-hecho, .ve-grilla td.hecho { text-align: center; padding-left: 0; padding-right: 0; vertical-align: middle; }
-    .ve-grilla td.hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: #15803d; }
+    .ve-grilla td.hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: var(--color-ok); }
     .ve-grilla td.hecho input:disabled { cursor: not-allowed; }
     /* Lo ya cargado / resuelto queda apagado (sigue a la vista). */
     .ve-grilla tbody.ve-hecha td:not(.hecho) { opacity: .45; text-decoration: line-through; text-decoration-color: #94a3b8; }
@@ -1827,16 +1838,16 @@ const ESTILOS = `
     .ve-grilla th.h-hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: #2563eb; vertical-align: middle; }
     .ve-subir .ve-grilla td.hecho input { accent-color: #2563eb; }
     /* «Usar dato ARCA» / «Mantener Xubio», debajo de la corrección. */
-    .ve-grilla tbody.ve-elegido td { background: #f0fdf4; }
-    .ve-mal .ve-grilla td.hecho input { accent-color: #15803d; }
-    .ve-aplicar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #fecaca; }
+    .ve-grilla tbody.ve-elegido td { background: var(--color-ok-suave); }
+    .ve-mal .ve-grilla td.hecho input { accent-color: var(--color-ok); }
+    .ve-aplicar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-error-borde); }
     .ve-aplicar-estado { font-size: 14px; font-weight: 600; color: #475569; }
-    .ve-boton-aplicar { min-height: 42px; border: 0; border-radius: 10px; background: #15803d; color: #fff; font: inherit; font-size: 15px; font-weight: 700; padding: 8px 22px; cursor: pointer; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
-    .ve-boton-aplicar:hover:not(:disabled) { background: #166534; }
+    .ve-boton-aplicar { min-height: 42px; border: 0; border-radius: 10px; background: var(--color-ok); color: #fff; font: inherit; font-size: 15px; font-weight: 700; padding: 8px 22px; cursor: pointer; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
+    .ve-boton-aplicar:hover:not(:disabled) { background: var(--color-ok-texto); }
     .ve-boton-aplicar:disabled { background: #94a3b8; cursor: not-allowed; }
     .ve-grilla td.copiable { cursor: copy; }
     .ve-grilla td.copiable:hover { text-decoration: underline dotted; }
-    .ve-grilla td.ve-copiado { background: #dcfce7 !important; }
+    .ve-grilla td.ve-copiado { background: var(--color-ok-suave) !important; }
     .ve-grilla col.c-origen { width: 56px; }
     .ve-grilla col.c-op { width: 68px; }
     .ve-grilla col.c-fecha { width: 94px; }
@@ -1846,7 +1857,7 @@ const ESTILOS = `
     .ve-grilla col.c-nota { width: 162px; }
     .ve-grilla col.c-total { width: 118px; }
     .ve-grilla td.ve-con-desglose { cursor: help; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
-    .ve-grilla td.ve-negativo { color: #b91c1c; }
+    .ve-grilla td.ve-negativo { color: var(--color-error-texto); }
     .ve-totales-nota { font-weight: 500; color: #64748b; }
     /* Tooltip del IVA: aparece al instante (sin la demora del «title» del navegador). */
     .ve-tip { position: fixed; z-index: 3000; max-width: 360px; padding: 6px 10px; border-radius: 6px; background: #0f172a; color: #fff; font: 600 12.5px 'Segoe UI', Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(15, 23, 42, .25); }
@@ -1859,7 +1870,7 @@ const ESTILOS = `
     .ve-grilla th.num { text-align: right; }
     /* «Columnas no suman»: los títulos de ARCA van enteros (en dos renglones si hace falta). */
     .ve-grilla table.ve-suma th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
-    .ve-grilla th.h-corr { color: #9b2c2c; border-left: 1px solid #e2e8f0; }
+    .ve-grilla th.h-corr { color: var(--color-error-texto); border-left: 1px solid #e2e8f0; }
     .ve-grilla td { padding: 8px 10px; border-bottom: 1px solid #eef2f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ve-grilla tbody:last-child tr:last-child td { border-bottom: 0; }
     /* Cada par ARCA/Xubio es un mini-bloque: línea fina punteada adentro y
@@ -1877,14 +1888,14 @@ const ESTILOS = `
     .ve-grilla td.origen-arca { color: #1b2f57; }
     .ve-grilla td.origen-xubio { color: #217346; }
     .ve-grilla td.marca.error { background: #fdeaea; box-shadow: inset 0 0 0 1.5px #c53030; }
-    .ve-grilla td.marca.ok { background: #e7f5ec; box-shadow: inset 0 0 0 1.5px #15803d; }
+    .ve-grilla td.marca.ok { background: var(--color-ok-suave); box-shadow: inset 0 0 0 1.5px var(--color-ok); }
     .ve-grilla td.marca.aviso { background: #fff7e6; }
     /* La corrección en una sola línea (el importe con su diferencia incluido). */
-    .ve-grilla td.corr { white-space: nowrap; text-overflow: clip; vertical-align: middle; background: #fffafa; border-left: 1px solid #e2e8f0; font-size: 12.5px; font-weight: 600; line-height: 1.9; }
+    .ve-grilla td.corr { white-space: nowrap; text-overflow: clip; vertical-align: middle; background: var(--color-error-suave); border-left: 1px solid #e2e8f0; font-size: 12.5px; font-weight: 600; line-height: 1.9; }
     .ve-corr-et { color: #475569; }
     .ve-valor { display: inline-block; padding: 0 6px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 12px; line-height: 1.6; white-space: nowrap; }
     .ve-valor-error { background: #c53030; }
-    .ve-valor-ok { background: #15803d; }
+    .ve-valor-ok { background: var(--color-ok); }
     .ve-flecha { font-weight: 800; color: #475569; }
     .ve-diferencia { color: #64748b; font-weight: 600; white-space: nowrap; }
     .ve-nota { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: 12.5px; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
@@ -1892,7 +1903,7 @@ const ESTILOS = `
     .ve-nota-azul { background: #e8eef9; color: #1d4ed8; }
     .letra { display: inline-block; min-width: 16px; text-align: center; border-radius: 3px; color: #fff; font-weight: 700; padding: 0 3px; }
     .letra-error { background: #c53030; }
-    .letra-ok { background: #15803d; }
+    .letra-ok { background: var(--color-ok); }
 
     /* Ventanas medianas: en la tabla de errores (con «Corrección en Xubio») la CUIT
        cede su lugar a la razón social (está en el Excel). */

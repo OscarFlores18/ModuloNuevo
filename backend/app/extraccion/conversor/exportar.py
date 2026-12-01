@@ -236,8 +236,28 @@ def _xls(hojas: list[tuple[str, list[list], set[int], set[int]]]) -> bytes:
     return buffer.getvalue()
 
 
+def en_positivo(lectura: Lectura) -> Lectura:
+    """Las notas de crédito van a Xubio con los importes en positivo y su tipo (NC A/B/C):
+    Xubio les da vuelta el signo. Las facturas quedan como están (un renglón de
+    bonificación en negativo es válido)."""
+    if "credito" not in norm(lectura.encabezado.get("tipo", "")):
+        return lectura
+    copia = lectura.model_copy(deep=True)
+    copia.totales = {k: abs(v) if isinstance(v, (int, float)) else v for k, v in copia.totales.items()}
+    for it in copia.items:
+        for campo in ("cantidad", "precio", "importe", "impuestos_internos"):
+            if (v := getattr(it, campo)) is not None:
+                setattr(it, campo, abs(v))
+    for fila in [*copia.iva_alicuotas, *copia.tributos]:
+        for campo in ("base", "importe"):
+            if (v := getattr(fila, campo)) is not None:
+                setattr(fila, campo, abs(v))
+    return copia
+
+
 def excel_importacion(lectura: Lectura, operacion: str, extras: Extras | None = None) -> bytes:
     """El .xls con el modelo de importación de Xubio (Compras: «Hoja1»; Ventas: «Sheet0»)."""
+    lectura = en_positivo(lectura)
     if operacion == "Compras":
         # En compras los impuestos internos y las percepciones van como filas del comprobante.
         return _xls([("Hoja1", [COLUMNAS_COMPRAS, *filas_compras(lectura, extras)], {4, 5, 8}, {14, 15, 17})])

@@ -40,9 +40,7 @@ interface ArchivoElegido {
   imports: [Encabezado, Alerta, FormsModule, RouterLink, Ayuda, RevisionComprobantes],
   styles: `
     :host { display: flex; flex-direction: column; gap: 14px; }
-    .zona { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px; border: 2px dashed #cbd5e1; border-radius: 12px; background: #f8fafc; text-align: center; transition: border-color .15s, background .15s; }
-    .zona.encima { border-color: var(--color-acento); background: #eff6ff; }
-    .zona { justify-content: center; }
+    /* El cuadro es .mf-zona (styles.css), el mismo del Conversor. */
     .zona.con-archivos { align-items: stretch; justify-content: space-between; padding: 12px; gap: 12px; }
     .fx-elegidos { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
     .fx-elegidos li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-borde); border-radius: 8px; background: #fff; }
@@ -50,7 +48,7 @@ interface ArchivoElegido {
     .fx-agregar-mas, .fx-agregar-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .op { display: inline-block; min-width: 68px; padding: 0 8px; border-radius: 4px; font-size: .74rem; font-weight: 800; text-transform: uppercase; text-align: center; }
     .op-ventas { background: #e0f2fe; color: #075985; }
-    .op-compras { background: #fef3c7; color: #92400e; }
+    .op-compras { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .op-otro { background: #f1f5f9; color: #475569; }
     .fx-lista { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .82rem; }
     .fx-lista th { text-align: left; font-size: .74rem; font-weight: 700; color: #64748b; padding: 4px 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
@@ -82,7 +80,7 @@ interface ArchivoElegido {
     .fx-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--color-borde); }
     .fx-link { border: 0; background: none; padding: 0; color: var(--color-tenue); font-size: .85rem; text-decoration: underline; cursor: pointer; }
     .fx-link:hover { color: var(--color-acento); }
-    .fx-correcciones p { margin: 0; padding: 4px 8px; border-left: 3px solid #fca5a5; background: #fffafa; border-radius: 4px; }
+    .fx-correcciones p { margin: 0; padding: 4px 8px; border-left: 3px solid var(--color-error-borde); background: var(--color-error-suave); border-radius: 4px; }
   `,
   template: `
     <app-encabezado
@@ -101,7 +99,7 @@ interface ArchivoElegido {
       <div class="fx-cuerpo">
       <!-- Los elegidos quedan dentro del cuadro: se pueden soltar más encima -->
       <div
-        class="zona"
+        class="zona mf-zona"
         [class.con-archivos]="elegidos().length || precarga()"
         [class.encima]="encima()"
         (dragover)="$event.preventDefault(); encima.set(true)"
@@ -165,13 +163,14 @@ interface ArchivoElegido {
             </span>
           </div>
         } @else {
-          <span class="font-semibold">Arrastrá los archivos acá</span>
-          <span class="mf-tenue text-sm">Excel del control, PDF, fotos, CSV o planillas</span>
-          <span class="mf-tenue text-sm">o</span>
-          <label class="mf-btn mf-btn-suave cursor-pointer">
+          <svg class="mf-zona-icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg>
+          <strong class="mf-zona-titulo">Arrastrá los archivos acá</strong>
+          <span class="mf-zona-sub">o elegilos desde la computadora</span>
+          <label class="mf-btn mf-btn-suave mt-1 cursor-pointer">
             Elegir archivos
             <input type="file" [accept]="acepta" multiple class="sr-only" (change)="elegir($event)" />
           </label>
+          <span class="mf-zona-nota">Excel del control, PDF, fotos, CSV o planillas</span>
         }
       </div>
 

@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field, field_validator
 from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
 from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
-from .datos import Hoja, IMAGENES, Lectura, MAX_FILAS, MAX_PAGINAS, PLANILLAS
+from ..texto_pdf import paginas_del_original, texto_de_pagina
+from .datos import Hoja, IMAGENES, Lectura, MAX_FILAS, MAX_PAGINAS, PLANILLAS, TOTALES
 from .normalizar import MOTORES, Modo, _aplicar_qr, _celda, _desde_json, _desde_texto, completar_desglose, completar_tributos, corregir_descripciones, corregir_importes_items, limpiar_nombres, sugerir_productos
 from .validar import _cierra_bien, verificar
 
@@ -189,16 +190,17 @@ def _leer_pdf(nombre: str, contenido: bytes) -> Lectura:
         for i in range(min(total, MAX_PAGINAS)):
             pagina = pdf[i]
             try:
-                tp = pagina.get_textpage()
-                textos.append(tp.get_text_range())
-                tp.close()
+                # En orden visual (por coordenadas), no en el orden en que se dibujó.
+                textos.append(texto_de_pagina(pagina))
             finally:
                 pagina.close()
-        texto = "\n".join(textos)
-        if len(texto.strip()) >= 40:
-            if total > 1:
-                lectura.avisos.append(f"Tiene {min(total, MAX_PAGINAS)} páginas: se leyeron como un solo documento.")
-            return _desde_texto(lectura, [texto])
+        if len("".join(textos).strip()) >= 40:
+            # Solo el ORIGINAL: sin DUPLICADO/TRIPLICADO, anexos ni talones de pago.
+            paginas, avisos = paginas_del_original(textos)
+            lectura.avisos.extend(avisos)
+            if len(paginas) > 1:
+                lectura.avisos.append(f"El comprobante ocupa {len(paginas)} páginas: se leyeron como un solo documento.")
+            return _desde_texto(lectura, ["\n".join(paginas)], pdf_digital=True)
         # Escaneado: OCR de la primera página (las demás suelen ser copias).
         pagina = pdf[0]
         try:
@@ -269,7 +271,12 @@ def leer(nombre: str, contenido: bytes, motor: str | None = None) -> Lectura:
         completar_tributos(lectura)
     lectura.verificaciones = verificar(lectura)
     if not de_imagen:
-        lectura.verificaciones = [v for v in lectura.verificaciones if v.nivel == "ok"]
+        # Un PDF con texto trae los datos tal cual: solo se avisa si la cuenta no cierra
+        # (neto + no gravado + exento + IVA + otros tributos ≠ total, con la diferencia).
+        lectura.verificaciones = [
+            v for v in lectura.verificaciones
+            if v.nivel == "ok" or (lectura.metodo == "pdf" and v.nivel == "error" and v.campo in TOTALES)
+        ]
     return lectura
 
 

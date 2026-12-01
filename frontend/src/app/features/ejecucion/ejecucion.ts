@@ -10,7 +10,6 @@ import { PerspectivaService } from '../../core/services/perspectiva.service';
 import { auxDe } from '../../core/services/subida-xubio.service';
 import { Alerta } from '../../core/ui/alerta';
 import { AlertasService } from '../../core/ui/alertas.service';
-import { Ayuda } from '../../core/ui/ayuda';
 import { ToastService } from '../../core/ui/toast';
 import { VistaArchivo, VistaDeArchivo } from '../../core/ui/vista-archivo';
 import {
@@ -86,7 +85,7 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, Ayuda, VistaArchivo],
+  imports: [RouterLink, Alerta, VistaArchivo],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -514,7 +513,7 @@ export class EjecucionPantalla {
       this.toast.ok('Borrado', 'El control se sacó del historial.');
       if (mirando) void this.router.navigate(['/ejecuciones'], { replaceUrl: true });
     } catch (e) {
-      void this.alertas.mostrarErrorHumano('No se pudo borrar', '', mensajeDeError(e));
+      this.toast.error('No se pudo borrar', mensajeDeError(e));
     }
   }
 
@@ -790,7 +789,7 @@ export class EjecucionPantalla {
     if (this.ej()?.cancelar_pedido) {
       this.toast.aviso('Cancelación pedida', 'El paso en curso termina y después el control se frena.');
     } else {
-      void this.alertas.mostrarErrorHumano('No se pudo cancelar el control', '', this.store.error() ?? '');
+      this.toast.error('No se pudo cancelar el control', this.store.error() ?? '');
     }
   }
 

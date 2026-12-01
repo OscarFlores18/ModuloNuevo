@@ -1,7 +1,7 @@
 /**
- * Lo del Conversor guardado en el navegador (IndexedDB), para que recargar la página no
- * borre lo leído, lo corregido ni las fotos. Si el navegador no deja guardar, sigue
- * funcionando igual, solo que sin recordar.
+ * Lo que versiones anteriores del Conversor guardaban en el navegador (IndexedDB). Ya no
+ * se recupera nada al abrir (arranca vacío): solo se usa `borrarTodo` para limpiarlo.
+ *
  */
 
 const BASE = 'cf-conversor';

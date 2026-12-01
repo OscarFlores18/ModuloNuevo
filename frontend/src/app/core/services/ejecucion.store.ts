@@ -151,7 +151,31 @@ export class EjecucionStore {
     this.error.set(null);
   }
 
+  /**
+   * Una consulta a la vez: si «Continuar» o «Cancelar» piden una mientras otra está
+   * en vuelo, las dos pedían el mismo `log_desde` y el registro mostraba líneas repetidas.
+   */
+  private consultando = false;
+  private consultarDeNuevo = false;
+
   private async consultar(): Promise<void> {
+    if (this.consultando) {
+      this.consultarDeNuevo = true;
+      return;
+    }
+    this.consultando = true;
+    try {
+      await this.consultarUnaVez();
+    } finally {
+      this.consultando = false;
+    }
+    if (this.consultarDeNuevo) {
+      this.consultarDeNuevo = false;
+      void this.consultar();
+    }
+  }
+
+  private async consultarUnaVez(): Promise<void> {
     const id = this.siguiendo;
     if (!id) return;
     const previo = this.actual();

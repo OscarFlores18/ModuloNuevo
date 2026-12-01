@@ -5,7 +5,6 @@ import { AlicuotaIva, ItemLeido, LecturaExcel, NivelVerificacion, TributoLeido, 
 import { ApiService, ProductosXubio } from '../../core/services/api.service';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Alerta } from '../../core/ui/alerta';
-import { Ayuda } from '../../core/ui/ayuda';
 import { Encabezado } from '../../core/ui/encabezado';
 import { VistaArchivo } from './vista-archivo';
 import { corta } from './verificaciones';
@@ -16,7 +15,9 @@ import {
   alicuotaLibre, conDesglose, conTotal, conTributos, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
   aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
 } from './logica';
-import { borrar, borrarTodo, conDemora, guardar, recuperar } from './guardado';
+import { borrarTodo } from './guardado';
+import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
+import { HistorialPanel } from './historial-panel';
 
 /** Lo elegido en pantalla para cada archivo que no sale de la lectura. */
 interface Extras {
@@ -56,13 +57,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
  */
 @Component({
   selector: 'app-a-excel',
-  imports: [Encabezado, Alerta, Ayuda, VistaArchivo],
+  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel],
   styles: `
     :host {
       /* Los colores de la app (styles.css): mismo texto, bordes y azul que las demás pantallas. */
       --cf-texto: var(--color-texto); --cf-suave: #475569; --cf-tenue: var(--color-tenue); --cf-borde: var(--color-borde); --cf-borde-in: #c3cfe4;
       --cf-fondo: var(--color-panel-alt); --cf-acento: var(--color-acento); --cf-acento-suave: #eff6ff;
-      --cf-error: #b91c1c; --cf-error-fondo: #fef2f2; --cf-aviso: #92400e; --cf-aviso-fondo: #fffbeb; --cf-ok: #15803d; --cf-ok-fondo: #f0fdf4;
+      --cf-error: var(--color-error-texto); --cf-error-fondo: var(--color-error-suave); --cf-aviso: var(--color-aviso-texto); --cf-aviso-fondo: var(--color-aviso-suave); --cf-ok: var(--color-ok); --cf-ok-fondo: var(--color-ok-suave);
       display: flex; flex-direction: column; gap: 16px; flex: 1 0 auto; color: var(--cf-texto); font-size: .92rem;
       /* Los textos solo para lectores de pantalla (.sr-only, absolutos) quedan adentro del área que
          se desplaza: sin esto se ubicaban contra la ventana y estiraban la página con un espacio vacío. */
@@ -81,12 +82,8 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     @keyframes cf-gira { to { transform: rotate(360deg); } }
 
     /* Sin archivos */
-    .cf-inicio { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 680px; margin: 24px auto auto; padding: 48px 24px; background: #fff; border: 2px dashed var(--cf-borde-in); border-radius: 12px; text-align: center; cursor: pointer; }
-    .cf-inicio:hover, .cf-inicio.encima { border-color: var(--cf-acento); background: var(--cf-acento-suave); }
-    .cf-inicio-i { width: 40px; height: 40px; margin-bottom: 4px; color: var(--cf-acento); }
-    .cf-inicio-t { font-size: 1.15rem; font-weight: 700; }
-    .cf-inicio-s { color: var(--cf-suave); }
-    .cf-inicio-f { font-size: .82rem; color: var(--cf-tenue); }
+    /* El cuadro y sus textos son .mf-zona (styles.css), los mismos de «Subir a Xubio». */
+    .cf-inicio { width: 100%; max-width: 680px; margin: 24px auto auto; padding: 48px 24px; cursor: pointer; }
     kbd { padding: 1px 6px; border: 1px solid var(--cf-borde-in); border-bottom-width: 2px; border-radius: 4px; background: #fff; font: inherit; font-size: .78rem; }
     .cf-inicio-err { width: 100%; max-width: 680px; margin: 0 auto auto; }
 
@@ -102,7 +99,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-chip-estado { font-size: .76rem; color: var(--cf-tenue); }
     .cf-chip-estado.error { color: var(--cf-error); } .cf-chip-estado.aviso { color: var(--cf-aviso); } .cf-chip-estado.ok { color: var(--cf-ok); }
     .cf-punto { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
-    .cf-punto.aviso { background: #f59e0b; } .cf-punto.error { background: #dc2626; }
+    .cf-punto.aviso { background: var(--color-aviso); } .cf-punto.error { background: var(--color-error); }
     .cf-archivos-fin { display: flex; align-items: center; gap: 12px; margin-left: auto; }
     .cf-leyendo { display: inline-flex; align-items: center; gap: 6px; color: var(--cf-suave); font-size: .86rem; }
 
@@ -112,7 +109,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-res-titulo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font-size: 1.2rem; font-weight: 700; line-height: 1.3; }
     .cf-flecha { color: var(--cf-tenue); font-weight: 400; }
     .cf-op { padding: 2px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; background: #e0e7ff; color: #3730a3; }
-    .cf-op.venta { background: #dcfce7; color: #166534; }
+    .cf-op.venta { background: var(--color-ok-suave); color: var(--color-ok-texto); }
     .cf-res-total { margin: 8px 0 0; color: var(--cf-suave); }
     .cf-res-total strong { margin-left: 6px; font-size: 1.5rem; color: var(--cf-texto); font-variant-numeric: tabular-nums; }
     .cf-res-acciones { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 8px; }
@@ -129,8 +126,8 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-estado ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
     .cf-estado li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
     .cf-estado li p { margin: 0; flex: 1 1 240px; }
-    .cf-ic { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: .72rem; font-weight: 800; color: #fff; background: #f59e0b; }
-    li.error .cf-ic { background: #dc2626; }
+    .cf-ic { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: .72rem; font-weight: 800; color: #fff; background: var(--color-aviso); }
+    li.error .cf-ic { background: var(--color-error); }
     .cf-datos { color: var(--cf-suave); font-variant-numeric: tabular-nums; }
     .cf-xubio { grid-column: 1 / -1; margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--cf-ok-fondo); color: var(--cf-ok); }
     .cf-xubio.aviso { background: var(--cf-aviso-fondo); color: var(--cf-aviso); }
@@ -156,8 +153,8 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-in:focus { outline: 2px solid var(--cf-acento); outline-offset: -1px; border-color: var(--cf-acento); }
     .cf-in.num { text-align: right; font-variant-numeric: tabular-nums; }
     .cf-in::placeholder { color: #94a3b8; }
-    .cf-in.error { border-color: #dc2626; background: var(--cf-error-fondo); }
-    .cf-in.aviso { border-color: #f59e0b; background: var(--cf-aviso-fondo); }
+    .cf-in.error { border-color: var(--color-error); background: var(--cf-error-fondo); }
+    .cf-in.aviso { border-color: var(--color-aviso); background: var(--cf-aviso-fondo); }
     .cf-campo { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: .82rem; font-weight: 600; color: var(--cf-suave); }
 
     /* Comprobante */
@@ -187,7 +184,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-nota td { padding-top: 0; }
     .cf-nota p { margin: 0; font-size: .8rem; color: var(--cf-tenue); }
     .cf-nota p.error { color: var(--cf-error); font-weight: 600; } .cf-nota p.aviso { color: var(--cf-aviso); }
-    .cf-vacio td { color: var(--cf-tenue); font-size: .86rem; }
+    /* Las filas a todo el ancho (colspan) no son «la última columna» de 40px: sin esto el
+       texto quedaba en una columna angosta, una palabra por renglón. */
+    .cf-libro td[colspan], .cf-libro th[colspan] { width: auto; }
+    /* No «.cf-vacio»: esa clase es global (styles.css, Clientes) y convertía la fila en un recuadro angosto. */
+    .cf-sin-filas td { padding-top: 6px; padding-bottom: 4px; }
+    .cf-vacio-caja { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 40px; padding: 12px 16px; border: 1px dashed var(--cf-borde-in); border-radius: 8px; background: var(--cf-fondo); color: var(--cf-tenue); font-size: .86rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cf-vacio-caja.aviso { border-color: var(--color-aviso-borde); background: var(--cf-aviso-fondo); color: var(--cf-aviso); white-space: normal; }
     .cf-agregar td { padding-top: 2px; padding-bottom: 8px; }
     .cf-concepto { display: flex; gap: 6px; }
     .cf-concepto .cf-cod { flex: 0 0 56px; text-align: center; }
@@ -218,7 +221,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-grupo-t { margin: 8px 0 2px; font-weight: 600; font-size: .86rem; } .cf-grupo-t.error { color: var(--cf-error); } .cf-grupo-t.aviso { color: var(--cf-aviso); }
     .cf-lista-xubio { margin: 0; padding: 6px 16px; color: var(--cf-suave, #64748b); font-size: .82rem; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .cf-link { border: 0; background: none; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit; } .cf-link:disabled { color: #94a3b8; cursor: default; }
-    .cf-auto-aviso { margin: 0; padding: 8px 16px; border-left: 3px solid #f59e0b; background: var(--cf-aviso-fondo); color: var(--cf-aviso); font-size: .84rem; }
+    .cf-auto-aviso { margin: 0; padding: 8px 16px; border-left: 3px solid var(--color-aviso); background: var(--cf-aviso-fondo); color: var(--cf-aviso); font-size: .84rem; }
     /* El menú de productos: fijo, para que no lo corte el scroll de la tabla. */
     .cf-menu { position: fixed; z-index: 50; display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; padding: 6px; border: 1px solid var(--cf-borde-in); border-radius: 10px; background: #fff; box-shadow: 0 10px 28px rgba(15, 23, 42, .18); }
     .cf-menu button { padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--cf-texto); text-align: left; font-size: .86rem; cursor: pointer; }
@@ -226,6 +229,14 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-menu button.activo { background: var(--cf-acento); color: #fff; }
     .cf-menu-t { margin: 6px 10px 2px; font-size: .72rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--cf-tenue); }
     .cf-menu-vacio { margin: 4px 10px; font-size: .82rem; color: var(--cf-tenue); }
+
+    /* Historial: botón en el encabezado, marca en la pestaña y panel lateral */
+    .cf-hist-btn { display: inline-flex; align-items: center; gap: 6px; }
+    .cf-hist-btn svg { width: 15px; height: 15px; }
+    .cf-hist-n { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--cf-acento-suave); color: var(--cf-acento); font-size: .74rem; font-weight: 700; line-height: 18px; text-align: center; }
+    .cf-chip-exp { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-right: 2px; border-radius: 50%; background: #dbeafe; color: var(--cf-acento); }
+    .cf-chip-exp.xubio { background: var(--color-ok-suave); color: var(--color-ok); }
+    .cf-chip-exp svg { width: 10px; height: 10px; }
 
     .cf-lectura { font-size: .86rem; color: var(--cf-suave); }
     .cf-lectura summary { cursor: pointer; padding: 4px 0; }
@@ -236,13 +247,19 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     <app-encabezado
       titulo="Conversor de facturas"
       bajada="Subí la factura (foto, PDF o planilla): la leo, revisás lo que haga falta y la bajás a Excel o la preparás para Xubio."
-    />
+    >
+      <button type="button" class="mf-btn mf-btn-suave mf-btn-chico cf-hist-btn" (click)="historialAbierto.set(true)" aria-haspopup="dialog" [attr.aria-expanded]="historialAbierto()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+        Historial
+        @if (historial.cantidad()) { <span class="cf-hist-n">{{ historial.cantidad() }}</span> }
+      </button>
+    </app-encabezado>
 
     <input #entrada type="file" multiple class="sr-only" tabindex="-1" aria-hidden="true" [attr.accept]="acepta" (change)="elegir($event)" />
 
     @if (!lecturas().length) {
       <div
-        class="cf-inicio"
+        class="cf-inicio mf-zona"
         [class.encima]="encima()"
         role="button"
         tabindex="0"
@@ -259,13 +276,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
       >
         @if (leyendo()) {
           <span class="cf-spinner" aria-hidden="true"></span>
-          <strong class="cf-inicio-t">Leyendo…</strong>
-          <span class="cf-inicio-s">Las fotos tardan unos segundos.</span>
+          <strong class="mf-zona-titulo">Leyendo…</strong>
+          <span class="mf-zona-sub">Las fotos tardan unos segundos.</span>
         } @else {
-          <svg class="cf-inicio-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg>
-          <strong class="cf-inicio-t">Arrastrá tus facturas acá</strong>
-          <span id="cf-inicio-s" class="cf-inicio-s">o hacé clic para elegirlas · también podés pegar una captura con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>
-          <span class="cf-inicio-f">Fotos, PDF, CSV o Excel · hasta 20 por vez</span>
+          <svg class="mf-zona-icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg>
+          <strong class="mf-zona-titulo">Arrastrá tus facturas acá</strong>
+          <span id="cf-inicio-s" class="mf-zona-sub">o hacé clic para elegirlas · también podés pegar una captura con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>
+          <span class="mf-zona-nota">Fotos, PDF, CSV o Excel · hasta 20 por vez</span>
         }
       </div>
       @if (error(); as err) { <app-alerta class="cf-inicio-err" nivel="error" [mensajes]="[err]" [descartable]="true" (cerrado)="error.set(null)" /> }
@@ -290,6 +307,12 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   <span class="cf-chip-nombre">{{ l.archivo }}</span>
                   <span class="cf-chip-estado" [class]="estado.nivel">{{ estado.texto }}</span>
                 </span>
+                @if (historial.deLectura(l); as h) {
+                  <span class="cf-chip-exp" [class.xubio]="h.estados.includes('xubio')" [title]="textoEstados(h.estados) + ' el ' + fechaCorta(h.fecha)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+                    <span class="sr-only">{{ textoEstados(h.estados) }}</span>
+                  </span>
+                }
               </button>
               <button type="button" class="cf-x" (click)="quitar(i)" [attr.aria-label]="'Quitar ' + l.archivo" [disabled]="leyendo()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
@@ -467,7 +490,11 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                             </tr>
                             @if (f.estado !== 'ok') { <tr class="cf-nota"><td colspan="4"><p [class]="f.estado">{{ f.motivo }}</p></td></tr> }
                           } @empty {
-                            <tr class="cf-vacio"><td colspan="4">Sin IVA discriminado (factura B, C o tique).</td></tr>
+                            @if (discriminaIva()) {
+                              <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja aviso">Una {{ l.encabezado['tipo'] }} discrimina el IVA: agregá la alícuota con su importe.</div></td></tr>
+                            } @else {
+                              <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin IVA discriminado (factura B, C o tique).</div></td></tr>
+                            }
                           }
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarAlicuota()" [disabled]="!puedeAgregarAlicuota()">+ Agregar alícuota</button></td></tr>
                         </tbody>
@@ -488,7 +515,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                             </tr>
                             <tr class="cf-nota"><td colspan="4"><p>En el Excel: {{ columnaTributo(t) }}@if (porcentaje(t); as p) { · {{ p }} de la base }</p></td></tr>
                           } @empty {
-                            <tr class="cf-vacio"><td colspan="4">Sin otros tributos.</td></tr>
+                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin otros tributos.</div></td></tr>
                           }
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar tributo</button></td></tr>
                         </tbody>
@@ -620,6 +647,10 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
         }
       }
     }
+
+    @if (historialAbierto()) {
+      <app-historial-panel (cerrar)="historialAbierto.set(false)" (reabrir)="reabrir($event)" />
+    }
   `,
 })
 export class PasarAExcel implements OnDestroy {
@@ -627,6 +658,27 @@ export class PasarAExcel implements OnDestroy {
   private readonly toast = inject(ToastService);
   private readonly alertas = inject(AlertasService);
   private readonly sanitizer = inject(DomSanitizer);
+  protected readonly historial = inject(HistorialConversor);
+
+  // --- Historial (panel lateral, ver historial-panel.ts) ---
+  protected readonly historialAbierto = signal(false);
+  protected readonly fechaCorta = fechaCorta;
+  protected readonly textoEstados = textoEstados;
+
+  /** Vuelve a poner el comprobante en el editor (lo leído y corregido; el archivo original no se guarda). */
+  protected reabrir(h: RegistroHistorial): void {
+    const resto = this.lecturas().filter((l) => l.archivo !== h.lectura.archivo);
+    this.lecturas.set([...resto, h.lectura]);
+    this.indice.set(resto.length);
+    this.historialAbierto.set(false);
+    if (!this.vistas()[h.lectura.archivo]) this.toast.info('Comprobante reabierto', 'Sin la vista del archivo original: solo lo leído y corregido.');
+  }
+
+  /** Exportado: queda en el historial (y la pestaña muestra la marca). */
+  private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial): void {
+    const f = this.estudio();
+    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null });
+  }
 
   protected readonly acepta = ACEPTA;
   protected readonly roles = ['emisor', 'receptor'] as const;
@@ -749,6 +801,8 @@ export class PasarAExcel implements OnDestroy {
   });
   protected readonly hayErrores = computed(() => this.aMirar().some((v) => v.nivel === 'error'));
   protected readonly puedeAgregarAlicuota = computed(() => alicuotaLibre(this.actual()?.iva_alicuotas ?? []) !== null);
+  /** FC A, NC A, ND A (y M): siempre discriminan IVA; si no se leyó, se pide cargarlo. */
+  protected readonly discriminaIva = computed(() => / [AM]$/.test((this.actual()?.encabezado['tipo'] ?? '').trim()));
   protected readonly nombreAlicuota = nombreAlicuota;
 
   protected readonly errores = (l: LecturaExcel) => contar(l, 'error');
@@ -974,11 +1028,9 @@ export class PasarAExcel implements OnDestroy {
       (cs) => this.empresas.set(cs.map((c) => ({ nombre: c.nombre, cuits: [c.arca.cuit_representado, c.arca.cuit_login].filter(Boolean) }))),
       () => this.empresas.set([]),
     );
-    void this.restaurar();
-    // Cada cambio queda guardado en el navegador: recargar o irse a otra pantalla no borra nada.
-    const guardarEstado = conDemora(() =>
-      void guardar('estado', { lecturas: this.lecturas(), indice: this.indice(), elegido: this.elegido(), extras: this.extrasPorArchivo() }),
-    );
+    // El Conversor arranca vacío: no se recuperan archivos de otra vez. Lo que
+    // guardaban versiones anteriores en el navegador (PDF, fotos y lo leído) se borra.
+    void borrarTodo();
     effect(() => {
       const empresa = this.estudio()?.empresa;
       if (empresa && !this.pedidas.has(empresa)) {
@@ -986,36 +1038,6 @@ export class PasarAExcel implements OnDestroy {
         void this.cargarProductos(empresa);
       }
     });
-    effect(() => {
-      this.lecturas(); this.indice(); this.elegido(); this.extrasPorArchivo();
-      if (this.restaurado()) guardarEstado();
-    });
-  }
-
-  /** Hasta recuperar lo guardado no se guarda nada (si no, se pisaría con la página vacía). */
-  private readonly restaurado = signal(false);
-
-  private async restaurar(): Promise<void> {
-    type Estado = { lecturas: LecturaExcel[]; indice: number; elegido: Elegido; extras: Record<string, Extras> };
-    const e = await recuperar<Estado>('estado');
-    if (e?.lecturas?.length && !this.lecturas().length) {
-      const vistas: Record<string, Vista> = {};
-      for (const l of e.lecturas) {
-        const a = await recuperar<{ blob: Blob; tipo: 'imagen' | 'pdf' }>('archivo:' + l.archivo);
-        if (a?.blob) vistas[l.archivo] = this.vistaDe(a.blob, a.tipo);
-      }
-      this.vistas.set(vistas);
-      // Lo guardado por una versión anterior puede no traer el desglose ni los tributos.
-      // Y un PDF con texto o una planilla guardados antes pueden traer avisos que ya no van.
-      this.lecturas.set(e.lecturas.map((l) => ({
-        ...l, iva_alicuotas: l.iva_alicuotas ?? [], tributos: l.tributos ?? [],
-        verificaciones: deImagen(l) ? l.verificaciones : l.verificaciones.filter((v) => v.nivel === 'ok'),
-      })));
-      this.indice.set(Math.min(e.indice ?? 0, e.lecturas.length - 1));
-      this.elegido.set(e.elegido ?? {});
-      this.extrasPorArchivo.set(e.extras ?? {});
-    }
-    this.restaurado.set(true);
   }
 
   private vistaDe(blob: Blob, tipo: 'imagen' | 'pdf'): Vista {
@@ -1114,9 +1136,11 @@ export class PasarAExcel implements OnDestroy {
       if (r.frenado) {
         // El archivo quedó cargado y «Importar» lo aprieta la persona en Chrome.
         poner(r.boton_importar_habilitado, r.mensaje);
+        if (r.boton_importar_habilitado) this.registrarEnHistorial(l, 'xubio');
         if (r.boton_importar_habilitado) this.toast.info('Archivo cargado en Xubio', `${f.operacion} · ${f.empresa}: revisalo y apretá «Importar» en Chrome.`);
       } else if (r.importado === true) {
         poner(true, `✓ Importada en Xubio (${f.empresa}, ${f.operacion}).${dijo}`);
+        this.registrarEnHistorial(l, 'xubio');
         this.toast.ok('Importada en Xubio', `${f.operacion} · ${f.empresa}`);
       } else if (r.importado === null) {
         poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana quedó abierta) antes de subirla de nuevo.`);
@@ -1247,7 +1271,6 @@ export class PasarAExcel implements OnDestroy {
       const { [l.archivo]: _, ...resto } = this.vistas();
       this.vistas.set(resto);
     }
-    void borrar('archivo:' + l.archivo);
     this.lecturas.update((ls) => ls.filter((_, j) => j !== i));
     const n = this.lecturas().length;
     if (this.indice() >= n) this.indice.set(Math.max(0, n - 1));
@@ -1256,7 +1279,6 @@ export class PasarAExcel implements OnDestroy {
   protected limpiar(): void {
     Object.values(this.vistas()).forEach((v) => URL.revokeObjectURL(v.url));
     this.vistas.set({});
-    void borrarTodo();
     this.lecturas.set([]);
     this.extrasPorArchivo.set({});
     this.indice.set(0);
@@ -1293,7 +1315,6 @@ export class PasarAExcel implements OnDestroy {
         if (!tipo) continue;
         if (vistas[a.name]) URL.revokeObjectURL(vistas[a.name].url);
         vistas[a.name] = this.vistaDe(a, tipo);
-        void guardar('archivo:' + a.name, { blob: a, tipo });
       }
       this.vistas.set(vistas);
       // Los nuevos reemplazan a los del mismo nombre; el primero nuevo queda a la vista.
@@ -1304,6 +1325,10 @@ export class PasarAExcel implements OnDestroy {
       // El proveedor o cliente corregido a mano otra vez queda como se corrigió.
       this.lecturas.set([...resto, ...lecturas.map(aplicarContrapartes)]);
       this.indice.set(resto.length);
+      for (const l of lecturas) {
+        const h = this.historial.deLectura(l);
+        if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
+      }
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudieron leer los archivos.'));
     } finally {
@@ -1471,6 +1496,7 @@ export class PasarAExcel implements OnDestroy {
       // El modelo de Xubio es .xls (Excel 97-2003); lo demás, .xlsx.
       const tipo = /\.xls$/i.test(r.nombre) ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       descargarBlob(r.nombre, new Blob([bytes], { type: tipo }));
+      if (l.tipo === 'comprobante') this.registrarEnHistorial(l, 'excel');
       this.toast.ok('Excel listo', r.nombre);
     } catch (err) {
       this.toast.error('No se pudo armar el Excel', mensajeDeError(err, ''));

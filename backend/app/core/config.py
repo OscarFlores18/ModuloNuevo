@@ -54,16 +54,18 @@ ARCA_PING_MIN = int(os.getenv("MODULONUEVO_ARCA_PING_MIN", "9"))
 ARCA_ESPERA_REINTENTO_S = float(os.getenv("MODULONUEVO_ARCA_ESPERA_REINTENTO_S", "5"))
 ARCA_RENOVAR_MIN = int(os.getenv("MODULONUEVO_ARCA_RENOVAR_MIN", "50"))
 
-# Navegador de los bots. Por defecto corre oculto (headless): los controles no
-# abren ventanas de Chrome en la pantalla. MODULONUEVO_HEADLESS=0 las vuelve a
-# mostrar (útil para ver qué hace un bot o completar un captcha a mano).
+# Navegador de los bots. Por defecto se ve: la ventana de Chrome muestra el
+# recorrido de cada bot por ARCA y Xubio (y deja completar un captcha a mano).
+# MODULONUEVO_HEADLESS=1 los corre ocultos (servidores, Docker/Render).
 # «Cargar en Xubio» siempre abre la ventana: ahí la persona aprieta «Importar».
 # En servidores sin Chrome (Docker/Render) se deja MODULONUEVO_CHROME_CHANNEL
 # vacío para lanzar el Chromium que instala Playwright.
-PLAYWRIGHT_HEADLESS = os.getenv("MODULONUEVO_HEADLESS", "1").strip().lower() not in (
-    "0",
-    "false",
-    "no",
+PLAYWRIGHT_HEADLESS = os.getenv("MODULONUEVO_HEADLESS", "0").strip().lower() in (
+    "1",
+    "true",
+    "si",
+    "sí",
+    "yes",
 )
 
 # Resolución fija de la página de los bots (ancho x alto, en píxeles): las

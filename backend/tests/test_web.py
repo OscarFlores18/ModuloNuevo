@@ -430,3 +430,39 @@ def test_auditoria_se_omite_si_xubio_no_bajo_ese_libro(cliente_demo, sin_pausa, 
     assert pasos["auditoria_compras"]["estado"] == "omitido"
     assert "Libro IVA Compras" in pasos["auditoria_compras"]["mensaje"]
     assert "Ventas" in cruces and "Compras" not in cruces
+
+
+def test_credencial_que_no_se_descifra_no_corta_el_control(cliente_demo, sin_pausa, tmp_path, monkeypatch):
+    """Si la clave fiscal de un cliente no se puede leer, fallan sus pasos de ARCA y el
+    control termina igual (antes se cortaba entero y no seguía con los demás)."""
+    from backend.app.core.errors import CredencialInvalida
+    from backend.app.services.credenciales import ServicioCredenciales
+
+    def arca_rota(self, cliente, **_):
+        raise CredencialInvalida("No se pudo descifrar la clave fiscal de ARCA.")
+
+    monkeypatch.setattr(ServicioCredenciales, "arca", arca_rota)
+    r = cliente_demo.post(
+        "/api/ejecuciones",
+        json={
+            "clientes": ["Acme"],
+            "desde": "01/03/2025",
+            "hasta": "31/03/2025",
+            "ventas": True,
+            "compras": False,
+            "pasos": {"arca": True, "xubio": False, "auditoria": False},
+            "carpeta": str(tmp_path / "salidas"),
+            "xubio": {"usuario": "", "clave": ""},
+        },
+    )
+    assert r.status_code == 201, r.text
+    detalle = None
+    for _ in range(200):
+        detalle = cliente_demo.get(f"/api/ejecuciones/{r.json()['id']}").json()
+        if detalle["estado"] in {"finalizada", "cancelada", "error"}:
+            break
+        time.sleep(0.02)
+
+    assert detalle["estado"] == "finalizada", detalle["mensaje"]
+    paso = detalle["detalle_clientes"][0]["pasos"][0]
+    assert paso["id"] == "arca_ventas" and paso["estado"] == "error"
