@@ -84,6 +84,14 @@ def test_factura_en_dolares_va_en_moneda_original_una_sola_vez(tmp_path: Path):
     # El AUX sigue mostrando cuánto es en pesos, en una hoja aparte.
     wb = openpyxl.load_workbook(salida)
     assert "USD en pesos" in wb.sheetnames
+    # Con anchos para que no salga «###», y el total en pesos con fórmula.
+    usd = wb["USD en pesos"]
+    encabezados = [c.value for c in usd[1]]
+    letra = openpyxl.utils.get_column_letter(encabezados.index("Imp. Total") + 1)
+    assert usd[f"{letra}2"].value == 100_000
+    assert usd.column_dimensions[letra].width >= len("100,000.00")
+    assert usd[f"A{usd.max_row}"].value == "TOTAL"
+    assert usd[f"{letra}{usd.max_row}"].value == f"=SUM({letra}2:{letra}2)"
 
 
 @pytest.mark.parametrize(

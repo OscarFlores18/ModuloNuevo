@@ -512,6 +512,12 @@ def _fila_pdf(linea: str, con_iva_al_final: bool, numerado: bool) -> Item | None
     return Item(codigo=codigo, descripcion=descripcion, cantidad=cant, precio=precio, alicuota=alicuota, importe=subtotal)
 
 
+def _es_columna_de_numeros(texto: str) -> bool:
+    """«1,00 unidades», «1.00 2,479,338.84 21.00%»: cantidades e importes, no texto."""
+    tokens = texto.split()
+    return bool(tokens) and all(_es_numero(t) or _UNIDAD.match(t) for t in tokens) and any(_es_numero(t) for t in tokens)
+
+
 def items_pdf(lineas: list[str]) -> list[Item]:
     """El detalle de una factura en PDF (texto ya ordenado por coordenadas): cada
     renglón con la descripción a la izquierda y los números a la derecha; los renglones
@@ -524,6 +530,9 @@ def items_pdf(lineas: list[str]) -> list[Item]:
     numerado = bool(re.match(r"^\s*(?:n|n[°º]|item|it\.?|#)\s", titulos))
     items: list[Item] = []
     previa: list[str] = []
+    # Las columnas de texto del último ítem cuando son dos o más («Artículo» y
+    # «Observaciones», cada una partida en varios renglones): se juntan por columna.
+    columnas: list[list[str]] | None = None
     for linea in lineas[inicio + 1 :]:
         # Una columna del renglón ya es el pie («Régimen de Transparencia…   Importe Neto: $ …»).
         if any(_es_fin_del_detalle(s) for s in re.split(r"\s{3,}", linea.strip())):
@@ -533,9 +542,17 @@ def items_pdf(lineas: list[str]) -> list[Item]:
         con_importe = _ultimo_importe(linea) is not None
         item = _fila_pdf(linea, con_iva_al_final, numerado) if con_importe else None
         if item:
+            columnas = None
             # Lo de arriba sin números es el principio de la descripción (Bacc: «Fee de acceso…» / «Contable Piccinini 1 …»).
             if previa:
                 item.descripcion = " ".join([*previa, item.descripcion]).strip()[:300]
+            else:
+                partes = [
+                    p for p in re.split(r"\s{3,}", linea.strip())
+                    if re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}", p) and not _es_columna_de_numeros(p) and p != item.codigo
+                ]
+                if len(partes) >= 2:
+                    columnas = [[p] for p in partes]
             items.append(item)
             previa = []
         elif re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}", linea):
@@ -547,7 +564,14 @@ def items_pdf(lineas: list[str]) -> list[Item]:
                 items and not previa and not con_importe and ":" not in texto
                 and not (texto.isupper() and re.search(r"[a-záéíóúñ]", ultimo))
             )
-            if sigue:
+            partes = re.split(r"\s{3,}", texto)
+            if sigue and columnas and len(partes) in (1, len(columnas)):
+                # Un trozo por columna; uno solo sigue la primera (la más ancha suele partirse más).
+                for col, parte in zip(columnas, partes):
+                    col.append(parte)
+                items[-1].descripcion = " ".join(" ".join(c) for c in columnas)[:300]
+            elif sigue:
+                columnas = None
                 items[-1].descripcion = f"{ultimo} {texto}".strip()[:300]
             elif not items or previa or con_importe:
                 previa = [*previa, texto][-3:]

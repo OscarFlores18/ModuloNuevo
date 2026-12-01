@@ -53,19 +53,23 @@ ARCA_PING_MIN = int(os.getenv("MODULONUEVO_ARCA_PING_MIN", "9"))
 # Antes de reabrir Mis Comprobantes cuando ARCA tarda en responder.
 ARCA_ESPERA_REINTENTO_S = float(os.getenv("MODULONUEVO_ARCA_ESPERA_REINTENTO_S", "5"))
 ARCA_RENOVAR_MIN = int(os.getenv("MODULONUEVO_ARCA_RENOVAR_MIN", "50"))
+# Reintento al final del control: los pasos de ARCA o Xubio que fallaron por algo
+# pasajero (sitio lento, sesión vencida, corte de internet) se vuelven a probar
+# hasta REINTENTOS_VUELTAS veces, esperando antes de cada vuelta (más cada vez).
+REINTENTOS_VUELTAS = int(os.getenv("MODULONUEVO_REINTENTOS", "2"))
+REINTENTO_ESPERA_S = float(os.getenv("MODULONUEVO_REINTENTO_ESPERA_S", "20"))
 
-# Navegador de los bots. Por defecto se ve: la ventana de Chrome muestra el
-# recorrido de cada bot por ARCA y Xubio (y deja completar un captcha a mano).
-# MODULONUEVO_HEADLESS=1 los corre ocultos (servidores, Docker/Render).
-# «Cargar en Xubio» siempre abre la ventana: ahí la persona aprieta «Importar».
+# Navegador de los bots. Por defecto corre oculto: los controles no abren
+# ventanas de Chrome ni muestran lo que hace el bot en ARCA y Xubio.
+# MODULONUEVO_HEADLESS=0 las vuelve a mostrar (para ver qué hace un bot o
+# completar un captcha a mano).
+# «Subir a Xubio» abre la ventana solo si la persona tiene que apretar «Importar».
 # En servidores sin Chrome (Docker/Render) se deja MODULONUEVO_CHROME_CHANNEL
 # vacío para lanzar el Chromium que instala Playwright.
-PLAYWRIGHT_HEADLESS = os.getenv("MODULONUEVO_HEADLESS", "0").strip().lower() in (
-    "1",
-    "true",
-    "si",
-    "sí",
-    "yes",
+PLAYWRIGHT_HEADLESS = os.getenv("MODULONUEVO_HEADLESS", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
 )
 
 # Resolución fija de la página de los bots (ancho x alto, en píxeles): las

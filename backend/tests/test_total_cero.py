@@ -68,8 +68,11 @@ def test_total_cero_no_es_hallazgo_y_queda_ok(tmp_path: Path):
     titulos = {str(c.value).strip().lower(): c.column for c in ws[1] if c.value}
     c_comp, c_est = titulos["comprobante"], titulos["estado conciliación"]
     estados = {ws.cell(f, c_comp).value: ws.cell(f, c_est).value for f in range(2, ws.max_row + 1)}
-    # La fórmula de la fila agregada desde ARCA da «Ok» con total 0.
-    assert 'ABS(' in estados["C-00002-00000007"] and '"Ok"' in estados["C-00002-00000007"]
+    # El de ARCA con total 0 no se agrega como faltante ni va a la hoja que se sube a Xubio.
+    assert "C-00002-00000007" not in estados
+    from backend.app.auditor.csv_arca import filas_para_mostrar
+
+    assert [f["comprobante"] for f in filas_para_mostrar(salida)["Compras"]] == ["C-00002-00000008"]
     # La fila de Xubio con total 0 conserva la fórmula «Ok» (no se pisa con un motivo).
     assert str(estados["C-00002-00000050"]).startswith("=IF(")
 
@@ -84,3 +87,11 @@ def test_descargas_de_la_app_no_pisan_archivos(tmp_path: Path):
     assert desktop._ruta_libre(str(tmp_path), "b.xlsx") == str(tmp_path / "b.xlsx")
     js = desktop._js_aviso_descarga('x "1".xlsx', r"C:\D\x.xlsx", True)
     assert js.endswith(r'("x \"1\".xlsx", "C:\\D\\x.xlsx", true, 0)')
+
+
+def test_la_pantalla_no_muestra_faltantes_con_total_cero():
+    """Los AUX viejos todavía los tienen en la hoja: la pantalla los saca igual."""
+    from backend.app.api.routes.web import _sin_total_cero
+
+    filas = [{"comprobante": "B-1", "total": 0.0}, {"comprobante": "B-2", "total": 10.0}, {"comprobante": "B-3", "total": None}]
+    assert [f["comprobante"] for f in _sin_total_cero(filas)] == ["B-2", "B-3"]

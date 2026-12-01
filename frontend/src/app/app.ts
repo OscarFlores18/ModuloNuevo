@@ -13,10 +13,11 @@ import { RecorridoService } from './core/ui/recorrido.service';
 import { Toasts } from './core/ui/toast';
 import { UltimaDescarga, UltimaDescargaService } from './core/ui/ultima-descarga';
 import { ElegirPerfil } from './features/perfil/elegir-perfil';
+import { AvisoActualizacion } from './core/ui/aviso-actualizacion';
 
 @Component({
   host: { '(window:scroll)': 'medirScroll()', '(window:resize)': 'medirScroll()' },
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, UltimaDescarga],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, UltimaDescarga, AvisoActualizacion],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -39,19 +40,6 @@ export class App {
   protected readonly version = signal('');
   protected readonly compilado = signal<string | null>(null);
 
-  /** Cuándo se trajeron por última vez los clientes y las ejecuciones del servidor. */
-  protected readonly ultimaActualizacion = signal<Date | null>(null);
-  protected readonly actualizando = signal(false);
-
-  private readonly formatoFecha = new Intl.DateTimeFormat('es-AR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-
   /** El botón flotante «Volver arriba». */
   protected readonly hayScroll = signal(false);
 
@@ -64,8 +52,9 @@ export class App {
         this.faltaChrome.set(a.chrome_instalado === false);
         this.version.set(a.version ?? '');
         this.compilado.set(a.compilado ?? null);
+        this.recorrido.definirInstalacion(a.instalacion ?? null, this.router.url);
       },
-      () => undefined,
+      () => this.recorrido.definirInstalacion(null, this.router.url),
     );
     // App de escritorio: la ventana avisa cuando termina de guardar un archivo (ver
     // desktop.py). Se muestra solo la última descarga, no la lista entera.
@@ -75,7 +64,7 @@ export class App {
       ok,
       tamano = 0,
     ) => this.ultimaDescarga.mostrar({ nombre, ruta, ok, tamano, cuando: new Date() });
-    // El recorrido sale solo la primera vez que se abre la app en esta PC; después, con el «?».
+    // El recorrido sale solo una vez después de cada instalación (ver definirInstalacion); después, con el «?».
     // Al cambiar de pantalla se cierra.
     this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd), takeUntilDestroyed())
@@ -103,16 +92,9 @@ export class App {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  /** «Actualizar» del encabezado: vuelve a pedir clientes, la ejecución en curso y el historial. */
+  /** Al abrir: trae clientes, la ejecución en curso y el historial. */
   protected async actualizar(): Promise<void> {
-    if (this.actualizando()) return;
-    this.actualizando.set(true);
-    try {
-      await Promise.all([this.clientes.cargar(true), this.ejecucion.revisarActiva(), this.ejecucion.cargarHistorial()]);
-      if (!this.clientes.error()) this.ultimaActualizacion.set(new Date());
-    } finally {
-      this.actualizando.set(false);
-    }
+    await Promise.all([this.clientes.cargar(true), this.ejecucion.revisarActiva(), this.ejecucion.cargarHistorial()]);
   }
 
   /** Vuelve a «¿Cómo deseas ingresar?». */
@@ -123,10 +105,6 @@ export class App {
   /** Recién elegido: a la pantalla de inicio de esa perspectiva (el empleado no ve Nuevo control). */
   protected alElegirPerfil(): void {
     void this.router.navigateByUrl('/');
-  }
-
-  protected formatearFecha(d: Date): string {
-    return this.formatoFecha.format(d).replace(',', '');
   }
 
   protected rolesDe(u: Usuario): string {

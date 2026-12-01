@@ -51,6 +51,8 @@ export interface Ajustes {
   /** Número de versión (archivo VERSION) y, en el instalador, fecha y hora del armado. */
   version?: string;
   compilado?: string | null;
+  /** Fecha y hora de la instalación (app de escritorio): la ayuda sale una vez por instalación. */
+  instalacion?: string | null;
   xubio: { usuario: string; tiene_clave: boolean; recordar: boolean; del_servidor: boolean };
 }
 
@@ -80,6 +82,8 @@ export interface PedidoEjecucion {
   xubio: { usuario: string; clave: string; recordar: boolean };
   /** Clientes sin Xubio: {cliente: {Compras: id, Ventas: id}} de /libros-propios. */
   libros?: Record<string, Record<string, string>>;
+  /** Clientes con otro período u otras operaciones que el resto (desde/hasta en DD/MM/AAAA). */
+  por_cliente?: Record<string, { desde?: string; hasta?: string; ventas?: boolean; compras?: boolean }>;
 }
 
 export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
@@ -495,4 +499,23 @@ export interface LecturaExcel {
   verificaciones: Verificacion[];
   /** Solo si el archivo no se pudo leer. */
   error?: string;
+}
+
+/** ¿Hay una versión nueva de la app en GitHub Releases? */
+export interface InfoActualizacion {
+  actual: string;
+  ultima: string | null;
+  hay_nueva: boolean;
+  notas: string;
+  publicada: string | null;
+  pagina: string | null;
+  tamano: number;
+  /** Solo la app de escritorio instalada se actualiza sola. */
+  puede_instalar: boolean;
+}
+
+export interface EstadoActualizacion {
+  estado: 'inactivo' | 'bajando' | 'instalando' | 'error';
+  porcentaje: number;
+  mensaje: string;
 }

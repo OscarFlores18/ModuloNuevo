@@ -1,4 +1,4 @@
-import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, ElementRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { RecorridoService } from './recorrido.service';
 
 interface Caja {
@@ -24,13 +24,19 @@ const MARGEN = 8;
   template: `
     @if (recorrido.actual(); as a) {
       @let paso = a.pasos[a.indice];
-      <div class="cf-recorrido-fondo" (click)="recorrido.terminar()" aria-hidden="true"></div>
+      <div class="cf-recorrido-fondo" [class.cf-recorrido-fondo-oscuro]="!foco()" (click)="recorrido.terminar()" aria-hidden="true"></div>
       @if (foco(); as f) {
         <div class="cf-recorrido-foco" [style.top.px]="f.top" [style.left.px]="f.left" [style.width.px]="f.width" [style.height.px]="f.height"></div>
       }
-      <div class="cf-recorrido-globo" role="dialog" aria-modal="true" [attr.aria-label]="paso.titulo" [style.top.px]="globo().top" [style.left.px]="globo().left">
+      <div #globoEl class="cf-recorrido-globo" role="dialog" aria-modal="true" [attr.aria-label]="paso.titulo" [style.top.px]="globo().top" [style.left.px]="globo().left">
+        <span class="cf-recorrido-cuenta">Paso {{ a.indice + 1 }} de {{ a.pasos.length }}</span>
         <h3>{{ paso.titulo }}</h3>
         <p>{{ paso.texto }}</p>
+        @if (paso.puntos?.length) {
+          <ul class="cf-recorrido-lista">
+            @for (punto of paso.puntos; track $index) { <li>{{ punto }}</li> }
+          </ul>
+        }
         <div class="cf-recorrido-pie">
           <span class="cf-recorrido-puntos" [attr.aria-label]="'Paso ' + (a.indice + 1) + ' de ' + a.pasos.length">
             @for (p of a.pasos; track $index) { <span [class.activo]="$index === a.indice"></span> }
@@ -52,6 +58,7 @@ export class Recorrido {
   protected readonly foco = signal<Caja | null>(null);
   protected readonly globo = signal<{ top: number; left: number }>({ top: 0, left: 0 });
   private cuadro = 0;
+  private readonly globoEl = viewChild<ElementRef<HTMLElement>>('globoEl');
 
   constructor() {
     // Cada paso nuevo: se lleva el elemento a la vista y se mide.
@@ -65,7 +72,8 @@ export class Recorrido {
         const el = this.recorrido.elemento(a.pasos[a.indice]);
         if (el) this.llevarALaVista(el);
         this.medir();
-        // El scroll suave tarda: se vuelve a medir cuando termina.
+        // El globo nuevo ya tiene su alto real y el scroll suave terminó: se vuelve a medir.
+        setTimeout(() => this.medir(), 60);
         setTimeout(() => this.medir(), 350);
       });
     });
@@ -108,10 +116,13 @@ export class Recorrido {
       const el = this.recorrido.elemento(a.pasos[a.indice]);
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const ancho = Math.min(340, vw - 24);
+      const ancho = Math.min(380, vw - 24);
+      // El alto real del globo (los textos largos lo agrandan).
+      const alto = Math.min(this.globoEl()?.nativeElement.offsetHeight || 190, vh - 16);
       if (!el) {
+        // Sin nada que señalar (la presentación): en el medio de la pantalla.
         this.foco.set(null);
-        this.globo.set({ top: vh / 2 - 90, left: (vw - ancho) / 2 });
+        this.globo.set({ top: Math.max(8, (vh - alto) / 2), left: (vw - ancho) / 2 });
         return;
       }
       const r = el.getBoundingClientRect();
@@ -123,7 +134,6 @@ export class Recorrido {
       };
       this.foco.set(caja);
       // El globo, debajo si entra; si no, arriba; si tampoco, dentro de la pantalla.
-      const alto = 190;
       const abajo = caja.top + caja.height + 10;
       const arriba = caja.top - alto - 10;
       const enColumna = Math.min(Math.max(caja.left, 12), vw - ancho - 12);

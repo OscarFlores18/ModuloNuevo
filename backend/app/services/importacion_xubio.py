@@ -184,8 +184,9 @@ def _correr(
 
     def trabajar() -> None:
         try:
-            # A la vista: la persona ve lo que hace el bot.
-            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True) as sesion:
+            # La ventana se abre solo si la persona tiene que apretar «Importar»;
+            # si el bot importa solo, corre oculto como los controles.
+            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=None if importar else True) as sesion:
                 sesion.cambiar_empresa(cliente)
                 if importar:
                     salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))

@@ -79,3 +79,11 @@ def _gemini_sin_memoria_de_opciones(monkeypatch):
     from backend.app.extraccion import gemini
 
     monkeypatch.setattr(gemini, "_sin_presupuesto_cero", set())
+
+
+@pytest.fixture(autouse=True)
+def _reintentos_sin_espera(monkeypatch):
+    """El reintento del control espera unos segundos entre vueltas: en los tests, no."""
+    from backend.app.core import config
+
+    monkeypatch.setattr(config, "REINTENTO_ESPERA_S", 0)

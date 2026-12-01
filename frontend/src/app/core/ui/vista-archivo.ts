@@ -79,7 +79,7 @@ export interface VistaDeArchivo {
                 <span class="va-fx" aria-hidden="true">fx</span>
                 <span class="va-valor" [title]="valorElegido()">{{ valorElegido() }}</span>
               </div>
-              <div class="va-tabla" tabindex="0" [attr.aria-label]="'Hoja ' + h.nombre">
+              <div class="va-tabla" tabindex="0" [attr.aria-label]="'Hoja ' + h.nombre" (scroll)="alBajar($event)">
                 <table>
                   <thead>
                     <tr>
@@ -90,7 +90,7 @@ export interface VistaDeArchivo {
                     </tr>
                   </thead>
                   <tbody>
-                    @for (f of h.filas; track $index; let i = $index) {
+                    @for (f of dibujadas(); track $index; let i = $index) {
                       <tr [class.fila-sel]="celda()?.f === i">
                         <td class="va-n">{{ i + 1 }}</td>
                         @for (c of f; track $index; let j = $index) {
@@ -113,7 +113,7 @@ export interface VistaDeArchivo {
             </div>
             @if (actual(); as h) {
               <span class="va-cuenta">
-                {{ h.total_filas }} {{ h.total_filas === 1 ? 'fila' : 'filas' }}{{ h.cortado ? ' · se muestran las primeras ' + h.filas.length + ': descargalo para ver todo' : '' }}
+                {{ h.total_filas }} {{ h.total_filas === 1 ? 'fila' : 'filas' }}{{ h.cortado ? ' · se muestran las primeras ' + h.filas.length + ': descargalo para ver el resto' : '' }}
               </span>
             }
           </div>
@@ -132,6 +132,9 @@ export class VistaArchivo {
 
   protected readonly hoja = signal(0);
   protected readonly actual = computed(() => this.vista()?.hojas[this.hoja()] ?? null);
+  /** Filas ya dibujadas: se agregan de a tandas al bajar, así un Excel largo no traba. */
+  private readonly hasta = signal(TANDA);
+  protected readonly dibujadas = computed(() => this.actual()?.filas.slice(0, this.hasta()) ?? []);
   /** Celda elegida (fila y columna desde 0), como el cuadro verde de Excel. */
   protected readonly celda = signal<{ f: number; c: number } | null>(null);
   protected readonly letras = computed(() => {
@@ -159,12 +162,23 @@ export class VistaArchivo {
       this.vista();
       this.hoja.set(0);
       this.celda.set(null);
+      this.hasta.set(TANDA);
     });
   }
 
   protected elegirHoja(indice: number): void {
     this.hoja.set(indice);
     this.celda.set(null);
+    this.hasta.set(TANDA);
+  }
+
+  /** Cerca del final de lo dibujado, se suma otra tanda de filas. */
+  protected alBajar(evento: Event): void {
+    const caja = evento.target as HTMLElement;
+    const total = this.actual()?.filas.length ?? 0;
+    if (this.hasta() < total && caja.scrollTop + caja.clientHeight > caja.scrollHeight - 400) {
+      this.hasta.update((n) => Math.min(total, n + TANDA));
+    }
   }
 
   /** Importes, cantidades y fechas van a la derecha, como los alinea Excel. */
@@ -180,6 +194,8 @@ export class VistaArchivo {
     if (evento.target === this.dialogo().nativeElement) this.cerrar();
   }
 }
+
+const TANDA = 300;
 
 /** 0 → A, 25 → Z, 26 → AA… */
 export function letraDeColumna(indice: number): string {

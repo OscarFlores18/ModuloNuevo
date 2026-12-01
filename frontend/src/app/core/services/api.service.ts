@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion } from '../models';
+import { AccionPausa, Ajustes, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
 import type { VistaDeArchivo } from '../ui/vista-archivo';
 
@@ -142,6 +142,19 @@ export class ApiService {
     return firstValueFrom(
       this.http.post<ResultadoCargaXubio>(`${this.url}/convertir-aux/xubio`, { cliente, operacion, zip, original: !!original, nombre: original?.nombre ?? null }).pipe(errorLegible('No se pudo subir a Xubio.')),
     );
+  }
+
+  // Actualización de la app (GitHub Releases)
+  actualizacion(): Promise<InfoActualizacion> {
+    return firstValueFrom(this.http.get<InfoActualizacion>(`${this.url}/actualizacion`));
+  }
+  instalarActualizacion(): Promise<EstadoActualizacion> {
+    return firstValueFrom(
+      this.http.post<EstadoActualizacion>(`${this.url}/actualizacion/instalar`, {}).pipe(errorLegible('No se pudo actualizar.')),
+    );
+  }
+  estadoActualizacion(): Promise<EstadoActualizacion> {
+    return firstValueFrom(this.http.get<EstadoActualizacion>(`${this.url}/actualizacion/estado`));
   }
 
   // Ajustes

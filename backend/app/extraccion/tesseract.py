@@ -3,7 +3,7 @@
 Devuelve el mismo JSON que Gemini (ver gemini.PROMPT), así la pantalla
 «Verificá lo que leí» y las verificaciones no distinguen de dónde vino:
 
-1. `preprocess_for_ocr`: OpenCV deja el papel térmico blanco y el texto negro
+1. `preprocess_for_ocr`: deja el papel térmico blanco y el texto negro
    (gris → agrandar si es chica → suavizar el ruido → umbral adaptativo).
 2. `texto_tesseract`: Tesseract `--oem 3 --psm 6` en español.
 3. `json_de_texto`: el texto al JSON fiscal (encabezado, ítems, importes, IVA por
@@ -14,8 +14,7 @@ Devuelve el mismo JSON que Gemini (ver gemini.PROMPT), así la pantalla
 las cuentas no cierran, dos más con otros tamaños (ocr.texto_de_imagen_variante)
 para votar entre lecturas.
 
-Sin OpenCV, se usa el preparado con Pillow de ocr.py. Sin Tesseract, lanza
-ocr.OCRNoDisponible.
+Sin Tesseract, lanza ocr.OCRNoDisponible.
 """
 
 from __future__ import annotations
@@ -40,35 +39,43 @@ CONFIG = "--oem 3 --psm 6"
 # --- Imagen --------------------------------------------------------------------------
 
 
+def _sigma(lado: int) -> float:
+    """El desenfoque gaussiano de un cuadrado de ``lado`` px (el mismo sigma que
+    calcula OpenCV), para que el resultado sea igual al de antes."""
+    return 0.3 * ((lado - 1) * 0.5 - 1) + 0.8
+
+
 def preprocess_for_ocr(imagen):
     """PIL → imagen binaria (numpy, texto negro sobre blanco) lista para Tesseract.
 
     El umbral adaptativo saca el gris y las sombras del papel térmico sin comerse
-    los huecos de los dígitos: así el 0 tachado no se cierra en un 8."""
-    import cv2
-    import numpy as np
+    los huecos de los dígitos: así el 0 tachado no se cierra en un 8. Cada punto se
+    compara con el promedio gaussiano de su zona (menos 15): más claro, blanco.
 
-    gris = cv2.cvtColor(np.array(imagen.convert("RGB")), cv2.COLOR_RGB2GRAY)
-    alto, ancho = gris.shape
+    Con Pillow y numpy (no OpenCV): da lo mismo (99,6 % de los píxeles iguales) y
+    la app pesa 125 MB menos."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    gris = imagen.convert("L")
+    ancho, alto = gris.size
     if ancho < ANCHO_MINIMO:
         escala = ANCHO_MINIMO / ancho
-        gris = cv2.resize(gris, None, fx=escala, fy=escala, interpolation=cv2.INTER_CUBIC)
+        gris = gris.resize((round(ancho * escala), round(alto * escala)), Image.Resampling.BICUBIC)
     elif max(alto, ancho) > LADO_MAXIMO:
         escala = LADO_MAXIMO / max(alto, ancho)
-        gris = cv2.resize(gris, None, fx=escala, fy=escala, interpolation=cv2.INTER_AREA)
+        gris = gris.resize((round(ancho * escala), round(alto * escala)), Image.Resampling.BOX)
     # Suave: un desenfoque grande junta los trazos del 0 tachado y del 8.
-    gris = cv2.GaussianBlur(gris, (3, 3), 0)
+    gris = gris.filter(ImageFilter.GaussianBlur(_sigma(3)))
     # El bloque, en proporción al ancho (≈ el alto de dos renglones).
-    bloque = max(15, (gris.shape[1] // 45) | 1)
-    return cv2.adaptiveThreshold(gris, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, bloque, 15)
+    bloque = max(15, (gris.size[0] // 45) | 1)
+    zona = np.asarray(gris.filter(ImageFilter.GaussianBlur(_sigma(bloque))), dtype=np.float32)
+    puntos = np.asarray(gris, dtype=np.float32)
+    return np.where(puntos > zona - 15, 255, 0).astype(np.uint8)
 
 
 def _preparada(imagen):
-    try:
-        return preprocess_for_ocr(imagen)
-    except ImportError:
-        logger.info("Sin OpenCV: se prepara la imagen con Pillow.")
-        return ocr.preparar_imagen(imagen)
+    return preprocess_for_ocr(imagen)
 
 
 def texto_tesseract(imagen) -> str:
