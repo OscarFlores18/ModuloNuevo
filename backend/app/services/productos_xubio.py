@@ -1,43 +1,32 @@
-"""Los productos/servicios de Xubio de cada empresa, para el Conversor.
+"""Los productos/servicios, proveedores y percepciones de Xubio de cada empresa,
+para el Conversor y la revisión previa del .xls.
 
-Xubio tiene una lista para Compras y otra para Ventas, distinta en cada empresa.
-El bot las trae (sin abrir ningún comprobante: las pide al mismo selector que usa
-el formulario) y quedan guardadas en ``data/xubio_productos.json`` para no abrir
-Xubio cada vez.
+El bot los trae (sin abrir ningún comprobante: los pide al mismo selector que usa
+el formulario) y quedan en el maestro del cliente, por su CUIT
+(services/maestros_xubio.py → data/xubio_maestros.json), para no abrir Xubio cada vez.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 from datetime import datetime
-from pathlib import Path
 
-from ..core import config
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from . import ejecuciones as ejecuciones_srv
 from .credenciales import ServicioCredenciales
 from .importacion_xubio import ErrorImportacion
+from .maestros_xubio import XubioMaestrosService, como_listas, desde_bot
 
 logger = logging.getLogger(__name__)
 _bloqueo = threading.Lock()
+maestros = XubioMaestrosService()
 
 
-def _ruta() -> Path:
-    return Path(config.DATA_DIR) / "xubio_productos.json"
-
-
-def _todo() -> dict:
-    try:
-        return json.loads(_ruta().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def guardados(cliente: str) -> dict:
-    """Lo último traído de Xubio para el cliente: {Compras, Ventas, actualizado} o vacío."""
-    return _todo().get(cliente) or {"Compras": [], "Ventas": [], "actualizado": None}
+def guardados(cliente: str, clientes: ClientesRepository) -> dict:
+    """Lo último traído de Xubio para el cliente: {Compras, Ventas, Proveedores,
+    Percepciones, actualizado} (las listas que no se trajeron, vacías)."""
+    return como_listas(maestros.del_cliente(cliente, clientes))
 
 
 def traer(
@@ -46,11 +35,13 @@ def traer(
     credenciales: CredencialesXubioRepository,
     log=logger.info,
 ) -> dict:
-    """Abre Xubio (oculto), entra a la empresa del cliente y trae las dos listas."""
+    """Abre Xubio (oculto), entra a la empresa del cliente y trae sus maestros."""
     from ..bots.xubio import SesionXubio
 
     if cliente not in clientes.listar_publico():
         raise ErrorImportacion(f"«{cliente}» no está en Clientes.", 404)
+    if not (cuit := maestros.cuit_del_cliente(cliente, clientes)):
+        raise ErrorImportacion(f"«{cliente}» no tiene CUIT en Clientes: cargalo para guardar sus datos de Xubio.", 422)
     if ejecuciones_srv.activa() is not None:
         raise ErrorImportacion("Hay un control en curso: esperá a que termine para usar Xubio.", 409)
     cred = ServicioCredenciales(clientes, credenciales).xubio()
@@ -60,6 +51,13 @@ def traer(
         with SesionXubio(cred.usuario, cred.clave, log=log, visible=False) as sesion:
             sesion.cambiar_empresa(cliente)
             datos = {op: sesion.productos(op) for op in ("Compras", "Ventas")}
+            # Para la revisión previa del .xls; si fallan, quedan vacías (no frenan los productos).
+            for clave, traer_lista in (("Proveedores", sesion.proveedores), ("Percepciones", sesion.percepciones)):
+                try:
+                    datos[clave] = traer_lista()
+                except Exception as exc:
+                    log(f"No se pudo traer {clave.lower()} de Xubio: {exc}")
+                    datos[clave] = []
     except ErrorImportacion:
         raise
     except Exception as exc:
@@ -67,8 +65,9 @@ def traer(
     finally:
         _bloqueo.release()
     datos["actualizado"] = datetime.now().isoformat(timespec="seconds")
-    todo = _todo()
-    todo[cliente] = datos
-    _ruta().parent.mkdir(parents=True, exist_ok=True)
-    _ruta().write_text(json.dumps(todo, ensure_ascii=False, indent=1), encoding="utf-8")
-    return datos
+    nuevo = desde_bot(cliente, datos)
+    # Si Xubio no devolvió proveedores o percepciones, quedan los que ya había (no se borran).
+    anterior = maestros.obtener(cuit)
+    nuevo.proveedores = nuevo.proveedores or anterior.proveedores
+    nuevo.percepciones = nuevo.percepciones or anterior.percepciones
+    return como_listas(maestros.guardar(cuit, nuevo))

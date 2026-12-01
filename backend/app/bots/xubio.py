@@ -523,6 +523,56 @@ def productos_de_xubio(page: Page, operacion: str) -> list[dict]:
     return leer_productos(respuesta.text())
 
 
+# Proveedores y percepciones: el mismo selector, con otro diccionario. SIN CONFIRMAR
+# contra Xubio (los alias de productos se vieron el 2026-11-27; estos no): se prueban
+# en orden y, si ninguno contesta, la lista queda vacía y la revisión avisa que no se
+# pudo revisar, en vez de dar los nombres por buenos.
+_ALIAS_PROVEEDORES = ("PROVEEDOR",)
+_ALIAS_PERCEPCIONES = ("PERCEPCIONCOMPRA", "PERCEPCION", "IMPUESTOPERCEPCION")
+
+
+def _filas_selector(page: Page, widget: str, alias: str) -> list[list[str]]:
+    from urllib.parse import unquote
+
+    url = _SELECTOR_PRODUCTOS.replace("widgetID=Producto", f"widgetID={widget}").format(alias=alias)
+    respuesta = page.request.post(url, data="<root><userDataValues/></root>",
+                                  headers={"Content-Type": "text/xml; charset=UTF-8"}, timeout=30000)
+    if not respuesta.ok:
+        return []
+    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", respuesta.text(), re.S)
+    return [[unquote(p).strip() for p in fila.split(",")] for fila in (m.group(1).split(";") if m else []) if fila]
+
+
+def leer_proveedores(filas: list[list[str]]) -> list[dict]:
+    """[id, nombre, …, CUIT, …] → [{"nombre", "cuit"}]: el CUIT es el campo de 11 dígitos."""
+    salida, vistos = [], set()
+    for partes in filas:
+        if len(partes) < 2 or not partes[1]:
+            continue
+        cuit = next((re.sub(r"\D", "", p) for p in partes[2:] if len(re.sub(r"\D", "", p)) == 11), "")
+        if (partes[1], cuit) not in vistos:
+            vistos.add((partes[1], cuit))
+            salida.append({"nombre": partes[1], "cuit": cuit})
+    return salida
+
+
+def proveedores_de_xubio(page: Page, log: Callable[[str], None] = print) -> list[dict]:
+    for alias in _ALIAS_PROVEEDORES:
+        if proveedores := leer_proveedores(_filas_selector(page, "Proveedor", alias)):
+            return proveedores
+    log("      [AVISO]: Xubio no devolvió la lista de proveedores.")
+    return []
+
+
+def percepciones_de_xubio(page: Page, log: Callable[[str], None] = print) -> list[dict]:
+    for alias in _ALIAS_PERCEPCIONES:
+        filas = _filas_selector(page, "Percepcion", alias)
+        if nombres := list(dict.fromkeys(p[1] for p in filas if len(p) > 1 and p[1])):
+            return [{"nombre": n} for n in nombres]
+    log("      [AVISO]: Xubio no devolvió la lista de percepciones.")
+    return []
+
+
 class SesionXubio:
     """Una sesión de Chrome ya logueada en Xubio.
 
@@ -622,6 +672,18 @@ class SesionXubio:
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
         return productos_de_xubio(self._page, operacion)
+
+    def proveedores(self) -> list[dict]:
+        """En la empresa activa: los proveedores con su CUIT (vacío si Xubio no los devolvió)."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return proveedores_de_xubio(self._page, log=self.log)
+
+    def percepciones(self) -> list[dict]:
+        """En la empresa activa: las percepciones e impuestos de compras (vacío si no las devolvió)."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return percepciones_de_xubio(self._page, log=self.log)
 
     def preparar_importacion_excel(self, operacion: str, ruta_xls: str) -> dict:
         """En la empresa activa: abre «Importar > Desde Excel» y carga el .xls, sin importar."""

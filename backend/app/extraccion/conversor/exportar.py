@@ -18,7 +18,9 @@ from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tip
 from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
 from .datos import ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, Hoja, Item, Lectura, TOTALES
-from .normalizar import _alicuota_de, _cantidad, _fmt_alicuota, agrupar_items, totales_efectivos
+from .normalizar import _alicuota_de, _cantidad, _fmt_alicuota, agrupar_items, grupo_tributo, totales_efectivos
+from .tipos_xubio import DESPACHO, NOTA_CREDITO, SIN_IVA_SI_NO_DISCRIMINA, tipo_xubio
+from .percepciones import IMPUESTOS_INTERNOS, es_iibb, es_internos, provincia, resolver_tributo_xubio
 from .validar import verificar
 
 logger = logging.getLogger(__name__)
@@ -69,12 +71,13 @@ COLUMNAS_COMPRAS = [
     "COTIZACION", "FECHAFISCAL", "OBSERVACIONES", "PRODUCTOSERVICIOPERCEPCION", "CENTRODECOSTO",
     "PRODUCTOOBSERVACION", "CANTIDAD", "PRECIO", "IMPORTE", "IVA", "EXENOGRAV",
 ]
-# Nombre de cada impuesto en Xubio. «Impuestos Internos» es el del modelo; los otros
-# tienen que coincidir con los que tiene el estudio en Xubio.
+# Nombre de cada impuesto en Xubio. Las percepciones de IIBB no van fijas: salen de la
+# provincia (ver percepciones.py); el total suelto de «percepcion_iibb» es el de Bs. As.
+OTROS_TRIBUTOS = "Otros Tributos"
 TRIBUTOS_COMPRAS = (
-    ("impuestos_internos", "Impuestos Internos"),
-    ("percepcion_iibb", "Percepción IIBB Buenos Aires"),
-    ("otros_tributos", "Otros Tributos"),
+    ("impuestos_internos", IMPUESTOS_INTERNOS),
+    ("percepcion_iibb", "Ingresos Brutos Buenos Aires (Percepción)"),
+    ("otros_tributos", OTROS_TRIBUTOS),
 )
 # Tique Factura A / B / C (081, 082, 111): en compras, Xubio los importa como tipo 5.
 TIQUES_FACTURA = {81, 82, 111}
@@ -92,14 +95,50 @@ def _tipo_xubio(tipo: str) -> int | str:
     return codigo
 
 
+# Código de ARCA -> letra del comprobante (la que va adelante en NUMERO).
+LETRAS_ARCA = {
+    **dict.fromkeys((1, 2, 3, 4, 5, 39, 60, 63, 81), "A"),
+    **dict.fromkeys((6, 7, 8, 9, 10, 40, 61, 64, 82), "B"),
+    **dict.fromkeys((11, 12, 13, 15, 16, 111), "C"),
+    **dict.fromkeys((19, 20, 21), "E"),
+    **dict.fromkeys((51, 52, 53, 54), "M"),
+}
+PUNTO_DE_VENTA_DEFECTO = "00001"
+
+
+def _codigo_arca(tipo: str) -> int | None:
+    m = re.match(r"\s*(\d+)", tipo or "")
+    return int(m.group(1)) if m else None
+
+
+def letra_del_tipo(tipo: str) -> str:
+    """La letra del comprobante: la del código de ARCA y, si no hay código, la del texto."""
+    if (codigo := _codigo_arca(tipo)) in LETRAS_ARCA:
+        return LETRAS_ARCA[codigo]
+    m = re.search(r"\b([ABCEM])\s*$", tipo or "")
+    return m.group(1) if m else ""
+
+
+def partes_numero(numero: str) -> tuple[str, str] | None:
+    """«00001-00000001» (o «A-00001-00000001») -> («00001», «00000001»)."""
+    m = re.fullmatch(r"\s*(?:[A-Z]\s*-\s*)?(\d{1,5})\s*-\s*(\d{1,8})\s*", numero or "")
+    return (m.group(1).zfill(5), m.group(2).zfill(8)) if m else None
+
+
 def _numero_xubio(lectura: Lectura) -> str:
-    """«00001-00000001» con la letra del tipo -> «A-00001-00000001»."""
+    """«00001-00000001» con la letra del tipo -> «A-00001-00000001». Un punto de venta
+    en cero sale como 00001: Xubio no acepta 00000 (la revisión previa lo avisa)."""
     numero = lectura.encabezado.get("numero", "")
-    m = re.search(r"\b([ABCEM])\s*$", lectura.encabezado.get("tipo", ""))
-    pv, _, nro = numero.partition("-")
-    if not (pv.isdigit() and nro.isdigit()):
+    if tipo_xubio(lectura) == DESPACHO:
+        return numero.strip()
+    partes = partes_numero(numero)
+    if not partes:
         return numero
-    return f"{m.group(1) + '-' if m else ''}{pv.zfill(5)}-{nro.zfill(8)}"
+    pv, nro = partes
+    if int(pv) == 0:
+        pv = PUNTO_DE_VENTA_DEFECTO
+    letra = letra_del_tipo(lectura.encabezado.get("tipo", ""))
+    return f"{letra + '-' if letra else ''}{pv}-{nro}"
 
 
 def _fecha_xubio(texto: str):
@@ -126,13 +165,41 @@ def _precio_neto(cantidad: float | None, importe: float | None, observacion: str
     return 1, importe, f"{_cantidad(cant)}x {observacion or ''}".strip()
 
 
-def filas_compras(lectura: Lectura, extras: Extras | None = None) -> list[list]:
-    """Cabecera, detalle (o el detalle agrupado) y una fila por cada impuesto o percepción."""
+def discrimina_iva(lectura: Lectura) -> bool:
+    """¿Va el IVA en pesos? No en una Factura C (monotributo), ni en un tique, extracto
+    bancario o recibo que no discrimina IVA: ahí la columna IVA va vacía."""
+    if letra_del_tipo(lectura.encabezado.get("tipo", "")) == "C":
+        return False
+    if tipo_xubio(lectura) in SIN_IVA_SI_NO_DISCRIMINA:
+        t = totales_efectivos(lectura)
+        return bool(t.get("iva") or any(x.importe for x in lectura.iva_alicuotas))
+    return True
+
+
+def _iva_en_pesos(detalle: list[list], iva_total: float | None) -> None:
+    """La columna IVA (índice 6) en pesos: importe x alícuota, nunca el porcentaje. Si la
+    suma difiere del IVA del comprobante solo por redondeo, el ajuste va a la fila más grande."""
+    montos = [round(f[5] * f[6] / 100, 2) if f[5] and f[6] else None for f in detalle]
+    calculado = round(sum(m or 0 for m in montos), 2)
+    diferencia = round((iva_total or 0) - calculado, 2)
+    if iva_total and diferencia and abs(diferencia) <= max(0.05, 0.01 * len(detalle)):
+        mayor = max((i for i, m in enumerate(montos) if m), key=lambda i: montos[i], default=None)
+        if mayor is not None:
+            montos[mayor] = round(montos[mayor] + diferencia, 2)
+    for f, m in zip(detalle, montos):
+        f[6] = m
+
+
+def filas_compras(lectura: Lectura, extras: Extras | None = None, proveedor: str = "",
+                  conceptos: list[str] | None = None) -> list[list]:
+    """Cabecera, detalle (o el detalle agrupado) y una fila por cada impuesto o percepción.
+    `proveedor`: el nombre tal cual está en Xubio (cruzado por CUIT), si se conoce.
+    `conceptos`: las percepciones e impuestos que el cliente tiene en Xubio."""
     extras = extras or Extras()
     e, t = lectura.encabezado, totales_efectivos(lectura)
     fecha = _fecha_xubio(e.get("fecha", ""))
     vence = _fecha_xubio(extras.vencimiento or e.get("vencimiento", "")) or fecha
-    filas = [[1, e.get("emisor", ""), _tipo_compra(e.get("tipo", "")), _numero_xubio(lectura), fecha, vence,
+    filas = [[1, proveedor or e.get("emisor", ""), tipo_xubio(lectura), _numero_xubio(lectura), fecha, vence,
               "pesos argentinos", "", fecha, Path(lectura.archivo).stem[:200]] + [None] * 8]
     detalle = []  # (producto, centro, observación, cantidad, precio, importe, alícuota)
     if extras.agrupar.strip() and lectura.items:
@@ -148,16 +215,76 @@ def filas_compras(lectura: Lectura, extras: Extras | None = None) -> list[list]:
     elif t.get("neto_gravado"):
         neto = t["neto_gravado"]
         detalle = [(extras.agrupar.strip() or "Según factura", None, None, 1, neto, neto, _alicuota_de(neto, t.get("iva") or 0.0))]
-    # Lo exento y no gravado va en la primera fila del detalle.
-    exento = round((t.get("no_gravado") or 0) + (t.get("exento") or 0), 2) or None
-    for n, (prod, centro, obs, cant, precio, importe, alicuota) in enumerate(detalle):
-        filas.append([1] + [None] * 9 + [prod, centro, obs, cant, precio, importe, alicuota, exento if n == 0 else None])
-    internos_items = round(sum(i.impuestos_internos or 0 for i in lectura.items), 2)
-    for campo, nombre in TRIBUTOS_COMPRAS:
-        valor = t.get(campo) or (internos_items if campo == "impuestos_internos" else None)
-        if valor:
-            filas.append([1] + [None] * 9 + [nombre, None, None, 1, None, valor, None, None])
+    # IVA: el monto en pesos. Factura C (sin IVA discriminado): la columna va vacía.
+    detalle = [list(d) for d in detalle]
+    if discrimina_iva(lectura):
+        _iva_en_pesos(detalle, t.get("iva"))
+    else:
+        for d in detalle:
+            d[6] = None
+    # Lo exento y no gravado va en EXENOGRAV de la primera fila del detalle, menos lo que
+    # ya figura en el detalle como renglón sin IVA, para no contarlo dos veces.
+    en_detalle = sum(d[5] or 0 for d in detalle if not d[6]) if discrimina_iva(lectura) else 0
+    exento = round((t.get("no_gravado") or 0) + (t.get("exento") or 0) - en_detalle, 2)
+    exento = exento if exento >= 0.01 else None
+    for n, (prod, centro, obs, cant, precio, importe, iva) in enumerate(detalle):
+        filas.append([1] + [None] * 9 + [prod, centro, obs, cant, precio, importe, iva, exento if n == 0 else None])
+    # Percepciones e impuestos: una fila cada uno con el mismo NUMERODECONTROL, CANTIDAD 1,
+    # el nombre del tributo en PRODUCTOSERVICIOPERCEPCION y el monto en IMPORTE; PRECIO,
+    # IVA y EXENOGRAV vacíos.
+    for nombre, valor in tributos_compras(lectura, conceptos):
+        filas.append([1] + [None] * 9 + [nombre, None, None, 1, None, valor, None, None])
     return filas
+
+
+def _texto_de_la_percepcion(lectura: Lectura) -> str:
+    """Sin renglones de tributos: el renglón del texto que habla de la percepción de IIBB
+    (para sacar la provincia)."""
+    for linea in (lectura.texto or "").splitlines():
+        if es_iibb(linea) and provincia(linea) and "perc" in linea.lower():
+            return linea
+    return ""
+
+
+def tributos_xubio(lectura: Lectura, catalogo: list[str] | None = None) -> list[tuple[str, float]]:
+    """(PRODUCTOSERVICIOPERCEPCION, IMPORTE): una fila por cada renglón de tributos, con
+    el concepto **tal cual** está elegido en la pantalla (sin volver a transformarlo).
+    Sin renglones, una por cada total, con el nombre del catálogo del cliente."""
+    t = totales_efectivos(lectura)
+    filas: list[tuple[str, float]] = []
+    if lectura.tributos:
+        filas = [(x.descripcion, round(x.importe, 2)) for x in lectura.tributos if x.importe]
+    else:
+        texto_iibb = _texto_de_la_percepcion(lectura) or "Percepción IIBB"
+        for nombre, valor in (
+            (resolver_tributo_xubio(IMPUESTOS_INTERNOS, catalogo), t.get("impuestos_internos")),
+            (resolver_tributo_xubio(texto_iibb, catalogo), t.get("percepcion_iibb")),
+            # Sin renglón no se sabe qué es: va como «Otros Tributos» y la revisión pide elegirlo.
+            (OTROS_TRIBUTOS, t.get("otros_tributos")),
+        ):
+            if valor:
+                filas.append((nombre, valor))
+    if not any(es_internos(n) for n, _ in filas):
+        if internos := round(sum(i.impuestos_internos or 0 for i in lectura.items), 2):
+            filas.append((resolver_tributo_xubio(IMPUESTOS_INTERNOS, catalogo), internos))
+    return filas
+
+
+def internos_son_el_no_gravado(lectura: Lectura, tributos: list[tuple[str, float]]) -> bool:
+    """Combustibles: los «Conceptos no gravados» son los impuestos internos del pie (Imp.
+    Diox. Carb. + Imp. Comb. Líq.). Si dan lo mismo, es una sola plata: va una vez."""
+    internos = sum(v for n, v in tributos if es_internos(n))
+    no_gravado = totales_efectivos(lectura).get("no_gravado") or 0
+    return bool(internos and no_gravado and abs(no_gravado - internos) <= 0.05)
+
+
+def tributos_compras(lectura: Lectura, conceptos: list[str] | None = None) -> list[tuple[str, float]]:
+    """Las filas de tributos de compras: si los impuestos internos son los conceptos no
+    gravados, quedan solo en EXENOGRAV (no también como fila de Impuestos Internos)."""
+    tributos = tributos_xubio(lectura, conceptos)
+    if internos_son_el_no_gravado(lectura, tributos):
+        tributos = [(n, v) for n, v in tributos if not es_internos(n)]
+    return tributos
 
 
 def filas_importacion(lectura: Lectura, operacion: str, extras: Extras | None = None) -> list[list]:
@@ -166,7 +293,7 @@ def filas_importacion(lectura: Lectura, operacion: str, extras: Extras | None = 
     lado = "emisor" if operacion == "Compras" else "receptor"
     fecha = _fecha_xubio(e.get("fecha", ""))
     cabecera = [
-        1, e.get(lado, ""), _tipo_xubio(e.get("tipo", "")), _numero_xubio(lectura), fecha,
+        1, e.get(lado, ""), tipo_xubio(lectura), _numero_xubio(lectura), fecha,
         _fecha_xubio(extras.vencimiento or e.get("vencimiento", "")) or fecha,
         "", "Pesos Argentinos", "", Path(lectura.archivo).stem[:200],
     ] + [None] * 8
@@ -190,7 +317,7 @@ def filas_importacion(lectura: Lectura, operacion: str, extras: Extras | None = 
     return filas
 
 
-def _hoja_impuestos(lectura: Lectura) -> list[list]:
+def _hoja_impuestos(lectura: Lectura, conceptos: list[str] | None = None) -> list[list]:
     """Ventas: el modelo no trae columnas para impuestos internos ni percepciones; van en
     otra hoja (la importación lee la primera) para cargarlos en «Percepciones e Impuestos».
     Con los totales efectivos: si los tributos vinieron renglón por renglón, salen de ahí."""
@@ -199,10 +326,10 @@ def _hoja_impuestos(lectura: Lectura) -> list[list]:
     filas: list[list] = [["Impuestos internos", n, desc, v] for n, desc, v in internos]
     if t.get("impuestos_internos") and not internos:
         filas.append(["Impuestos internos", None, "Total de la factura", t["impuestos_internos"]])
-    if t.get("percepcion_iibb"):
-        filas.append(["Percepción IIBB Bs. As.", None, None, t["percepcion_iibb"]])
-    if t.get("otros_tributos"):
-        filas.append(["Otros tributos", None, None, t["otros_tributos"]])
+    # Percepciones y otros tributos, con el concepto elegido en la pantalla.
+    for nombre, valor in tributos_xubio(lectura, conceptos):
+        if not es_internos(nombre):
+            filas.append([nombre, None, None, valor])
     return [["CONCEPTO", "ITEM", "DETALLE", "IMPORTE"], *filas] if filas else []
 
 
@@ -240,7 +367,7 @@ def en_positivo(lectura: Lectura) -> Lectura:
     """Las notas de crédito van a Xubio con los importes en positivo y su tipo (NC A/B/C):
     Xubio les da vuelta el signo. Las facturas quedan como están (un renglón de
     bonificación en negativo es válido)."""
-    if "credito" not in norm(lectura.encabezado.get("tipo", "")):
+    if tipo_xubio(lectura) != NOTA_CREDITO:
         return lectura
     copia = lectura.model_copy(deep=True)
     copia.totales = {k: abs(v) if isinstance(v, (int, float)) else v for k, v in copia.totales.items()}
@@ -255,23 +382,28 @@ def en_positivo(lectura: Lectura) -> Lectura:
     return copia
 
 
-def excel_importacion(lectura: Lectura, operacion: str, extras: Extras | None = None) -> bytes:
+def excel_importacion(lectura: Lectura, operacion: str, extras: Extras | None = None, proveedor: str = "",
+                      conceptos: list[str] | None = None) -> bytes:
     """El .xls con el modelo de importación de Xubio (Compras: «Hoja1»; Ventas: «Sheet0»)."""
     lectura = en_positivo(lectura)
     if operacion == "Compras":
-        # En compras los impuestos internos y las percepciones van como filas del comprobante.
-        return _xls([("Hoja1", [COLUMNAS_COMPRAS, *filas_compras(lectura, extras)], {4, 5, 8}, {14, 15, 17})])
+        # En compras los impuestos internos y las percepciones van como filas del
+        # comprobante. Se rellena el archivo de Xubio (rechaza uno armado de cero).
+        from .plantilla_xls import PLANTILLA_COMPRAS, rellenar
+
+        return rellenar(PLANTILLA_COMPRAS, [COLUMNAS_COMPRAS, *filas_compras(lectura, extras, proveedor, conceptos)], {4, 5, 8})
     hojas = [("Sheet0", [COLUMNAS_IMPORTACION, *filas_importacion(lectura, operacion, extras)], {4, 5}, {14, 15, 16})]
-    if impuestos := _hoja_impuestos(lectura):
+    if impuestos := _hoja_impuestos(lectura, conceptos):
         hojas.append(("Impuestos y percepciones", impuestos, set(), {3}))
     return _xls(hojas)
 
 
-def generar(lectura: Lectura, operacion: str | None = None, extras: Extras | None = None) -> bytes:
+def generar(lectura: Lectura, operacion: str | None = None, extras: Extras | None = None, proveedor: str = "",
+            conceptos: list[str] | None = None) -> bytes:
     """Una factura con el estudio elegido sale con el modelo de importación de Xubio; lo
     demás (planillas, o sin compra/venta) se transcribe como antes."""
     if lectura.tipo == "comprobante" and operacion in ("Compras", "Ventas"):
-        return excel_importacion(lectura, operacion, extras)
+        return excel_importacion(lectura, operacion, extras, proveedor, conceptos)
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter

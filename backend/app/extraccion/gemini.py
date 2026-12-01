@@ -77,6 +77,7 @@ Leé la imagen y devolvé SOLO un JSON válido con esta forma, sin texto antes n
   "encabezado": {
     "emisor_razon_social": "string",
     "emisor_cuit": "11 dígitos sin guiones",
+    "emisor_actividad": "la actividad del emisor tal como figura impresa (código y/o descripción)" o null,
     "receptor_razon_social": "string" o null,
     "receptor_cuit": "11 dígitos (o DNI) sin guiones" o null,
     "tipo_comprobante": "código ARCA - nombre, p. ej. '81 - Tique Factura A'",
@@ -96,7 +97,7 @@ Leé la imagen y devolvé SOLO un JSON válido con esta forma, sin texto antes n
     "otros_tributos": 0.00,
     "total": 0.00
   },
-  "items": [ {"codigo": "string" o null, "descripcion": "string", "cantidad": 0.00, "precio_unitario": 0.00, "alicuota_iva": 21.0, "importe": 0.00, "impuestos_internos": 0.00 o null, "producto": "categoría"} ],
+  "items": [ {"codigo": "string" o null, "descripcion": "string", "cantidad": 0.00, "precio_unitario": 0.00, "alicuota_iva": 21.0, "importe": 0.00, "impuestos_internos": 0.00 o null} ],
   "validaciones": {
     "cuit_emisor_valido": true,
     "cuit_receptor_valido": true,
@@ -121,7 +122,7 @@ Reglas:
 8. Importes como números JSON con punto decimal (1234.5), sin $ ni separador de miles. En Argentina «1.234,50» es 1234.5.
 9. Si un dato no está o no se lee, usá null. No inventes nada.
 10. Impuestos internos y percepción de IIBB de Buenos Aires: además de ir en "desglose_tributos", poné su total en "impuestos_internos" y "percepcion_iibb" (ARBA) de "importes"; en cada ítem, "impuestos_internos" si figura. "otros_tributos" sigue siendo la suma de todo "desglose_tributos".
-11. "producto" de cada ítem: la categoría que mejor le queda, una de estas: Mercaderías, Servicios, Honorarios, Combustible, Refrigerio (comidas y bebidas, p. ej. un restaurante), Gastos de limpieza, Alquiler.
+11. "emisor_actividad": solo si el comprobante imprime la actividad del emisor (p. ej. «Actividad: 474010 - Venta al por menor de…»). No la deduzcas de los ítems: si no figura, null.
 12. "descripcion" de cada ítem tal como figura pero sin errores de lectura (p. ej. «AGUA MINERAL SMART WATER 591ML»).
 """
 

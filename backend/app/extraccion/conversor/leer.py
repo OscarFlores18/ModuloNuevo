@@ -19,7 +19,8 @@ from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
 from ..texto_pdf import paginas_del_original, texto_de_pagina
 from .datos import Hoja, IMAGENES, Lectura, MAX_FILAS, MAX_PAGINAS, PLANILLAS, TOTALES
-from .normalizar import MOTORES, Modo, _aplicar_qr, _celda, _desde_json, _desde_texto, completar_desglose, completar_tributos, corregir_descripciones, corregir_importes_items, limpiar_nombres, sugerir_productos
+from .normalizar import MOTORES, Modo, _aplicar_qr, _celda, _desde_json, _desde_texto, completar_desglose, completar_tributos, normalizar_tributos, corregir_descripciones, corregir_importes_items, limpiar_nombres, sugerir_productos
+from .rubro import completar_rubro
 from .validar import _cierra_bien, verificar
 
 logger = logging.getLogger(__name__)
@@ -265,10 +266,22 @@ def leer(nombre: str, contenido: bytes, motor: str | None = None) -> Lectura:
             corregir_descripciones(lectura.items)
             corregir_importes_items(lectura.items, lectura.totales)
         limpiar_nombres(lectura)
-        sugerir_productos(lectura.items)
+        # El rubro antes que los productos: es el producto/servicio de cada ítem.
+        completar_rubro(lectura)
+        sugerir_productos(lectura.items, lectura.encabezado.get("rubro", ""))
     completar_desglose(lectura)
     if lectura.tipo == "comprobante" and de_imagen:
         completar_tributos(lectura)
+    if lectura.tipo == "comprobante":
+        # Las percepciones de IIBB con su concepto de Xubio, antes de mostrarlas o exportarlas.
+        normalizar_tributos(lectura)
+        # El tipo de Xubio (las 9 opciones; «Factura» si no se reconoce). Una nota de
+        # crédito, con todo en positivo también en pantalla.
+        from .exportar import en_positivo
+        from .tipos_xubio import tipo_xubio
+
+        lectura.encabezado["tipo_xubio"] = tipo_xubio(lectura)
+        lectura = en_positivo(lectura)
     lectura.verificaciones = verificar(lectura)
     if not de_imagen:
         # Un PDF con texto trae los datos tal cual: solo se avisa si la cuenta no cierra
