@@ -94,7 +94,10 @@ $argumentos = @(
     # Lo que usan los diálogos «Guardar como» del backend.
     '--hidden-import', 'tkinter.filedialog',
     # El .xls con el modelo de importación de Xubio (se importa adentro de una función).
-    '--hidden-import', 'xlwt'
+    '--hidden-import', 'xlwt',
+    # OpenCV pesa 125 MB y la app no lo usa (las fotos se preparan con Pillow);
+    # solo lo pide PaddleOCR, que no va en la app.
+    '--exclude-module', 'cv2'
 )
 # Lectura de PDF (pypdfium2 trae su propia DLL de PDFium).
 $argumentos += @('--collect-all', 'pypdfium2', '--collect-all', 'pypdfium2_raw')

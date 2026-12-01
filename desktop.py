@@ -151,6 +151,62 @@ def _descargado(ruta: str) -> str | None:
     return ruta if ruta in _DESCARGADOS and os.path.isfile(ruta) else None
 
 
+# Notificación de Windows (la de abajo a la derecha). Sale con el nombre y el ícono
+# de la app usando su identificador del menú Inicio: en una app instalada es la
+# ruta del .exe; en desarrollo, el de PowerShell.
+_AUMID_POWERSHELL = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+_SCRIPT_NOTIFICACION = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__XML__'))
+$doc = New-Object Windows.Data.Xml.Dom.XmlDocument
+$doc.LoadXml($xml)
+$toast = New-Object Windows.UI.Notifications.ToastNotification $doc
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('__AUMID__').Show($toast)
+"""
+
+
+def _xml_notificacion(titulo: str, texto: str) -> str:
+    from xml.sax.saxutils import escape
+
+    return (
+        "<toast><visual><binding template=\"ToastGeneric\">"
+        f"<text>{escape(titulo)}</text><text>{escape(texto)}</text>"
+        "</binding></visual></toast>"
+    )
+
+
+def _script_notificacion(titulo: str, texto: str, aumid: str) -> str:
+    import base64
+
+    xml = base64.b64encode(_xml_notificacion(titulo, texto).encode("utf-8")).decode("ascii")
+    return _SCRIPT_NOTIFICACION.replace("__XML__", xml).replace("__AUMID__", aumid.replace("'", "''"))
+
+
+def _notificar_windows(titulo: str, texto: str) -> bool:
+    """Muestra la notificación sin abrir ninguna ventana (PowerShell oculto)."""
+    if os.name != "nt":
+        return False
+    import base64
+    import subprocess
+
+    aumid = sys.executable if getattr(sys, "frozen", False) else _AUMID_POWERSHELL
+    codificado = base64.b64encode(_script_notificacion(titulo, texto, aumid).encode("utf-16-le")).decode("ascii")
+    try:
+        subprocess.Popen(  # noqa: S603,S607 - PowerShell del sistema, script propio
+            ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", codificado],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return True
+
+
 class _ApiVentana:
     """Lo que la página puede pedirle a la ventana (``window.pywebview.api``)."""
 
@@ -172,9 +228,10 @@ class _ApiVentana:
         subprocess.Popen(["explorer", f"/select,{archivo}"])  # noqa: S603,S607
         return True
 
-    def avisar(self, titulo: str = "") -> bool:
-        """Terminó un control: si la ventana no está al frente, el ícono de la
-        barra de tareas parpadea hasta que se la abre (FlashWindowEx)."""
+    def avisar(self, titulo: str = "", texto: str = "") -> bool:
+        """Terminó un control: si la ventana no está al frente, sale una notificación
+        de Windows con el resumen y el ícono de la barra de tareas parpadea hasta que
+        se la abre (FlashWindowEx)."""
         if os.name != "nt":
             return False
         import ctypes
@@ -184,6 +241,7 @@ class _ApiVentana:
         hwnd = user32.FindWindowW(None, TITULO)
         if not hwnd or user32.GetForegroundWindow() == hwnd:
             return False
+        _notificar_windows(titulo or TITULO, texto)
 
         class FLASHWINFO(ctypes.Structure):
             _fields_ = [

@@ -57,5 +57,17 @@ Type: filesandordirs; Name: "{app}\_internal"
 Name: "{autoprograms}\{#Nombre}"; Filename: "{app}\{#Exe}"
 Name: "{autodesktop}\{#Nombre}"; Filename: "{app}\{#Exe}"; HotKey: ctrl+alt+f; Tasks: escritorio
 
+[INI]
+; Cada instalación (y cada reinstalación) deja su fecha y hora: la app muestra la
+; ayuda del «?» una sola vez por instalación (ver backend/app/version.py).
+Filename: "{app}\instalacion.ini"; Section: "Instalacion"; Key: "Momento"; String: "{code:MomentoInstalacion}"
+
+[Code]
+function MomentoInstalacion(Param: String): String;
+begin
+  Result := GetDateTimeString('yyyymmddhhnnss', #0, #0);
+end;
+
 [Run]
-Filename: "{app}\{#Exe}"; Description: "Abrir {#Nombre}"; Flags: nowait postinstall skipifsilent
+; Sin «skipifsilent»: al actualizar desde la app (instalación silenciosa) se vuelve a abrir sola.
+Filename: "{app}\{#Exe}"; Description: "Abrir {#Nombre}"; Flags: nowait postinstall

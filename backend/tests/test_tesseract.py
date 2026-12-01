@@ -48,7 +48,6 @@ def sin_entorno(monkeypatch):
 
 def test_preprocesado_da_blanco_y_negro_y_agranda_las_chicas():
     np = pytest.importorskip("numpy")
-    pytest.importorskip("cv2")
     binaria = tesseract.preprocess_for_ocr(_captura())
     assert binaria.shape[1] >= tesseract.ANCHO_MINIMO  # 900 px → agrandada
     assert set(np.unique(binaria)) <= {0, 255}
@@ -57,7 +56,6 @@ def test_preprocesado_da_blanco_y_negro_y_agranda_las_chicas():
 
 
 def test_preprocesado_limpia_la_sombra_del_papel():
-    pytest.importorskip("cv2")
     binaria = tesseract.preprocess_for_ocr(_foto())
     # Un degradé sin texto: el umbral adaptativo lo deja blanco.
     assert (binaria == 255).mean() > 0.95
@@ -241,7 +239,7 @@ def test_sin_clave_de_gemini_lee_el_ocr_local(sin_entorno):
 
 
 def test_paddle_preparado_en_gris_con_contraste():
-    pytest.importorskip("cv2")
+    pytest.importorskip("cv2")  # solo PaddleOCR (que no va en la app) usa OpenCV
     preparada = paddle.preparar(_foto())
     assert preparada.shape == (600, 900, 3)
     assert (preparada[..., 0] == preparada[..., 1]).all()  # gris, en 3 canales para PaddleOCR
