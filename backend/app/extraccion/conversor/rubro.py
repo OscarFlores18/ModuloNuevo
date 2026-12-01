@@ -82,10 +82,14 @@ def _preguntar(prompt: str) -> str:
     from google import genai
     from google.genai import errors, types
 
-    cliente = genai.Client(
-        api_key=gemini.clave(),
-        http_options=types.HttpOptions(timeout=ESPERA_S * 1000, retry_options=types.HttpRetryOptions(attempts=1)),
-    )
+    try:
+        cliente = genai.Client(
+            api_key=gemini.clave(),
+            http_options=types.HttpOptions(timeout=ESPERA_S * 1000, retry_options=types.HttpRetryOptions(attempts=1)),
+        )
+    except Exception as exc:  # noqa: BLE001 - el rubro es ayuda: nunca frena la lectura
+        logger.info("Rubro: no se pudo preparar Gemini: %s", exc)
+        return ""
     for m in gemini._con_cupo(list(dict.fromkeys([gemini.RAPIDO, gemini.modelo(), *gemini.RESPALDOS]))):
         try:
             respuesta = cliente.models.generate_content(
