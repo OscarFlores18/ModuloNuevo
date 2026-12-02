@@ -34,7 +34,7 @@ import { VisorImagen } from './visor-imagen';
     <dialog #dlg class="va" [attr.aria-label]="'El archivo original: ' + nombre()" (close)="alCerrar()" (click)="fuera($event)">
       <div class="va-barra">
         @if (foto(); as f) {
-          <button type="button" (click)="f.alejar()" [disabled]="f.zoom() <= f.zoomMin" aria-label="Alejar" title="Alejar (−)">−</button>
+          <button type="button" (click)="f.alejar()" [disabled]="f.zoom() <= f.zoomMin()" aria-label="Alejar" title="Alejar (−)">−</button>
           <span class="pct" aria-live="polite">{{ f.porcentaje() }}</span>
           <button type="button" (click)="f.acercar()" [disabled]="f.zoom() >= f.zoomMax" aria-label="Acercar" title="Acercar (+)">+</button>
           <button type="button" (click)="f.restablecer()" title="La foto entera a la vista (0)">Ajustar</button>
