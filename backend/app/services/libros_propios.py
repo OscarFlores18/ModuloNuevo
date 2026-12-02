@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..auditor.cruce_fo import columnas_libro_propio, fila_de_titulos_libro_propio
+from ..auditor import libro_iva_flexible
 from ..core import config
 
 EXTENSIONES = (".xlsx", ".xls", ".csv")
@@ -85,7 +85,7 @@ def periodo_de_nombre(nombre: str) -> dict:
 
 
 def guardar(nombre: str, contenido: bytes) -> dict:
-    """Valida que sea el Libro IVA del sistema del cliente y lo guarda.
+    """Lee el Libro IVA del sistema del cliente (ver auditor.libro_iva_flexible) y lo guarda.
     Devuelve ``{"id", "nombre", "filas"}`` y, si el nombre lo dice, ``operacion``,
     ``desde`` y ``hasta`` (ver `periodo_de_nombre`)."""
     nombre = Path(nombre or "libro.xlsx").name
@@ -101,24 +101,20 @@ def guardar(nombre: str, contenido: bytes) -> dict:
         raise
     except Exception as exc:
         raise LibroPropioInvalido(f"No se pudo abrir «{nombre}»: ¿es el Excel del Libro IVA?") from exc
-    fila = fila_de_titulos_libro_propio(crudo)
-    if fila is None:
-        raise LibroPropioInvalido(
-            f"«{nombre}» no parece el Libro IVA del sistema del cliente: tiene que tener las "
-            "columnas «Nro comprobante», «Importe Neto», «Iva 21»… como lo exporta el sistema."
-        )
-    tabla = crudo.iloc[fila + 1:].copy()
-    tabla.columns = crudo.iloc[fila].tolist()
+    # Cualquier sistema (o editado a mano): se deduce qué es cada columna y se guarda
+    # ya normalizado, con los títulos que el control vuelve a leer igual.
     try:
-        columnas_libro_propio(tabla, nombre)
-    except Exception as exc:
-        raise LibroPropioInvalido(getattr(exc, "mensaje", str(exc))) from exc
-    filas = int(tabla.dropna(how="all").shape[0])
+        leido = libro_iva_flexible.leer(crudo, nombre)
+    except libro_iva_flexible.LibroIlegible as exc:
+        raise LibroPropioInvalido(exc.mensaje) from exc
 
     ident = uuid.uuid4().hex[:16]
-    crudo.iloc[fila:].to_excel(_carpeta() / f"{ident}.xlsx", header=False, index=False)
+    leido.para_guardar().to_excel(_carpeta() / f"{ident}.xlsx", index=False)
     (_carpeta() / f"{ident}.nombre").write_text(nombre, encoding="utf-8")
-    return {"id": ident, "nombre": nombre, "filas": filas, **periodo_de_nombre(nombre)}
+    salida = {"id": ident, "nombre": nombre, "filas": len(leido.tabla), **periodo_de_nombre(nombre)}
+    if leido.avisos:
+        salida["avisos"] = leido.avisos
+    return salida
 
 
 def ruta(ident: str) -> Path | None:

@@ -40,6 +40,12 @@ export function tipoXubio(l: LecturaExcel | null | undefined): string {
   return (TIPOS_XUBIO as readonly string[]).includes(t) ? t : 'Factura';
 }
 
+/** Es una nota de crédito (por el tipo de Xubio o, si no se eligió, por el tipo leído). */
+export function esNotaCredito(l: LecturaExcel | null | undefined): boolean {
+  if (!l) return false;
+  return l.encabezado['tipo_xubio'] ? tipoXubio(l) === 'Nota de Crédito' : /cr[eé]dito/i.test(l.encabezado['tipo'] ?? '');
+}
+
 /** Nota de crédito: todos los importes en positivo (Xubio invierte el movimiento por el TIPO). */
 export function enPositivo(l: LecturaExcel): LecturaExcel {
   const abs = (v: number | null | undefined) => (typeof v === 'number' ? Math.abs(v) : v);

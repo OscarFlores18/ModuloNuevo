@@ -15,7 +15,7 @@ import {
   cuitConGuiones, detectarEmpresa, empresaDeTrabajo, empresaPorDefecto, recordarEmpresaDeTrabajo, itemVacio, nivelDe, sinCae, sinDuda, sumaItems, usarSugerencia,
   alicuotaLibre, conDesglose, conTotal, conTributos, conceptosTributo, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
   aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
-  TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, tipoXubio,
+  TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, esNotaCredito, tipoXubio,
 } from './logica';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
@@ -563,11 +563,11 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar percepción o tributo</button></td></tr>
                         </tbody>
                         <tfoot>
-                          <tr class="cf-suma"><th scope="row">Suma de los importes</th><td></td><td class="num">{{ texto(cuadre().suma) }}</td><td></td></tr>
+                          <tr class="cf-suma"><th scope="row">Suma de los importes</th><td></td><td class="num">{{ texto(conSigno(cuadre().suma)) }}</td><td></td></tr>
                           <tr class="cf-total">
                             <th scope="row"><label for="cf-total">Total de la factura</label></th>
                             <td></td>
-                            <td><input id="cf-total" class="cf-in num" inputmode="decimal" [class]="nivel('total')" [attr.title]="explicar('total', estadoCampo('total', l.totales['total']))" [value]="texto(l.totales['total'])" (change)="cambiarTotal('total', $any($event.target).value)" /></td>
+                            <td><input id="cf-total" class="cf-in num" inputmode="decimal" [class]="nivel('total')" [attr.title]="explicar('total', estadoCampo('total', l.totales['total']))" [value]="texto(conSigno(l.totales['total']))" (change)="cambiarTotal('total', $any($event.target).value)" /></td>
                             <td></td>
                           </tr>
                           <tr class="cf-cuadre">
@@ -830,6 +830,12 @@ export class PasarAExcel implements OnDestroy {
     const estado: NivelVerificacion = diferencia === null ? 'aviso' : diferencia <= 0.05 ? 'ok' : 'error';
     return { partes, suma, diferencia, estado };
   });
+  /** Nota de crédito: los importes se guardan en positivo (Xubio invierte el movimiento por el tipo). */
+  protected readonly esNotaCredito = computed(() => esNotaCredito(this.actual()));
+  /** En pantalla, el total de una nota de crédito va en negativo (lo exportado no cambia). */
+  protected conSigno(n: number | null | undefined): number | null | undefined {
+    return typeof n === 'number' && this.esNotaCredito() ? -Math.abs(n) : n;
+  }
   /** Lo que se ve en el resumen: qué comprobante es, de quién a quién y el total. */
   protected readonly resumen = computed(() => {
     const e = this.actual()?.encabezado ?? {};
@@ -839,7 +845,7 @@ export class PasarAExcel implements OnDestroy {
       cabecera: cabecera || 'Comprobante',
       emisor: e['emisor'] || 'Emisor sin leer',
       receptor: e['receptor'] || (e['receptor_cuit'] ? cuitConGuiones(e['receptor_cuit']) : 'Consumidor final'),
-      total: total === null || total === undefined ? '—' : '$ ' + aTexto(total),
+      total: total === null || total === undefined ? '—' : '$ ' + aTexto(this.conSigno(total)),
     };
   });
   /** Lo que se autorrellenó (para revisar) y lo que no se leyó bien (para completar a mano). */
@@ -1565,7 +1571,10 @@ export class PasarAExcel implements OnDestroy {
 
   protected cambiarTotal(campo: string, valor: string): void {
     const l = this.actual();
-    if (l) this.reemplazar(conTotal(l, campo, aNumero(valor)));
+    if (!l) return;
+    const n = aNumero(valor);
+    // En una nota de crédito el total se ve en negativo pero se guarda en positivo.
+    this.reemplazar(conTotal(l, campo, typeof n === 'number' && this.esNotaCredito() ? Math.abs(n) : n));
   }
 
   protected cambiarItem(i: number, campo: keyof ItemLeido, valor: string): void {
