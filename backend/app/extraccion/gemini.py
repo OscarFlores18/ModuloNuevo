@@ -126,7 +126,7 @@ Leé la imagen y devolvé SOLO un JSON válido con esta forma, sin texto antes n
     "no_gravado": 0.00,
     "exento": 0.00,
     "desglose_iva": [ {"alicuota": 21.0, "base_imponible": 0.00, "importe_iva": 0.00} ],
-    "desglose_tributos": [ {"codigo": "07", "descripcion": "Percepción IIBB Bs As", "base_imponible": 0.00, "importe": 0.00} ],
+    "desglose_tributos": [ {"codigo": "07", "descripcion": "Percepción IIBB Bs As", "base_imponible": 0.00, "alicuota": 0.00, "importe": 0.00} ],
     "impuestos_internos": 0.00,
     "percepcion_iibb": 0.00,
     "otros_tributos": 0.00,
@@ -153,7 +153,7 @@ Reglas:
 4. IVA por alícuota: no agrupes el IVA en un solo número. Cada alícuota presente (21, 10.5, 27, 5, 2.5) va en "desglose_iva" con su base imponible y su importe de IVA. Si el comprobante no discrimina IVA (Factura B/C, tique a consumidor final), "desglose_iva" va vacío.
 5. Cuadratura: verificá que los ítems sumen el neto gravado y que neto gravado + no gravado + exento + suma de IVA + otros tributos = total (tolerancia ±0.05). Si algo no cierra, volvé a mirar los dígitos dudosos; si sigue sin cerrar, dejá lo que leíste y explicalo en "advertencias".
 6. "tipo": "comprobante" si es una factura, tique, nota, remito o recibo; "tabla" si es una planilla o un listado. Para "tabla" completá "filas" (la primera, los títulos) y dejá encabezado, importes e items vacíos; para "comprobante", "filas" va vacío.
-7. Otros tributos: cada percepción o impuesto que no es IVA (impuestos internos, percepción de IIBB, percepción de IVA, tasas municipales…) va en "desglose_tributos" con su código si figura (p. ej. «07 - PERCEPCION IIBB BS AS» → codigo "07"), la descripción, la base imponible y el importe. "otros_tributos" es la suma de esos importes (o el «Importe total otros tributos» del comprobante). Si no hay, la lista va vacía. La leyenda «Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)» repite importes: no la cuentes como tributo.
+7. Otros tributos: cada percepción o impuesto que no es IVA (impuestos internos, percepción de IIBB, percepción de IVA, tasas municipales…) va en "desglose_tributos" con su código si figura (p. ej. «07 - PERCEPCION IIBB BS AS» → codigo "07"), la descripción, la base imponible, la alícuota (el porcentaje) y el importe. Si la base no figura, poné null en "base_imponible" (no la inventes) y la alícuota si figura. "otros_tributos" es la suma de esos importes (o el «Importe total otros tributos» del comprobante). Si no hay, la lista va vacía. La leyenda «Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)» repite importes: no la cuentes como tributo.
 8. Importes como números JSON con punto decimal (1234.5), sin $ ni separador de miles. En Argentina «1.234,50» es 1234.5.
 9. Si un dato no está o no se lee, usá null. No inventes nada.
 10. Impuestos internos y percepción de IIBB de Buenos Aires: además de ir en "desglose_tributos", poné su total en "impuestos_internos" y "percepcion_iibb" (ARBA) de "importes"; en cada ítem, "impuestos_internos" si figura. "otros_tributos" sigue siendo la suma de todo "desglose_tributos".

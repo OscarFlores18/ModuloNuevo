@@ -1,5 +1,6 @@
 import { Component, HostListener, OnDestroy, computed, effect, inject, signal } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
+import { RouterLink } from '@angular/router';
 import { descargarBlob } from '../../core/descargar';
 import { AlicuotaIva, ItemLeido, LecturaExcel, NivelVerificacion, TributoLeido, Verificacion, mensajeDeError } from '../../core/models';
 import { ApiService, ProductosXubio } from '../../core/services/api.service';
@@ -11,7 +12,7 @@ import { corta } from './verificaciones';
 import { ToastService } from '../../core/ui/toast';
 import {
   ACEPTA, ALICUOTAS_IVA, CAMPOS_ENCABEZADO, CAMPOS_TOTALES, EmpresaEstudio, FORMATOS_A_EXCEL, FacturaDelEstudio, Operacion, aNumero, aTexto, adaptar, contar,
-  cuitConGuiones, detectarEmpresa, empresaDeTrabajo, recordarEmpresaDeTrabajo, itemVacio, nivelDe, sinCae, sinDuda, sumaItems, usarSugerencia,
+  cuitConGuiones, detectarEmpresa, empresaDeTrabajo, empresaPorDefecto, recordarEmpresaDeTrabajo, itemVacio, nivelDe, sinCae, sinDuda, sumaItems, usarSugerencia,
   alicuotaLibre, conDesglose, conTotal, conTributos, conceptosTributo, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
   aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
   TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, tipoXubio,
@@ -64,7 +65,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
  */
 @Component({
   selector: 'app-a-excel',
-  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel, ClaveGemini],
+  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel, ClaveGemini, RouterLink],
   styles: `
     :host {
       /* Los colores de la app (styles.css): mismo texto, bordes y azul que las demás pantallas. */
@@ -390,7 +391,10 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   </select>
                 </label>
                 @if (estudio(); as f) {
-                  <p class="cf-estudio-frase" [class.aviso]="f.origen === 'manual' || f.origen === 'trabajo'">{{ fraseOperacion() }}</p>
+                  <p class="cf-estudio-frase" [class.aviso]="f.origen === 'manual' || f.origen === 'trabajo' || f.origen === 'defecto'">
+                    {{ fraseOperacion() }}
+                    @if ((f.origen === 'defecto' || f.origen === 'trabajo') && receptorSinAlta()) { <a routerLink="/clientes" class="cf-link">Ir a Clientes</a> }
+                  </p>
                   <button type="button" class="cf-link" (click)="f.ambigua ? invertir() : elegirOperacion(f.operacion === 'Compras' ? 'Ventas' : 'Compras')">Es {{ f.operacion === 'Compras' ? 'venta' : 'compra' }}</button>
                 } @else {
                   <p class="cf-estudio-frase aviso">{{ empresas().length ? 'Ninguna CUIT de la factura es de un cliente: elegí la empresa y te digo si es compra o venta.' : 'No se pudieron ver los clientes del estudio.' }}</p>
@@ -527,7 +531,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarAlicuota()" [disabled]="!puedeAgregarAlicuota()">+ Agregar alícuota</button></td></tr>
                         </tbody>
                         <tbody>
-                          <tr class="cf-grupo-t"><th scope="colgroup" colspan="4">Percepciones<span>también impuestos internos y tasas</span></th></tr>
+                          <tr class="cf-grupo-t"><th scope="colgroup" colspan="4">Percepciones y otros tributos<span>impuestos internos, tasas…</span></th></tr>
                           @for (t of l.tributos ?? []; track $index; let i = $index) {
                             @let estado = estadoCampo('tributo_' + i, t.importe);
                             <tr>
@@ -549,14 +553,14 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                                   </select>
                                 </div>
                               </th>
-                              <td><input class="cf-in num" inputmode="decimal" placeholder="Base" title="Base imponible: el monto sobre el que se calculó la percepción. Opcional: si la factura no la trae, dejala vacía." [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'la percepción ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
+                              <td><input class="cf-in num" inputmode="decimal" placeholder="Base" title="Base imponible: el monto sobre el que se calculó. Si la factura trae solo la alícuota, se calcula sola. Opcional." [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'la percepción ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
                               <td><input class="cf-in num" inputmode="decimal" [class]="estado === 'ok' ? '' : (estado ?? '')" [attr.aria-label]="'Importe de ' + (t.descripcion || 'el tributo ' + (i + 1))" [attr.title]="explicar('tributo_' + i, estado)" [value]="texto(t.importe)" (change)="cambiarTributo(i, 'importe', $any($event.target).value)" /></td>
                               <td><button type="button" class="cf-x" (click)="sacarTributo(i)" [attr.aria-label]="'Quitar ' + (t.descripcion || 'el tributo ' + (i + 1))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                             </tr>
                           } @empty {
-                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin percepciones.</div></td></tr>
+                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin percepciones ni otros tributos.</div></td></tr>
                           }
-                          <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar percepción</button></td></tr>
+                          <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar percepción o tributo</button></td></tr>
                         </tbody>
                         <tfoot>
                           <tr class="cf-suma"><th scope="row">Suma de los importes</th><td></td><td class="num">{{ texto(cuadre().suma) }}</td><td></td></tr>
@@ -1086,6 +1090,8 @@ export class PasarAExcel implements OnDestroy {
     const manual = this.elegido()[l.archivo];
     if (!manual) {
       if (detectada) return detectada;
+      const porDefecto = empresaPorDefecto(this.empresas());
+      if (porDefecto) return adaptar(l.encabezado, porDefecto.nombre, 'Compras', 'defecto');
       const trabajo = this.empresas().find((e) => e.nombre === empresaDeTrabajo());
       return trabajo ? adaptar(l.encabezado, trabajo.nombre, 'Compras', 'trabajo') : null;
     }
@@ -1106,9 +1112,25 @@ export class PasarAExcel implements OnDestroy {
     switch (f.origen) {
       case 'receptor': return `${f.empresa} recibió la factura: le compró a ${otro}.${f.ambigua ? ' El emisor también es cliente del estudio.' : ''}`;
       case 'emisor': return `${f.empresa} emitió la factura: le vendió a ${otro}.${f.ambigua ? ' El receptor también es cliente del estudio.' : ''}`;
-      case 'trabajo': return `La factura no nombra a ningún cliente: la tomé como compra de ${f.empresa}, la empresa con la que venís trabajando.`;
+      case 'defecto':
+      case 'trabajo': {
+        const cual = f.origen === 'defecto' ? 'la empresa por defecto' : 'la empresa con la que venís trabajando';
+        const falta = this.receptorSinAlta();
+        return falta
+          ? `${falta} no está entre los clientes del estudio: agregala en Clientes para que se elija sola. Mientras tanto la tomé como compra de ${f.empresa}, ${cual}.`
+          : `La factura no nombra a ningún cliente: la tomé como compra de ${f.empresa}, ${cual}.`;
+      }
       default: return this.avisoManual() || `${f.empresa}, elegida a mano.`;
     }
+  });
+
+  /** Quien recibió la factura («LOGYS SOLUTIONS SRL (CUIT 30-70986401-3)»), si la nombra y no es cliente del estudio. */
+  protected readonly receptorSinAlta = computed(() => {
+    const e = this.actual()?.encabezado;
+    const nombre = (e?.['receptor'] ?? '').trim();
+    const cuit = (e?.['receptor_cuit'] ?? '').replace(/\D/g, '');
+    if (!nombre && cuit.length !== 11) return '';
+    return nombre ? `«${nombre}»${cuit.length === 11 ? ` (CUIT ${cuitConGuiones(cuit)})` : ''}` : `La CUIT ${cuitConGuiones(cuit)}`;
   });
 
   /** Por qué lo elegido a mano no coincide con la factura. */
@@ -1639,7 +1661,7 @@ export class PasarAExcel implements OnDestroy {
   private tributosListos(): boolean {
     const malos = this.tributosInvalidos();
     if (!malos.length) return true;
-    this.toast.error('Hay tributos sin concepto de Xubio', `Elegí el concepto en Percepciones: ${malos.map((t) => t.descripcion || 'sin concepto').join(', ')}.`);
+    this.toast.error('Hay tributos sin concepto de Xubio', `Elegí el concepto en Percepciones y otros tributos: ${malos.map((t) => t.descripcion || 'sin concepto').join(', ')}.`);
     return false;
   }
 

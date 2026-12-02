@@ -167,13 +167,13 @@ def test_captura_que_cierra_no_usa_gemini(sin_entorno):
 def test_foto_va_a_gemini_con_plazo(sin_entorno):
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=True)
     l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(15.0)"] and l.metodo == "ia"
+    assert llamadas == ["gemini(40.0)"] and l.metodo == "ia"
 
 
 def test_si_gemini_tarda_lee_tesseract(sin_entorno):
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=False)
     l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(15.0)", "tesseract"]
+    assert llamadas == ["gemini(40.0)", "tesseract"]
     assert l.metodo == "ocr" and any("6 s" in a and "OCR local" in a for a in l.avisos)
 
 
@@ -278,7 +278,7 @@ def test_con_paddle_instalado_el_ocr_local_es_paddle(sin_entorno):
 
     sin_entorno.setattr(paddle, "extract_with_paddleocr", leer_paddle)
     l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(15.0)", "paddle"] and l.motor == "paddleocr_local"
+    assert llamadas == ["gemini(40.0)", "paddle"] and l.motor == "paddleocr_local"
 
 
 def test_paddle_pedido_sin_instalar_usa_tesseract(sin_entorno):

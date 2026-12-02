@@ -5,7 +5,7 @@ import pytest
 
 from backend.app.extraccion.conversor.datos import Item, Lectura, Tributo
 from backend.app.extraccion.conversor.exportar import _hoja_impuestos, filas_compras, tributos_compras, tributos_xubio
-from backend.app.extraccion.conversor.normalizar import grupo_tributo, normalizar_tributos
+from backend.app.extraccion.conversor.normalizar import _tributo, base_del_renglon, grupo_tributo, normalizar_tributos, tributos_de_texto
 from backend.app.extraccion.conversor.percepciones import (
     JURISDICCIONES, catalogo_cliente, opciones_tributo, provincia, resolver_percepcion_iibb, resolver_tributo_xubio,
 )
@@ -154,3 +154,27 @@ def test_endpoint_tributos(cliente_demo, monkeypatch):
     # Sin empresa: los estándar.
     r = cliente_demo.post("/api/a-excel/xubio/tributos", json={"descripciones": ["Bs As - 4% Part."]})
     assert r.json()["conceptos"] == ["Ingresos Brutos Buenos Aires (Percepción)"]
+
+
+@pytest.mark.parametrize("linea, base", [
+    ("Percepcion IIBB Bs As  68.174,00  3,00  2.045,22", 68174.0),  # base, alícuota e importe
+    ("Per./Ret. de Ingresos Brutos  Bs As  3,00  2.045,22", 68174.0),  # factura de ARCA: solo la alícuota
+    ("Percepción IIBB 3% 2.045,22", 68174.0),
+    ("07 - PERCEPCION IIBB BS AS 83974.76 6717.98", 83974.76),
+    ("Percep. IIBB: 2.045,22", None),  # sin base ni alícuota: no se inventa
+])
+def test_base_imponible_de_la_percepcion(linea, base):
+    importe = float(linea.split()[-1].replace(".", "").replace(",", ".")) if "," in linea.split()[-1] else float(linea.split()[-1])
+    assert base_del_renglon(linea, importe) == base
+
+
+def test_la_base_llega_al_renglon_y_la_descripcion_queda_limpia():
+    filas = tributos_de_texto(["Percepcion IIBB Bs As 3,00 2.045,22", "Percepción IVA RG 3337 300,00"])
+    assert [(t.descripcion, t.base) for t in filas] == [("Percepcion IIBB Bs As", 68174.0), ("Percepción IVA RG 3337", None)]
+
+
+def test_base_de_gemini_cero_o_con_la_alicuota_en_su_lugar():
+    assert _tributo({"descripcion": "Perc IIBB", "base_imponible": 0, "alicuota": 3, "importe": 2045.22}).base == 68174.0
+    lectura = Lectura(archivo="f.jpg", tributos=[Tributo(descripcion="Perc IIBB", base=3.0, importe=2045.22), Tributo(descripcion="Tasa", base=0, importe=10.0)])
+    normalizar_tributos(lectura)
+    assert [t.base for t in lectura.tributos] == [68174.0, None]

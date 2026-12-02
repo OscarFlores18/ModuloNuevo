@@ -131,13 +131,40 @@ def tributos_de_texto(lineas: list[str]) -> list[Tributo]:
         # La descripción: el rótulo sin el importe, el «$» ni el porcentaje del final.
         desc = re.sub(r"\s*[:$]?\s*\$?\s*-?[\d.,]+\s*$", "", linea).strip()
         desc = re.sub(r"\s*\d{1,2}(?:[.,]\d{1,2})?\s*%\s*$", "", desc).strip(" :$")
-        leidos.append(Tributo(descripcion=re.sub(r"\s{2,}", " ", desc)[:120], importe=v))
+        # La base y la alícuota del renglón (con decimales o «%»: «RG 3337» queda).
+        desc = re.sub(r"(?:\s+-?\$?\s*\d[\d.,]*[.,]\d{2}\s*%?|\s+\d{1,3}(?:[.,]\d+)?\s*%)+$", "", desc).strip(" :$")
+        leidos.append(Tributo(descripcion=re.sub(r"\s{2,}", " ", desc)[:120], base=base_del_renglon(linea, v), importe=v))
     for t in list(leidos):
         otros = [x for x in leidos if x is not t]
         if len(otros) >= 2 and any(abs(t.importe - sum(x.importe for x in combo)) <= TOLERANCIA
                                    for k in range(2, len(otros) + 1) for combo in itertools.combinations(otros, k)):
             leidos.remove(t)
     return leidos
+
+
+_PORCENTAJE = re.compile(r"(\d{1,3}(?:[.,]\d{1,4})?)\s*%")
+
+
+def _base_por_alicuota(importe_: float, alicuota: float | None) -> float | None:
+    """La base que da ese importe con esa alícuota (si la alícuota es creíble)."""
+    return round(importe_ * 100 / alicuota, 2) if alicuota and 0 < alicuota <= 100 else None
+
+
+def base_del_renglon(linea: str, importe_: float) -> float | None:
+    """La base imponible de un renglón de percepción: «Perc. IIBB  68.174,00  3,00
+    2.045,22» → 68.174,00. Si el renglón trae solo la alícuota (la factura de ARCA:
+    «Alíc. %» e importe), la base que da ese importe con esa alícuota."""
+    numeros = [m.group(0) for m in _NUMERO.finditer(_PORCENTAJE.sub(" ", linea))]
+    con_decimales = [importe(t) for t in numeros if re.search(r"[.,]\d{2}$", t)]
+    otros = [x for x in con_decimales[:-1] if x and x > 0]  # el último es el importe
+    porcentajes = [importe(m.group(1)) for m in _PORCENTAJE.finditer(linea)]
+    alicuotas = [x for x in porcentajes if x] or [x for x in otros if x <= 100 and x < importe_]
+    bases = [x for x in otros if x > importe_]
+    tolerancia = max(0.05, importe_ * 0.005)
+    for b in bases:
+        if not alicuotas or any(abs(b * a / 100 - importe_) <= tolerancia for a in alicuotas):
+            return b
+    return _base_por_alicuota(importe_, alicuotas[-1]) if alicuotas and not bases else None
 
 
 def _totales(lineas: list[str]) -> dict[str, float | None]:
@@ -863,12 +890,11 @@ def _tributo(x: dict) -> Tributo:
     # «07 - PERCEPCION IIBB BS AS» todo junto en la descripción.
     if not codigo and (m := re.match(r"^(\d{1,3})\s*[-–]\s*(.+)$", descripcion)):
         codigo, descripcion = m.group(1), m.group(2).strip()
-    return Tributo(
-        codigo=codigo[:10],
-        descripcion=descripcion[:120],
-        base=_numero(_primero(x, "base_imponible", "base")),
-        importe=_numero(x.get("importe")),
-    )
+    monto = _numero(x.get("importe"))
+    base = _numero(_primero(x, "base_imponible", "base")) or None  # 0: no figuraba
+    if base is None and monto:
+        base = _base_por_alicuota(monto, _numero(x.get("alicuota")))
+    return Tributo(codigo=codigo[:10], descripcion=descripcion[:120], base=base, importe=monto)
 
 
 _ES_IMP_INTERNO = re.compile(r"\bimp(?:uestos?|\.)?\s*int(?:ernos?|\.)?\b")
@@ -926,6 +952,17 @@ def normalizar_tributos(lectura: Lectura, catalogo: list[str] | None = None) -> 
         if (concepto := resolver_tributo_xubio(x.descripcion, catalogo)) and concepto != x.descripcion:
             x.descripcion_original = x.descripcion_original or x.descripcion
             x.descripcion = concepto
+        _corregir_base(x)
+
+
+def _corregir_base(x: Tributo) -> None:
+    """Base 0 es que no figuraba. Una «base» menor que el importe y de hasta 100 es la
+    alícuota leída en su lugar (la factura de ARCA trae «Alíc. %», no la base): de ahí
+    sale la base."""
+    if not x.base:
+        x.base = None
+    elif x.importe and x.base < x.importe and x.base <= 100:
+        x.base = _base_por_alicuota(x.importe, x.base)
 
 
 def _tributos_sueltos_a_renglones(lectura: Lectura) -> None:
