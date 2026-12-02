@@ -15,6 +15,7 @@ from pathlib import Path
 import openpyxl
 
 from ..core.archivos_excel import guardar_excel
+from .cruce_fo import _clase_comprobante
 
 CAMPOS = ("letra", "tipo", "importe", "cuit")
 
@@ -30,15 +31,6 @@ class LibroIlegible(Exception):
 
 def _digitos(valor) -> str:
     return re.sub(r"\D", "", str(valor or ""))
-
-
-def _clase(tipo) -> str:
-    t = str(tipo or "").lower()
-    if "crédito" in t or "credito" in t:
-        return "NC"
-    if "débito" in t or "debito" in t:
-        return "ND"
-    return "FC"
 
 
 def _partes(comprobante) -> tuple[str, int, int] | None:
@@ -110,7 +102,7 @@ def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict])
         filas.append((r, _digitos(ws.cell(r, col["cuit"]).value), partes))
         tipo = str(ws.cell(r, col["tipo"]).value or "").strip()
         if tipo:
-            tipos_por_clase.setdefault(_clase(tipo), Counter())[tipo] += 1
+            tipos_por_clase.setdefault(_clase_comprobante(tipo), Counter())[tipo] += 1
 
     aplicados: list[dict] = []
     no_aplicados: list[dict] = []
@@ -146,7 +138,7 @@ def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict])
             antes = celda.value
             celda.value = re.sub(r"^\s*[A-Za-z]", letra, str(antes or ""), count=1)
         elif campo == "tipo":
-            clase = _clase(valor)
+            clase = _clase_comprobante(valor)
             usados = tipos_por_clase.get(clase)
             celda = ws.cell(r, col["tipo"])
             antes = celda.value

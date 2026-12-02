@@ -228,3 +228,66 @@ def test_periodo_y_operacion_salen_del_nombre_del_libro():
     assert periodo_de_nombre("Libro IVA COMPRAS-msf-202602.xlsx")["hasta"] == "28/02/2026"
     assert periodo_de_nombre("Libro IVA COMPRAS-msf-202611-al 05122026.xlsx")["hasta"] == "30/11/2026"
     assert periodo_de_nombre("libro.xlsx") == {}
+
+
+def test_libro_de_ventas_con_sus_titulos(entorno, tmp_path):
+    """Ventas sale del mismo sistema con otros títulos y con 10,5 y 27 en su lugar."""
+    client, _ = entorno
+    titulos_arca = [t.replace("Emisor", "#").replace("Receptor", "Emisor").replace("#", "Receptor") for t in TITULOS_ARCA]
+    arca = Workbook()
+    ws = arca.active
+    ws.append(["Mis Comprobantes Emitidos - CUIT 30709250538"])
+    ws.append(titulos_arca)
+    ws.append(_fila_arca("02/11/2026", "1 - Factura A", 17, 10, 30111111118, "CLIENTE UNO SA", 1000, 210, 1230))
+    ws.append(_fila_arca("03/11/2026", "3 - Nota de Crédito A", 17, 5, 30111111118, "CLIENTE UNO SA", 100, 21, 121))
+    ws.append(_fila_arca("04/11/2026", "201 - Factura de Crédito electrónica MiPyMEs (FCE) A", 22, 3, 30111111118, "CLIENTE UNO SA", 100, 21, 121))
+    ws.append(_fila_arca("04/11/2026", "6 - Factura B", 17, 7, 11222333, "PEREZ JUAN", 100, 21, 121))
+    ruta_arca = tmp_path / "arca.xlsx"
+    arca.save(ruta_arca)
+
+    libro = Workbook()
+    ws = libro.active
+    ws.append(["Fecha", "Tipo", "Nro. De comprobante", "Razon Social", None, "Cat", "CUIT", "Importe neto", "exento",
+               "Iva 21", "Iva 27", "Iva 10,5", "Perc", "perc", "Perc IIBB", "Otras perc", "Total"])
+    ws.append([datetime(2026, 11, 2), "FC", "A0017-00000010", "CLIENTE UNO SA", 1, "RI", "30-11111111-8",
+               1000, 0, 210, 0, 0, 0, 0, 20, 0, 1230])
+    ws.append([datetime(2026, 11, 3), "NC", "A0017-00000005", "CLIENTE UNO SA", 1, "RI", "30-11111111-8",
+               -100, 0, -21, 0, 0, 0, 0, 0, 0, -121])
+    ws.append([datetime(2026, 11, 4), "FC", "A0022-00000003", "CLIENTE UNO SA", 13, "RI", "30-11111111-8",
+               100, 0, 21, 0, 0, 0, 0, 0, 0, 121])
+    ws.append([datetime(2026, 11, 4), "FC", "B0017-00000007", "PEREZ JUAN", 0, "CF", "11-222333-0",
+               100, 0, 21, 0, 0, 0, 0, 0, 0, 121])
+    ws.append([datetime(2026, 11, 5), "FC", "A0017-00000011", "CLIENTE DOS SA", 1, "RI", "30-22222222-9",
+               1000, 0, 0, 0, 105, 1, 2, 30, 4, 1142])
+    ruta_libro = tmp_path / "Libro IVA ventas-msf-202611-al 02122026.xlsx"
+    libro.save(ruta_libro)
+
+    subido = client.post("/api/libros-propios", json={
+        "nombre": ruta_libro.name, "contenido": base64.b64encode(ruta_libro.read_bytes()).decode(),
+    })
+    assert subido.status_code in (200, 201), subido.text
+    datos = subido.json()
+    assert (datos["filas"], datos["operacion"], datos["desde"], datos["hasta"]) == (5, "Ventas", "01/11/2026", "30/11/2026")
+
+    from backend.app.services import libros_propios
+
+    salida = procesar_cruce(
+        "MATERIALES SAN FERNANDO S.A.", "Ventas", "01/11/2026", "30/11/2026", str(tmp_path),
+        ruta_arca_manual=str(ruta_arca), ruta_xubio_manual=str(libros_propios.ruta(datos["id"])), log=lambda m: None,
+    )
+    v = vista(Path(salida))
+    filas = _hoja(v, "Libro Iva")["filas"]
+    cab = filas[0]
+    sf = {(f[cab.index("Comprobante")], f[cab.index("Tipo SF")]): f for f in filas[1:] if len(f) > 20}
+    for clave in (("A-00017-00000010", "FC"), ("A-00017-00000005", "NC"), ("B-00017-00000007", "FC"), ("A-00022-00000003", "FC")):
+        assert sf[clave][cab.index("ESTADO CONCILIACIÓN")] == "Ok", clave
+    dos = sf[("A-00017-00000011", "FC")]
+    assert [dos[cab.index(c)] for c in ("IVA 10.5%", "IVA 27%", "Perc. IIBB", "Otras Perc")] == ["105", "0", "30", "7"]
+
+
+def test_la_factura_de_credito_electronica_es_factura():
+    from backend.app.auditor.cruce_fo import _clase_comprobante
+
+    assert _clase_comprobante("201 - Factura de Crédito electrónica MiPyMEs (FCE) A") == "FC"
+    assert _clase_comprobante("202 - Nota de Débito electrónica MiPyMEs (FCE) A") == "ND"
+    assert _clase_comprobante("203 - Nota de Crédito electrónica MiPyMEs (FCE) A") == "NC"

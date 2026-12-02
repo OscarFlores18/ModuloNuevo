@@ -103,6 +103,7 @@ def test_nota_de_credito_queda_en_negativo_sin_invertir_dos_veces(total):
     ("FC", ("FC", "")), ("NC", ("NC", "")), ("ND", ("ND", "")), ("FA", ("FC", "A")),
     ("Nota de Crédito B", ("NC", "B")), ("3 - Nota de Crédito A", ("NC", "A")), ("6", ("FC", "B")),
     ("Factura C", ("FC", "C")), ("N/C", ("NC", "")),
+    ("Factura de Crédito electrónica MiPyMEs (FCE) A", ("FC", "A")), ("Nota de Crédito electrónica MiPyMEs (FCE) A", ("NC", "A")),
 ])
 def test_tipo_y_letra(texto, esperado):
     assert L.tipo_y_letra(texto) == esperado

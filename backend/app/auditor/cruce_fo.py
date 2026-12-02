@@ -189,6 +189,9 @@ def _total_cero(valor) -> bool:
 def _clase_comprobante(tipo) -> str:
     """«FC», «NC» o «ND» según el tipo (para no confundir factura con nota)."""
     t = str(tipo or "").strip().lower()
+    # «201 - Factura de Crédito electrónica MiPyMEs (FCE) A» es una factura.
+    if "factura" in t and "nota" not in t:
+        return "FC"
     # «NC» y «ND» sueltos: así los escribe el Libro IVA propio (MATERIALES).
     if t == "nc" or "crédito" in t or "credito" in t:
         return "NC"
@@ -1559,7 +1562,7 @@ def procesar_cruce(
     if col_total_falt is not None and not df_faltantes_arca.empty:
         df_faltantes_arca = df_faltantes_arca[~df_faltantes_arca[col_total_falt].map(_total_cero)].copy()
     df_faltantes_para_xubio = df_faltantes_arca.copy()
-    df_faltantes_usd_pesos = pd.DataFrame()
+    df_faltantes_usd_pesos = df_faltantes_arca.iloc[:0]
     col_tc_faltantes = [c for c in df_faltantes_arca.columns if 'tipo cambio' in str(c).lower()]
     if col_tc_faltantes:
         tc_col = col_tc_faltantes[0]
@@ -1576,7 +1579,8 @@ def procesar_cruce(
                 # columna de texto no acepta floats por .loc.
                 numeros = pd.to_numeric(df_faltantes_arca[c], errors='coerce')
                 df_faltantes_arca[c] = numeros.where(~mask_usd, numeros.fillna(0) * tc_values)
-            df_faltantes_usd_pesos = df_faltantes_arca[mask_usd].drop(columns=['Clave_Py', 'Clave_Unica', 'Clave_Conciliacion'], errors='ignore').copy()
+            df_faltantes_usd_pesos = df_faltantes_arca[mask_usd]
+    df_faltantes_usd_pesos = df_faltantes_usd_pesos.drop(columns=['Clave_Py', 'Clave_Unica', 'Clave_Conciliacion'], errors='ignore').copy()
 
     # --- LISTA INTELIGENTE DE TASAS ---
     tasas = [
@@ -2040,11 +2044,10 @@ def procesar_cruce(
     for r in dataframe_to_rows(df_faltantes_para_xubio, index=False, header=True): ws_faltantes.append(r)
 
     # Cuánto son en pesos las de otra moneda: hoja aparte (no se sube a Xubio;
-    # el nombre no dice «faltante» a propósito).
-    ws_usd = None
-    if not df_faltantes_usd_pesos.empty:
-        ws_usd = wb.create_sheet("USD en pesos")
-        for r in dataframe_to_rows(df_faltantes_usd_pesos, index=False, header=True): ws_usd.append(r)
+    # el nombre no dice «faltante» a propósito). Va siempre, en Ventas y en
+    # Compras: si no hay ninguna lo dice, así no parece que falta la hoja.
+    ws_usd = wb.create_sheet("USD en pesos")
+    for r in dataframe_to_rows(df_faltantes_usd_pesos, index=False, header=True): ws_usd.append(r)
 
     # --- ESTILOS DE MONEDA Y TAMAÑO DE COLUMNAS ---
     money_cols_arca = get_money_cols(ws_arca)
@@ -2078,7 +2081,7 @@ def procesar_cruce(
     aplicar_moneda(ws_arca, max_row_arca, t_a3, money_cols_arca, filas_a_saltar)
     aplicar_moneda(ws_xubio, max_row_xubio, t_x3, money_cols_xubio, filas_a_saltar_xubio, fila_titulo_xubio, idx_v_iva)
     aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, get_money_cols(ws_faltantes))
-    if ws_usd is not None:
+    if not df_faltantes_usd_pesos.empty:
         cols_usd = get_money_cols(ws_usd)
         fin_usd = ws_usd.max_row
         aplicar_moneda(ws_usd, fin_usd, fin_usd, cols_usd)
@@ -2097,10 +2100,9 @@ def procesar_cruce(
     ws_arca.freeze_panes = "B2"
     ws_xubio.freeze_panes = "B2"
     ws_faltantes.freeze_panes = "B2"
-    if ws_usd is not None:
-        ws_usd.freeze_panes = "B2"
+    ws_usd.freeze_panes = "B2"
 
-    for ws in [w for w in (ws_arca, ws_xubio, ws_faltantes, ws_usd) if w is not None]:
+    for ws in (ws_arca, ws_xubio, ws_faltantes, ws_usd):
         ws.sheet_view.zoomScale = 80
         for col in range(1, ws.max_column + 1):
             letter = get_column_letter(col)
@@ -2126,6 +2128,10 @@ def procesar_cruce(
                 if adjusted_width < 10: adjusted_width = 10
                 if adjusted_width > 50: adjusted_width = 50
                 ws.column_dimensions[letter].width = adjusted_width
+
+    # Después de los anchos: el aviso no tiene que ensanchar la columna de la fecha.
+    if df_faltantes_usd_pesos.empty:
+        ws_usd.cell(3, 1, f"No hay comprobantes en dólares entre los que faltan en el Libro IVA {operacion}.").font = Font(italic=True)
 
     if operacion == "Compras":
         conciliar_exacto(wb)

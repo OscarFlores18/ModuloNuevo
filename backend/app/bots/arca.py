@@ -907,18 +907,25 @@ class SesionArca:
                 d_hasta = datetime.strptime(fecha_hasta_actual, "%d/%m/%Y")
                 dias_rango = (d_hasta - d_desde).days + 1
 
-                self.log(
-                    f"      [INFO]: ARCA congestionado (Rango: {dias_rango} días). "
-                    f"Segmentando..."
-                )
+                # Con más de unos 500 comprobantes ARCA no muestra el botón «Excel»
+                # (458 bajan, 523 no): se pide en tramos cada vez más cortos.
+                if dias_rango > 1:
+                    self.log(
+                        f"      [INFO]: ARCA no entregó el Excel de {dias_rango} días (son muchos "
+                        "comprobantes o está lento). Se pide en un tramo más corto..."
+                    )
                 if dias_rango > 31:
                     fecha_hasta_actual = restar_un_mes(fecha_hasta_actual)
                 elif 15 < dias_rango <= 31:
                     mitad_mes = d_desde + timedelta(days=14)
                     fecha_hasta_actual = mitad_mes.strftime("%d/%m/%Y")
+                elif dias_rango > 1:
+                    mitad = d_desde + timedelta(days=(dias_rango + 1) // 2 - 1)
+                    fecha_hasta_actual = mitad.strftime("%d/%m/%Y")
                 else:
                     raise TimeoutDescarga(
-                        "Límite crítico: ARCA no entrega datos ni a 15 días.",
+                        f"ARCA no entregó los comprobantes {tipo_comprobante} del {fecha_desde_actual}, ni "
+                        "pidiendo ese día solo. Puede estar caído o lento: volvé a correr el control en unos minutos.",
                         detalle={
                             "tipo": tipo_comprobante,
                             "desde": fecha_desde_actual,
