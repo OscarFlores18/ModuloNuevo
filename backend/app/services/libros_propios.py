@@ -26,6 +26,30 @@ class LibroPropioInvalido(Exception):
         self.mensaje = mensaje
 
 
+def _escribir(tabla: pd.DataFrame, ruta: Path) -> None:
+    """El .xlsx que después se copia a la carpeta del cliente y se abre en Excel: la
+    fecha como DD/MM/AAAA y columnas con ancho para que no se vea «###»."""
+    from openpyxl.utils import get_column_letter
+
+    with pd.ExcelWriter(ruta, engine="openpyxl") as w:
+        tabla.to_excel(w, index=False, sheet_name="Libro IVA")
+        ws = w.sheets["Libro IVA"]
+        for i, titulo in enumerate(tabla.columns, start=1):
+            serie = tabla[titulo]
+            if pd.api.types.is_datetime64_any_dtype(serie):
+                largo = 10
+                for celda in ws[get_column_letter(i)][1:]:
+                    celda.number_format = "DD/MM/YYYY"
+            elif pd.api.types.is_numeric_dtype(serie):
+                largo = max((len(f"{v:,.2f}") for v in serie.dropna()), default=4)
+                for celda in ws[get_column_letter(i)][1:]:
+                    celda.number_format = "#,##0.00"
+            else:
+                largo = int(serie.astype(str).str.len().max() or 0)
+            ws.column_dimensions[get_column_letter(i)].width = min(max(largo, len(str(titulo))) + 3, 45)
+        ws.freeze_panes = "A2"
+
+
 def _carpeta() -> Path:
     carpeta = config.DATA_DIR / "libros_propios"
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -109,7 +133,7 @@ def guardar(nombre: str, contenido: bytes) -> dict:
         raise LibroPropioInvalido(exc.mensaje) from exc
 
     ident = uuid.uuid4().hex[:16]
-    leido.para_guardar().to_excel(_carpeta() / f"{ident}.xlsx", index=False)
+    _escribir(leido.para_guardar(), _carpeta() / f"{ident}.xlsx")
     (_carpeta() / f"{ident}.nombre").write_text(nombre, encoding="utf-8")
     salida = {"id": ident, "nombre": nombre, "filas": len(leido.tabla), **periodo_de_nombre(nombre)}
     if leido.avisos:
