@@ -1,11 +1,15 @@
-import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
+import { SectorVista, Zona } from './sectores';
 import { VisorImagen } from './visor-imagen';
 
 /**
  * El archivo original (foto o PDF) al lado de lo leído, con zoom y pantalla completa.
  * El PDF va con el visor del navegador; las fotos, con el visor de zoom (rueda hacia el
  * mouse, arrastre y teclado: + − flechas 0 R).
+ *
+ * En las fotos, «Leer recuadro» manda lo que está dentro del recuadro (ver VisorImagen)
+ * para leerlo como un comprobante aparte: un sector de la foto.
  */
 @Component({
   selector: 'app-vista-archivo',
@@ -24,6 +28,8 @@ import { VisorImagen } from './visor-imagen';
     .va-barra button:hover { background: #f1f5f9; }
     .va-barra .pct { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; color: #475569; }
     .va-barra .sep { flex: 1; }
+    .va-barra .va-leer { color: #1d4ed8; border-color: #93c5fd; }
+    .va-barra .va-leer:disabled { opacity: .6; cursor: wait; }
     .va-foto { display: block; height: calc(100vh - 180px); min-height: 320px; }
     @media (max-width: 1000px) { .va-foto { height: 60vh; } }
     .va:modal .va-foto { height: auto; flex: 1; }
@@ -46,10 +52,16 @@ import { VisorImagen } from './visor-imagen';
           <button type="button" (click)="zoom.set(100)" title="La hoja entera a la vista">Ajustar</button>
         }
         <span class="sep"></span>
+        @if (foto()) {
+          <button type="button" class="va-leer" (click)="leerRecuadro()" [disabled]="leyendo() || recortando()"
+            title="Lee solo lo que está dentro del recuadro azul, como un comprobante aparte (un sector de la foto)">
+            {{ leyendo() || recortando() ? 'Leyendo…' : 'Leer recuadro' }}
+          </button>
+        }
         <button type="button" (click)="grande.set(!grande())" [attr.aria-pressed]="grande()">{{ grande() ? 'Cerrar' : 'Pantalla completa' }}</button>
       </div>
       @if (tipo() === 'imagen') {
-        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" />
+        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" [sectores]="sectores()" [(recuadro)]="recuadro" (elegir)="elegirSector.emit($event)" />
       } @else {
         <iframe [src]="pdf()" [title]="nombre()"></iframe>
       }
@@ -61,6 +73,13 @@ export class VistaArchivo {
   readonly url = input.required<string>();
   readonly tipo = input.required<'imagen' | 'pdf'>();
   readonly nombre = input('');
+  /** Los sectores ya leídos de la foto y el recuadro para leer otro. */
+  readonly sectores = input<SectorVista[]>([]);
+  readonly recuadro = model<Zona | null>(null);
+  readonly leyendo = input(false);
+  /** El recorte del recuadro, para leerlo aparte. */
+  readonly leer = output<{ recorte: Blob; zona: Zona }>();
+  readonly elegirSector = output<string>();
 
   protected readonly zoom = signal(100);
   protected readonly grande = signal(false);
@@ -104,6 +123,21 @@ export class VistaArchivo {
   /** Clic en el fondo oscuro. */
   protected fuera(ev: MouseEvent): void {
     if (this.grande() && ev.target === this.dlg().nativeElement) this.grande.set(false);
+  }
+
+  /** Armar el recorte tarda un momento: el botón ya dice «Leyendo…» y no se lee dos veces. */
+  protected readonly recortando = signal(false);
+
+  protected async leerRecuadro(): Promise<void> {
+    if (this.recortando() || this.leyendo()) return;
+    this.recortando.set(true);
+    try {
+      const zona = this.recuadro();
+      const recorte = await this.foto()?.recortar();
+      if (zona && recorte) this.leer.emit({ recorte, zona });
+    } finally {
+      this.recortando.set(false);
+    }
   }
 
   protected cambiar(paso: number): void {
