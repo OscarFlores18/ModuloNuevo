@@ -68,7 +68,7 @@ interface GrupoHistorial {
         <div class="titulo">
           <div>
             <h2 id="hist-t">Historial de comprobantes</h2>
-            <p id="hist-sub" class="sub">Datos extraídos de tus comprobantes (las imágenes y PDFs originales no se almacenan).</p>
+            <p id="hist-sub" class="sub">Datos extraídos de tus comprobantes, con la imagen o el PDF original para verlo al reabrir.</p>
           </div>
           <div class="acciones-cab">
             @if (historial.cantidad()) {
@@ -100,7 +100,7 @@ interface GrupoHistorial {
                     [title]="'Exportado ' + hora(h.fecha) + ' · ' + estados(h.estados)">
                     <span class="razon">{{ h.razonSocial || 'Sin razón social' }}</span>
                     <span class="total">{{ h.total === null ? '—' : '$ ' + importe(h.total) }}</span>
-                    <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}</span>
+                    <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}@if (h.conArchivo) { · <span title="Tiene guardada la imagen o el PDF original">con archivo</span> }</span>
                     <span class="der">
                       @if (dup) {
                         <span class="badge duplicado" title="Hay otro comprobante con el mismo número y el mismo total: revisá antes de subirlo a Xubio">Posible duplicado</span>
