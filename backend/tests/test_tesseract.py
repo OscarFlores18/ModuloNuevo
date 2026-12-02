@@ -157,24 +157,34 @@ def _simular(monkeypatch, *, tesseract_cierra: bool, gemini_responde: bool):
     return llamadas
 
 
-def test_captura_que_cierra_no_usa_gemini(sin_entorno):
+def test_la_captura_tambien_va_a_gemini(sin_entorno):
+    # Aunque el OCR local la leyera y cerrara: las imágenes, siempre con IA.
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=True)
     l = a_excel.leer("captura.png", _png(_captura()))
-    assert llamadas == ["tesseract_rapido"]
-    assert l.motor == "tesseract_local" and l.duracion_ms is not None
+    assert llamadas == ["gemini(None)"]
+    assert l.motor == "gemini" and l.duracion_ms is not None
 
 
-def test_foto_va_a_gemini_con_plazo(sin_entorno):
+def test_foto_va_a_gemini_sin_plazo(sin_entorno):
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=True)
     l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(40.0)"] and l.metodo == "ia"
+    assert llamadas == ["gemini(None)"] and l.metodo == "ia"
 
 
-def test_si_gemini_tarda_lee_tesseract(sin_entorno):
+def test_si_gemini_falla_no_lee_tesseract(sin_entorno):
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=False)
-    l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(40.0)", "tesseract"]
-    assert l.metodo == "ocr" and any("6 s" in a and "OCR local" in a for a in l.avisos)
+    with pytest.raises(ValueError, match=r"6 s.*OCR local"):
+        a_excel.leer("foto.jpg", _png(_foto()))
+    assert llamadas == ["gemini(None)"]
+
+
+def test_foto_con_varios_comprobantes_lee_el_primero_y_avisa(sin_entorno):
+    _simular(sin_entorno, tesseract_cierra=True, gemini_responde=True)
+    uno = {"tipo": "comprobante", "encabezado": {"emisor_cuit": "30712345671", "numero_comprobante": "00000001"}, "importes": {"total": 121}}
+    sin_entorno.setattr(gemini, "leer_imagen", lambda imagen, plazo_s=None: {**uno, "_comprobantes": 5})
+    l = a_excel.leer("tiques.jpg", _png(_foto()))
+    assert l.metodo == "ia"
+    assert any("5 comprobantes" in a and "Leer recuadro" in a for a in l.avisos)
 
 
 def test_sin_ocr_local_gemini_no_tiene_plazo(sin_entorno):
@@ -187,9 +197,10 @@ def test_sin_ocr_local_gemini_no_tiene_plazo(sin_entorno):
 def test_sin_ocr_local_y_gemini_caido_no_promete_ocr(sin_entorno):
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=False)
     sin_entorno.setattr(ocr, "disponible", lambda: False)
-    l = a_excel.leer("foto.jpg", _png(_foto()))
+    with pytest.raises(ValueError) as exc:
+        a_excel.leer("foto.jpg", _png(_foto()))
     assert llamadas == ["gemini(None)"]
-    assert not any("Se leyó con el OCR local" in a for a in l.avisos)
+    assert "Se leyó con el OCR local" not in str(exc.value)
 
 
 def test_tesseract_only_no_usa_gemini(sin_entorno):
@@ -233,6 +244,7 @@ def test_sin_clave_de_gemini_lee_el_ocr_local(sin_entorno):
     sin_entorno.setattr(gemini, "disponible", lambda: False)
     l = a_excel.leer("foto.jpg", _png(_foto()))
     assert llamadas == ["tesseract"] and l.metodo == "ocr"
+    assert any("Clave de Gemini" in a for a in l.avisos)
 
 
 # --- PaddleOCR -----------------------------------------------------------------------
@@ -269,7 +281,9 @@ def test_paddle_arma_el_mismo_json(monkeypatch):
 
 
 def test_con_paddle_instalado_el_ocr_local_es_paddle(sin_entorno):
+    # Sin clave de Gemini, el OCR local es PaddleOCR si está instalado.
     llamadas = _simular(sin_entorno, tesseract_cierra=True, gemini_responde=False)
+    sin_entorno.setattr(gemini, "disponible", lambda: False)
     sin_entorno.setattr(paddle, "disponible", lambda: True)
 
     def leer_paddle(imagen):
@@ -278,7 +292,7 @@ def test_con_paddle_instalado_el_ocr_local_es_paddle(sin_entorno):
 
     sin_entorno.setattr(paddle, "extract_with_paddleocr", leer_paddle)
     l = a_excel.leer("foto.jpg", _png(_foto()))
-    assert llamadas == ["gemini(40.0)", "paddle"] and l.motor == "paddleocr_local"
+    assert llamadas == ["paddle"] and l.motor == "paddleocr_local"
 
 
 def test_paddle_pedido_sin_instalar_usa_tesseract(sin_entorno):

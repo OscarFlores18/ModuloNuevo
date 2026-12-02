@@ -159,6 +159,7 @@ Reglas:
 10. Impuestos internos y percepción de IIBB de Buenos Aires: además de ir en "desglose_tributos", poné su total en "impuestos_internos" y "percepcion_iibb" (ARBA) de "importes"; en cada ítem, "impuestos_internos" si figura. "otros_tributos" sigue siendo la suma de todo "desglose_tributos".
 11. "emisor_actividad": solo si el comprobante imprime la actividad del emisor (p. ej. «Actividad: 474010 - Venta al por menor de…»). No la deduzcas de los ítems: si no figura, null.
 12. "descripcion" de cada ítem tal como figura pero sin errores de lectura (p. ej. «AGUA MINERAL SMART WATER 591ML»).
+13. Agregá al JSON "comprobantes_en_la_imagen": cuántos comprobantes distintos se ven en la imagen (1 si es uno solo). Si hay más de uno (p. ej. varios tiques uno al lado del otro), devolvé igual UN solo objeto, con los datos del primero (el de más a la izquierda o más arriba), sin mezclar datos de los otros.
 """
 
 
@@ -176,6 +177,10 @@ def _achicar(imagen):
 def _json_de(texto: str) -> dict:
     texto = re.sub(r"^```(?:json)?\s*|\s*```$", "", texto.strip())
     datos = json.loads(texto)
+    # Una foto con varios comprobantes: a veces contesta una lista (uno por comprobante).
+    # Se toma el primero y se avisa cuántos había (los demás, con «Leer recuadro»).
+    if isinstance(datos, list) and datos and all(isinstance(d, dict) for d in datos):
+        return {**datos[0], "_comprobantes": len(datos)} if len(datos) > 1 else datos[0]
     if not isinstance(datos, dict):
         raise ValueError("Gemini no devolvió un objeto JSON.")
     return datos

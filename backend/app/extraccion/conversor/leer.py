@@ -1,5 +1,5 @@
 """Paso 1, leer: el archivo (foto, captura, PDF, planilla) a una `Lectura`.
-Fotos: QR de ARCA, Gemini y, si Gemini no está o falla, el OCR local.
+Fotos y capturas: QR de ARCA y Gemini (el OCR local, solo sin clave de Gemini).
 """
 
 from __future__ import annotations
@@ -77,7 +77,17 @@ def _con_gemini(nombre: str, imagen, lectura: Lectura, plazo_s: float | None) ->
     from .. import gemini
 
     try:
-        return _desde_json(lectura, gemini.leer_imagen(imagen, plazo_s=plazo_s), "ia")
+        datos = gemini.leer_imagen(imagen, plazo_s=plazo_s)
+        try:
+            vistos = int(datos.pop("comprobantes_en_la_imagen", None) or 1)
+        except (TypeError, ValueError):
+            vistos = 1
+        if (n := max(datos.pop("_comprobantes", 1), vistos)) > 1:
+            lectura.avisos.append(
+                f"La imagen tiene {n} comprobantes: se leyó el primero. Para leer cada uno, "
+                "poné el recuadro azul sobre él y tocá «Leer recuadro»."
+            )
+        return _desde_json(lectura, datos, "ia")
     except gemini.GeminiNoDisponible as exc:
         lectura.avisos.append(f"{exc}")
         return None
@@ -109,9 +119,8 @@ def _leer_imagen(nombre: str, contenido: bytes, motor: str | None = None) -> Lec
     """En cascada: el QR de ARCA (exacto) y después, según el modo:
     - gemini: solo Gemini, sin plazo ni respaldo;
     - paddle / tesseract: solo ese OCR local;
-    - auto: las capturas limpias, primero el OCR local en una pasada: si cierra,
-      listo. Si no, Gemini con plazo (GEMINI_PLAZO_S, 40 s); si no hay clave, falla,
-      da 429/503 o tarda, el OCR local (PaddleOCR o Tesseract)."""
+    - auto: con clave de Gemini, siempre Gemini (fotos y capturas), sin pasar al OCR
+      local si falla; sin clave, el OCR local (PaddleOCR o Tesseract) con un aviso."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
@@ -119,14 +128,13 @@ def _leer_imagen(nombre: str, contenido: bytes, motor: str | None = None) -> Lec
         imagen.load()
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(f"«{nombre}» no es una imagen válida.") from exc
-    captura = es_captura_limpia(imagen, contenido)
     imagen = ImageOps.exif_transpose(imagen).convert("RGB")
-    return _leer_pil(nombre, imagen, motor, captura)
+    return _leer_pil(nombre, imagen, motor)
 
 
-def _leer_pil(nombre: str, imagen, motor: str | None = None, captura: bool = False, lectura: Lectura | None = None) -> Lectura:
-    """La cascada de una imagen ya abierta (foto, captura o página de un PDF escaneado):
-    QR de ARCA, Gemini y, si no está, falla o tarda, el OCR local."""
+def _leer_pil(nombre: str, imagen, motor: str | None = None, lectura: Lectura | None = None) -> Lectura:
+    """Una imagen ya abierta (foto, captura o página de un PDF escaneado): QR de ARCA y
+    Gemini; el OCR local solo sin clave de Gemini (o si se pide)."""
     from .. import gemini
     from ..qr_afip import leer_qrs
 
@@ -144,31 +152,21 @@ def _leer_pil(nombre: str, imagen, motor: str | None = None, captura: bool = Fal
             lectura = _con_gemini(nombre, imagen, lectura, None) or lectura
         else:
             lectura.avisos.append("OCR_MODE=gemini_only pero no hay clave de Gemini (GEMINI_API_KEY).")
+    elif gemini.disponible():
+        # Fotos y capturas, siempre con IA: el OCR local se equivoca demasiado en los
+        # tiques (números, CUIT, razón social). Sin plazo ni respaldo local: se espera a
+        # Gemini (que pasa solo al modelo siguiente si uno está saturado) y, si no pudo,
+        # el archivo queda como no leído (con el motivo) para volver a subirlo.
+        if (con_ia := _con_gemini(nombre, imagen, lectura, None)) is not None:
+            lectura = con_ia
+        elif not qrs:
+            raise ValueError(f"{lectura.avisos.pop()} No se usó el OCR local porque comete muchos errores: volvé a subirla en un rato.")
     else:
-        local = hay_ocr_local()
-        if captura and local:
-            rapida = _leer_local(nombre, imagen, Lectura(archivo=nombre), pasadas_extra=False)
-            if _cierra_bien(rapida):
-                lectura = rapida
-            elif gemini.disponible():
-                lectura.avisos.append("La captura leída con OCR local no cerraba: se leyó con Gemini.")
-        if not lectura.motor and gemini.disponible():
-            # El plazo corto sólo tiene sentido si hay un OCR local para leer después:
-            # sin él, se espera a Gemini lo que haga falta.
-            if (con_ia := _con_gemini(nombre, imagen, lectura, gemini.plazo_auto() if local else None)) is not None:
-                lectura = con_ia
-            elif local:
-                lectura.avisos[-1] += " Se leyó con el OCR local."
-                lectura = _leer_local(nombre, imagen, lectura)
-            else:
-                lectura.avisos[-1] += " Tampoco hay OCR local (Tesseract) instalado para leerla: probá de nuevo en un rato."
-        elif not lectura.motor:
-            lectura = _leer_local(nombre, imagen, lectura)
-            if not lectura.texto:
-                lectura.avisos.append(
-                    "Para leer imágenes con IA, cargá la clave de Gemini con el botón «Clave de Gemini» "
-                    "del Conversor de facturas y volvé a subir la imagen."
-                )
+        lectura = _leer_local(nombre, imagen, lectura)
+        lectura.avisos.append(
+            "Leída con el OCR local, que se equivoca seguido en los números: revisala bien o cargá la clave de Gemini "
+            "con el botón «Clave de Gemini» del Conversor de facturas y volvé a subir la imagen."
+        )
     if qrs:
         lectura = _aplicar_qr(lectura, qrs[0])
     lectura.duracion_ms = round((time.perf_counter() - inicio) * 1000)
