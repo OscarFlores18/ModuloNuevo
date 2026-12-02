@@ -99,7 +99,7 @@ interface GrupoHistorial {
                     [attr.aria-label]="'Abrir los datos de ' + (h.razonSocial || 'sin razón social') + ', ' + h.tipo + ' ' + h.numero"
                     [title]="'Exportado ' + hora(h.fecha) + ' · ' + estados(h.estados)">
                     <span class="razon">{{ h.razonSocial || 'Sin razón social' }}</span>
-                    <span class="total">{{ h.total === null ? '—' : '$ ' + importe(h.total) }}</span>
+                    <span class="total">{{ h.total === null ? '—' : '$ ' + importe(totalConSigno(h)) }}</span>
                     <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}@if (h.conArchivo) { · <span title="Tiene guardada la imagen o el PDF original">con archivo</span> }</span>
                     <span class="der">
                       @if (dup) {
@@ -176,6 +176,10 @@ export class HistorialPanel {
   protected readonly estados = textoEstados;
   protected importe(n: number): string {
     return aTexto(n);
+  }
+  /** La nota de crédito con su total en negativo (se guarda en positivo). */
+  protected totalConSigno(h: RegistroHistorial): number {
+    return h.total !== null && h.tipo.startsWith('NC') ? -Math.abs(h.total) : (h.total ?? 0);
   }
   /** La fecha de emisión del comprobante (DD/MM/AAAA), si se leyó. */
   protected emision(h: RegistroHistorial): string {
