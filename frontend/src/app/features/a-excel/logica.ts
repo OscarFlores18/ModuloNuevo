@@ -339,7 +339,7 @@ export interface FacturaDelEstudio {
   empresa: string;
   operacion: Operacion;
   /** Cómo se detectó: por la CUIT del receptor, del emisor, o elegida a mano. */
-  origen: 'receptor' | 'emisor' | 'manual' | 'trabajo';
+  origen: 'receptor' | 'emisor' | 'manual' | 'trabajo' | 'defecto';
   /** El emisor y el receptor son clientes del estudio: se eligió uno (se puede cambiar). */
   ambigua?: boolean;
   /** Proveedor (compra) o cliente (venta). */
@@ -406,6 +406,12 @@ export function mismoNombre(a: string, b: string): boolean {
 
 /** La empresa con la que se viene trabajando: queda elegida si la factura no la nombra. */
 const CLAVE_TRABAJO = 'cf-empresa-de-trabajo';
+/** La empresa del estudio que se toma cuando la factura no nombra a ningún cliente. */
+const EMPRESA_POR_DEFECTO = /piccinini/i;
+export function empresaPorDefecto(empresas: EmpresaEstudio[]): EmpresaEstudio | null {
+  return empresas.find((e) => EMPRESA_POR_DEFECTO.test(e.nombre)) ?? null;
+}
+
 export function empresaDeTrabajo(): string {
   try { return localStorage.getItem(CLAVE_TRABAJO) ?? ''; } catch { return ''; }
 }
