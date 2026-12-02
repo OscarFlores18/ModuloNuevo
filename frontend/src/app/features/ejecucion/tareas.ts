@@ -46,7 +46,7 @@ function comprobantes(n: number): string {
  */
 /** Errores que llegan de a pares de filas (ARCA, Xubio) por cada comprobante. */
 export function esDePares(a: Pick<Advertencia, 'tipo'>): boolean {
-  return a.tipo === 'tipo_distinto' || a.tipo === 'cuit_distinto' || a.tipo === 'importe_distinto';
+  return a.tipo === 'tipo_distinto' || a.tipo === 'cuit_distinto' || a.tipo === 'numero_distinto' || a.tipo === 'importe_distinto';
 }
 
 /** Cuántos comprobantes abarca el hallazgo: en los de a pares, uno por par (no por fila). */
@@ -94,6 +94,8 @@ function ordenConXubio(a: Advertencia): { grupo: GrupoTarea; orden: string; dest
   switch (a.tipo) {
     case 'cuit_distinto':
       return { grupo: 'xubio', orden: `Corregí el CUIT (proveedor) de ${comprobantes(n)} en Xubio` };
+    case 'numero_distinto':
+      return { grupo: 'xubio', orden: `Revisá el número de ${comprobantes(n)} en Xubio` };
     case 'importe_distinto':
       return { grupo: 'xubio', orden: `Corregí el importe de ${comprobantes(n)} en Xubio` };
     case 'total_no_cierra':

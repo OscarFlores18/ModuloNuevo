@@ -351,6 +351,7 @@ export type TipoError =
   | 'exterior_sin_arca'
   | 'tipo_distinto'
   | 'cuit_distinto'
+  | 'numero_distinto'
   | 'importe_distinto'
   | 'total_no_cierra'
   | 'paso_error';
