@@ -41,6 +41,11 @@ const COLUMNA_TRIBUTO: Record<string, string> = {
 };
 const redondear2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Lo que tiene vista previa (y se guarda en el historial): fotos y PDF. */
+function tipoDeVista(nombre: string): 'imagen' | 'pdf' | null {
+  return /\.pdf$/i.test(nombre) ? 'pdf' : /\.(jpe?g|png|webp|bmp)$/i.test(nombre) ? 'imagen' : null;
+}
+
 /** Lo que no puede quedar vacío en el encabezado y los importes. */
 const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha', 'total']);
 
@@ -522,7 +527,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarAlicuota()" [disabled]="!puedeAgregarAlicuota()">+ Agregar alícuota</button></td></tr>
                         </tbody>
                         <tbody>
-                          <tr class="cf-grupo-t"><th scope="colgroup" colspan="4">Otros tributos<span>percepciones, impuestos internos, tasas</span></th></tr>
+                          <tr class="cf-grupo-t"><th scope="colgroup" colspan="4">Percepciones<span>también impuestos internos y tasas</span></th></tr>
                           @for (t of l.tributos ?? []; track $index; let i = $index) {
                             @let estado = estadoCampo('tributo_' + i, t.importe);
                             <tr>
@@ -544,14 +549,14 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                                   </select>
                                 </div>
                               </th>
-                              <td><input class="cf-in num" inputmode="decimal" [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'el tributo ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
+                              <td><input class="cf-in num" inputmode="decimal" placeholder="Base" title="Base imponible: el monto sobre el que se calculó la percepción. Opcional: si la factura no la trae, dejala vacía." [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'la percepción ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
                               <td><input class="cf-in num" inputmode="decimal" [class]="estado === 'ok' ? '' : (estado ?? '')" [attr.aria-label]="'Importe de ' + (t.descripcion || 'el tributo ' + (i + 1))" [attr.title]="explicar('tributo_' + i, estado)" [value]="texto(t.importe)" (change)="cambiarTributo(i, 'importe', $any($event.target).value)" /></td>
                               <td><button type="button" class="cf-x" (click)="sacarTributo(i)" [attr.aria-label]="'Quitar ' + (t.descripcion || 'el tributo ' + (i + 1))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                             </tr>
                           } @empty {
-                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin otros tributos.</div></td></tr>
+                            <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja">Sin percepciones.</div></td></tr>
                           }
-                          <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar tributo</button></td></tr>
+                          <tr class="cf-agregar"><td colspan="4"><button type="button" class="cf-link" (click)="agregarTributo()">+ Agregar percepción</button></td></tr>
                         </tbody>
                         <tfoot>
                           <tr class="cf-suma"><th scope="row">Suma de los importes</th><td></td><td class="num">{{ texto(cuadre().suma) }}</td><td></td></tr>
@@ -699,19 +704,28 @@ export class PasarAExcel implements OnDestroy {
   protected readonly fechaCorta = fechaCorta;
   protected readonly textoEstados = textoEstados;
 
-  /** Vuelve a poner el comprobante en el editor (lo leído y corregido; el archivo original no se guarda). */
-  protected reabrir(h: RegistroHistorial): void {
-    const resto = this.lecturas().filter((l) => l.archivo !== h.lectura.archivo);
+  /** Vuelve a poner el comprobante en el editor: lo leído y corregido y, si se guardó, la imagen o el PDF. */
+  protected async reabrir(h: RegistroHistorial): Promise<void> {
+    const nombre = h.lectura.archivo;
+    const resto = this.lecturas().filter((l) => l.archivo !== nombre);
     this.lecturas.set([...resto, h.lectura]);
     this.indice.set(resto.length);
     this.historialAbierto.set(false);
-    if (!this.vistas()[h.lectura.archivo]) this.toast.info('Comprobante reabierto', 'Sin la vista del archivo original: solo lo leído y corregido.');
+    if (this.vistas()[nombre]) return;
+    const archivo = await this.historial.archivoDe(h);
+    const tipo = archivo ? tipoDeVista(nombre) : null;
+    if (archivo && tipo) {
+      this.originales.set(nombre, archivo);
+      this.vistas.update((v) => ({ ...v, [nombre]: this.vistaDe(archivo, tipo) }));
+    } else {
+      this.toast.info('Comprobante reabierto', 'Sin la vista del archivo original: solo lo leído y corregido.');
+    }
   }
 
   /** Exportado: queda en el historial (y la pestaña muestra la marca). */
   private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial): void {
     const f = this.estudio();
-    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null });
+    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null }, this.originales.get(l.archivo));
   }
 
   protected readonly acepta = ACEPTA;
@@ -750,6 +764,8 @@ export class PasarAExcel implements OnDestroy {
   protected readonly error = signal<string | null>(null);
   /** archivo → vista previa (object URL de la imagen o del PDF). */
   private readonly vistas = signal<Record<string, Vista>>({});
+  /** archivo → la imagen o el PDF original, para guardarlo en el historial al exportar. */
+  private readonly originales = new Map<string, File>();
   /** archivo → espera para volver a verificarlo (cada archivo la suya: cambiar de pestaña no la pierde). */
   private readonly temporizadores = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -1398,6 +1414,7 @@ export class PasarAExcel implements OnDestroy {
       const { [l.archivo]: _, ...resto } = this.vistas();
       this.vistas.set(resto);
     }
+    this.originales.delete(l.archivo);
     this.lecturas.update((ls) => ls.filter((_, j) => j !== i));
     const n = this.lecturas().length;
     if (this.indice() >= n) this.indice.set(Math.max(0, n - 1));
@@ -1406,6 +1423,7 @@ export class PasarAExcel implements OnDestroy {
   protected limpiar(): void {
     Object.values(this.vistas()).forEach((v) => URL.revokeObjectURL(v.url));
     this.vistas.set({});
+    this.originales.clear();
     this.lecturas.set([]);
     this.extrasPorArchivo.set({});
     this.indice.set(0);
@@ -1438,8 +1456,9 @@ export class PasarAExcel implements OnDestroy {
       const { lecturas } = await this.api.leerAExcel(subidos);
       const vistas = { ...this.vistas() };
       for (const a of validos) {
-        const tipo = /\.pdf$/i.test(a.name) ? 'pdf' : /\.(jpe?g|png|webp|bmp)$/i.test(a.name) ? 'imagen' : null;
+        const tipo = tipoDeVista(a.name);
         if (!tipo) continue;
+        this.originales.set(a.name, a);
         if (vistas[a.name]) URL.revokeObjectURL(vistas[a.name].url);
         vistas[a.name] = this.vistaDe(a, tipo);
       }
@@ -1620,7 +1639,7 @@ export class PasarAExcel implements OnDestroy {
   private tributosListos(): boolean {
     const malos = this.tributosInvalidos();
     if (!malos.length) return true;
-    this.toast.error('Hay tributos sin concepto de Xubio', `Elegí el concepto en Otros tributos: ${malos.map((t) => t.descripcion || 'sin concepto').join(', ')}.`);
+    this.toast.error('Hay tributos sin concepto de Xubio', `Elegí el concepto en Percepciones: ${malos.map((t) => t.descripcion || 'sin concepto').join(', ')}.`);
     return false;
   }
 

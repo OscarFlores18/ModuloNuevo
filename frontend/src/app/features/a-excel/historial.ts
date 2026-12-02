@@ -4,7 +4,8 @@ import { LecturaExcel } from '../../core/models';
 /**
  * Historial del Conversor: cada comprobante que se bajó a Excel o se subió a Xubio.
  *
- * Por ahora vive en el navegador (localStorage). Para pasarlo al backend alcanza con
+ * Por ahora vive en el navegador: lo leído en localStorage y la imagen o el PDF
+ * original en IndexedDB (ver `ArchivosHistorial`; en localStorage no entran). Para pasarlo al backend alcanza con
  * reemplazar `leer()` / `escribir()` por llamadas a la API: el resto de la pantalla
  * solo usa `registros`, `registrar`, `deLectura` y `cantidad`.
  */
@@ -30,10 +31,14 @@ export interface RegistroHistorial {
   fecha: string;
   /** Lo leído y corregido, para «Reabrir» (sin el texto crudo, que pesa). */
   lectura: LecturaExcel;
+  /** Se guardó la imagen o el PDF original (en IndexedDB, por `clave`). */
+  conArchivo?: boolean;
 }
 
 const CLAVE_STORAGE = 'cf-historial-v1';
 const MAXIMO = 200;
+/** Más grande no se guarda (el comprobante queda igual, sin la vista). */
+const ARCHIVO_MAXIMO = 15 * 1024 * 1024;
 
 /** «1 - Factura A» → «FC A»; «3 - Nota de Crédito B» → «NC B». */
 export function tipoCorto(tipo: string | undefined): string {
@@ -67,6 +72,12 @@ export function claveDe(l: LecturaExcel): string {
 @Injectable({ providedIn: 'root' })
 export class HistorialConversor {
   private readonly lista = signal<RegistroHistorial[]>(leer());
+  private readonly archivos = new ArchivosHistorial();
+
+  constructor() {
+    // Los archivos de registros que ya no están (descartados por la cuota del navegador).
+    void this.archivos.dejarSolo(new Set(this.lista().map((r) => r.clave)));
+  }
 
   /** Del más reciente al más viejo. */
   readonly registros = computed(() => [...this.lista()].sort((a, b) => b.fecha.localeCompare(a.fecha)));
@@ -78,9 +89,17 @@ export class HistorialConversor {
     return clave ? (this.lista().find((r) => r.clave === clave) ?? null) : null;
   }
 
-  registrar(l: LecturaExcel, estado: EstadoHistorial, contexto: { empresa?: string; operacion?: 'Compras' | 'Ventas' | null } = {}): void {
+  /** `archivo`: la imagen o el PDF original, para verlo al reabrir. */
+  registrar(
+    l: LecturaExcel,
+    estado: EstadoHistorial,
+    contexto: { empresa?: string; operacion?: 'Compras' | 'Ventas' | null } = {},
+    archivo?: File | null,
+  ): void {
     const clave = claveDe(l);
     if (!clave) return;
+    const guardaArchivo = !!archivo && archivo.size <= ARCHIVO_MAXIMO;
+    if (guardaArchivo) void this.archivos.guardar(clave, archivo);
     const e = l.encabezado;
     const lado = contexto.operacion === 'Ventas' ? 'receptor' : 'emisor';
     const previo = this.lista().find((r) => r.clave === clave);
@@ -97,21 +116,31 @@ export class HistorialConversor {
       estados: [...new Set([...(previo?.estados ?? []), estado])],
       fecha: new Date().toISOString(),
       lectura: { ...l, texto: '' },
+      conArchivo: guardaArchivo || !!previo?.conArchivo,
     };
-    this.lista.update((ls) => [registro, ...ls.filter((r) => r.clave !== clave)].slice(0, MAXIMO));
+    const todos = [registro, ...this.lista().filter((r) => r.clave !== clave)];
+    for (const r of todos.slice(MAXIMO)) void this.archivos.borrar(r.clave);
+    this.lista.set(todos.slice(0, MAXIMO));
     escribir(this.lista());
+  }
+
+  /** La imagen o el PDF original de ese registro, si se guardó. */
+  archivoDe(r: RegistroHistorial): Promise<File | null> {
+    return r.conArchivo ? this.archivos.leer(r.clave) : Promise.resolve(null);
   }
 
   /** Saca un comprobante del historial (no toca lo que ya se subió a Xubio ni el Excel bajado). */
   borrar(clave: string): void {
     this.lista.update((ls) => ls.filter((r) => r.clave !== clave));
     escribir(this.lista());
+    void this.archivos.borrar(clave);
   }
 
   /** Vacía el historial. */
   borrarTodo(): void {
     this.lista.set([]);
     localStorage.removeItem(CLAVE_STORAGE);
+    void this.archivos.dejarSolo(new Set());
   }
 }
 
@@ -132,6 +161,57 @@ function escribir(registros: RegistroHistorial[]): void {
       return;
     } catch {
       // seguir probando con menos
+    }
+  }
+}
+
+/**
+ * Las imágenes y PDF originales del historial, en IndexedDB (clave del registro → File).
+ * Base aparte de la de guardado.ts, que el Conversor vacía al abrir.
+ */
+class ArchivosHistorial {
+  private static readonly BASE = 'cf-historial-archivos';
+  private static readonly TABLA = 'archivos';
+
+  guardar(clave: string, archivo: File): Promise<unknown> {
+    return this.operar('readwrite', (t) => t.put(archivo, clave));
+  }
+
+  async leer(clave: string): Promise<File | null> {
+    const r = await this.operar<unknown>('readonly', (t) => t.get(clave));
+    return r instanceof Blob ? (r instanceof File ? r : new File([r], clave, { type: r.type })) : null;
+  }
+
+  borrar(clave: string): Promise<unknown> {
+    return this.operar('readwrite', (t) => t.delete(clave));
+  }
+
+  /** Borra los archivos de claves que no están en `claves`. */
+  async dejarSolo(claves: Set<string>): Promise<void> {
+    const todas = (await this.operar<IDBValidKey[]>('readonly', (t) => t.getAllKeys())) ?? [];
+    await Promise.all(todas.filter((k) => !claves.has(String(k))).map((k) => this.borrar(String(k))));
+  }
+
+  private abrir(): Promise<IDBDatabase> {
+    return new Promise((ok, mal) => {
+      const pedido = indexedDB.open(ArchivosHistorial.BASE, 1);
+      pedido.onupgradeneeded = () => pedido.result.createObjectStore(ArchivosHistorial.TABLA);
+      pedido.onsuccess = () => ok(pedido.result);
+      pedido.onerror = () => mal(pedido.error);
+    });
+  }
+
+  /** Sin IndexedDB (modo privado) o sin lugar: no se guarda y listo; el historial sigue. */
+  private async operar<T>(modo: IDBTransactionMode, f: (t: IDBObjectStore) => IDBRequest): Promise<T | undefined> {
+    try {
+      const db = await this.abrir();
+      return await new Promise<T>((ok, mal) => {
+        const pedido = f(db.transaction(ArchivosHistorial.TABLA, modo).objectStore(ArchivosHistorial.TABLA));
+        pedido.onsuccess = () => ok(pedido.result as T);
+        pedido.onerror = () => mal(pedido.error);
+      }).finally(() => db.close());
+    } catch {
+      return undefined;
     }
   }
 }
