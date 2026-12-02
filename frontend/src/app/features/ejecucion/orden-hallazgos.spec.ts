@@ -125,6 +125,9 @@ describe('jerarquía de la ventana de hallazgos', () => {
     ];
     expect(auxDe({ archivos }, 'Compras')).toBe(archivos[1].nombre);
     expect(auxDe({ archivos }, 'Ventas')).toBeNull();
+    // El de MATERIALES va sin «AUX - ».
+    const sinAux = { ...archivos[1], nombre: 'Control de facturas Ventas con AFIP - 11-26 - MATERIALES SAN FERNANDO S.A - 8vo control.xlsx' };
+    expect(auxDe({ archivos: [...archivos, sinAux] }, 'Ventas')).toBe(sinAux.nombre);
   });
 });
 

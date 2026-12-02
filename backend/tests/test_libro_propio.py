@@ -291,3 +291,29 @@ def test_la_factura_de_credito_electronica_es_factura():
     assert _clase_comprobante("201 - Factura de Crédito electrónica MiPyMEs (FCE) A") == "FC"
     assert _clase_comprobante("202 - Nota de Débito electrónica MiPyMEs (FCE) A") == "ND"
     assert _clase_comprobante("203 - Nota de Crédito electrónica MiPyMEs (FCE) A") == "NC"
+
+
+def test_el_excel_de_materiales_va_sin_aux_y_se_reconoce_igual(tmp_path):
+    from backend.app.api.routes.web import _aux_activos
+    from backend.app.auditor.csv_arca import datos_del_nombre
+
+    ruta_arca, ruta_libro = _archivos(tmp_path)
+
+    def cruzar() -> str:
+        return Path(procesar_cruce(
+            "MATERIALES SAN FERNANDO S.A.", "Compras", "01/11/2026", "30/11/2026", str(tmp_path),
+            ruta_arca_manual=str(ruta_arca), ruta_xubio_manual=str(ruta_libro), log=lambda m: None,
+        )).name
+
+    base = "Control de facturas Compras con AFIP - 11-26 - MATERIALES SAN FERNANDO S.A"
+    assert cruzar() == f"{base} - 1er control.xlsx"
+    # Cuenta como control previo (y también uno de antes, con «AUX»): no se pisa.
+    assert cruzar() == f"{base} - 2do control.xlsx"
+    (tmp_path / f"AUX - {base} - 3er control.xlsx").write_bytes(b"")
+    nombre = cruzar()
+    assert nombre == f"{base} - 4to control.xlsx"
+
+    assert datos_del_nombre(nombre) == ("Compras", "11-26", "MATERIALES SAN FERNANDO S.A")
+    assert _aux_activos([nombre, "IVA COMPRAS - MATERIALES.xlsx"]) == {"Compras": nombre}
+    tipos = {a["nombre"]: a["tipo"] for a in ejecuciones_srv.listar_archivos(tmp_path)}
+    assert tipos[nombre] == "auditoria"

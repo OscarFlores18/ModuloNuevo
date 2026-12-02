@@ -704,7 +704,7 @@ def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
                 continue
             tipo = (
                 "auditoria"
-                if a.name.startswith("AUX - ")
+                if a.name.startswith(("AUX - ", "Control de facturas "))
                 else "arca"
                 if a.name.startswith("Mis comprobantes")
                 else "xubio"
@@ -1532,7 +1532,7 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
     libro = _archivo_de(cli, f"IVA {operacion.upper()} - ")
     tipo_arca = "Emitidos" if operacion == "Ventas" else "Recibidos"
     arca = _archivo_de(cli, f"Mis comprobantes - {tipo_arca} - ")
-    aux = _archivo_de(cli, f"AUX - Control de facturas {operacion} ")
+    aux = _archivo_de(cli, f"AUX - Control de facturas {operacion} ") or _archivo_de(cli, f"Control de facturas {operacion} ")
     if not libro or not arca or not aux:
         faltan = [n for n, v in (("Libro IVA", libro), ("ARCA", arca), ("AUX", aux)) if not v]
         raise ErrorEjecucion(
