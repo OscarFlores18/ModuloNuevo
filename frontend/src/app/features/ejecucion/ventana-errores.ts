@@ -225,6 +225,7 @@ const NOTA_EN_ERROR: Record<string, string> = {
   tipo_distinto: 'Ver «Error»: tipo distinto',
   importe_distinto: 'Ver «Error»: importe distinto',
   cuit_distinto: 'Ver «Error»: CUIT distinto',
+  numero_distinto: 'Ver «Error»: número distinto',
 };
 
 /**
@@ -679,17 +680,18 @@ function filasDe(e: Advertencia): FilaVista[] {
 
 // --- Bloque «Error»: los mal cargados en Xubio, de a pares ----------------------------
 
-type ClaseError = 'letra' | 'tipo' | 'importe' | 'cuit' | 'duplicado';
+type ClaseError = 'letra' | 'tipo' | 'importe' | 'cuit' | 'numero' | 'duplicado';
 
 const CLASE_ERROR: Partial<Record<Advertencia['tipo'], ClaseError>> = {
   letra_distinta: 'letra',
   tipo_distinto: 'tipo',
   importe_distinto: 'importe',
   cuit_distinto: 'cuit',
+  numero_distinto: 'numero',
   duplicado: 'duplicado',
 };
-const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'cuit', 'duplicado'];
-const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', cuit: 'CUIT', duplicado: 'Repetido' };
+const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'cuit', 'numero', 'duplicado'];
+const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', cuit: 'CUIT', numero: 'Número', duplicado: 'Repetido' };
 
 /** «Letra: A → C», con el valor de Xubio en rojo y el de ARCA en verde. `antes` y `despues` ya escapados. */
 function cambio(etiqueta: string, antes: string, despues: string, extra = ''): string {
@@ -737,13 +739,15 @@ function gruposError(e: Advertencia): Grupo[] {
       };
     });
   }
-  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : 'Total';
+  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : clase === 'numero' ? 'Comprobante' : 'Total';
   return paresDe(e).map(({ arca, xubio }) => {
     let correccion: string;
     if (clase === 'tipo') {
       correccion = cambio('Tipo', esc(abreviarTipo(texto(xubio['Tipo']))), esc(abreviarTipo(texto(arca['Tipo']))));
     } else if (clase === 'cuit') {
       correccion = cambio('CUIT', esc(cuit(xubio['CUIT'])), esc(cuit(arca['CUIT'])));
+    } else if (clase === 'numero') {
+      correccion = cambio('Número', esc(texto(xubio['Comprobante'])), esc(texto(arca['Comprobante'])));
     } else {
       const nx = aNumero(xubio['Total']);
       // En otra moneda se compara (y se corrige) con el total en pesos.
@@ -797,7 +801,8 @@ const NRO_COMPROBANTE = /([A-Za-z])[-\s]*(\d+)[-\s]*(\d+)/;
 
 /** El cambio de un par (letra, tipo, importe o CUIT); null si no se puede armar. */
 function cambioDe(e: Advertencia, g: Grupo): CambioPar | null {
-  if (!g.clase || g.clase === 'duplicado' || g.filas.length < 2 || !e.operacion) return null;
+  // El número distinto es una sospecha: se confirma con la factura, no se aplica solo.
+  if (!g.clase || g.clase === 'duplicado' || g.clase === 'numero' || g.filas.length < 2 || !e.operacion) return null;
   const campo: CampoCambio = g.clase;
   const arca = g.filas[0].datos;
   const xubio = g.filas[1].datos;
