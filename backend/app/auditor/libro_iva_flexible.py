@@ -277,6 +277,9 @@ def tipo_y_letra(texto: str) -> tuple[str, str]:
             letra = m.group(1)
         elif m := re.fullmatch(r"(?:FC|FAC|NC|ND|F)-?([ABCEM])", sigla):
             letra = m.group(1)
+    # «Factura de Crédito electrónica MiPyMEs (FCE)» es una factura.
+    if "FACTURA" in plano and "NOTA" not in plano:
+        return "FC", letra
     if re.search(r"\bN\s*/?\s*C\b|CRED|^NC", plano):
         return "NC", letra
     if re.search(r"\bN\s*/?\s*D\b|DEB|^ND", plano):
