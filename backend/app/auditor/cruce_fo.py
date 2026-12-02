@@ -23,6 +23,7 @@ from openpyxl.utils.dataframe import dataframe_to_rows
 from ..core.archivos_excel import guardar_excel
 from ..core.controles import ordinal, ruta_siguiente_control
 from ..core.errors import ArchivoIlegible, ArchivoNoEncontrado
+from . import libro_iva_flexible
 from .resumen_general import agregar_hoja_resumen
 
 def formatear_mes_anio(fecha_str):
@@ -293,22 +294,12 @@ def columnas_libro_iva(df: pd.DataFrame, nombre_archivo: str = "") -> pd.DataFra
 
 # --- Libro IVA propio (MATERIALES SAN FERNANDO): no usa Xubio ------------------
 # Como el programa original («Control de Materiales», caso «es_san_fernando»): el
-# Libro IVA viene del sistema del cliente y se carga a mano. Sus columnas quedan
-# en la hoja «Libro Iva» con estos nombres, en este orden.
-# Ojo: el sistema exporta cambiados los títulos de 10,5 y 27 (la columna «Iva 27»
-# trae importes al 10,5% y al revés); el original las toma por posición y así
-# quedan bien: «Iva 10,5» -> «IVA 27%», «Iva 27» -> «IVA 10.5%».
-COLUMNAS_LIBRO_PROPIO: list[tuple[str, str]] = [
-    ('fecha', 'Fecha'), ('tipo', 'Tipo SF'), ('nro comprobante', 'Comprobante SF'),
-    ('razon social', 'Proveedor'), ('cat', 'Cat'), ('cuit', 'CUIT'),
-    ('importe neto', 'ImpNeto'), ('exento', 'No Gravado Exento'),
-    ('iva 21', 'IVA 21%'), ('iva 10.5', 'IVA 27%'), ('iva 27', 'IVA 10.5%'),
-    ('iva 5.25', 'IVA 5.25%'), ('iva 2.5', 'IVA 2.5%'), ('iva no d', 'IVA NO D'),
-    ('perc iva', 'Perc. IVA'), ('perc ib', 'Perc. IIBB'), ('otras perc', 'Otras Perc'),
-    ('total', 'Total'),
-]
-_CLAVE_LIBRO_PROPIO = ('fecha', 'tipo', 'nro comprobante', 'cuit', 'total')
-IMPORTES_LIBRO_PROPIO = [c for _, c in COLUMNAS_LIBRO_PROPIO[6:]]
+# Libro IVA viene del sistema del cliente y se carga a mano. Se lee con
+# libro_iva_flexible (títulos con otras palabras, columnas sin título, el IVA de
+# cada alícuota por su cociente con el neto…) y sus columnas quedan en la hoja
+# «Libro Iva» con estos nombres, en este orden.
+COLUMNAS_LIBRO_PROPIO: list[str] = list(libro_iva_flexible.COLUMNAS.values())
+IMPORTES_LIBRO_PROPIO = [libro_iva_flexible.COLUMNAS[c] for c in libro_iva_flexible.IMPORTES]
 # Tipo del sistema del cliente -> como lo escribe el programa original.
 TIPOS_LIBRO_PROPIO = {'FC': 'Factura', 'NC': 'Nota Crédito', 'ND': 'Nota Débito'}
 # IVA del Libro propio -> alícuota (para sacar el neto de cada una).
@@ -317,38 +308,6 @@ ALICUOTAS_LIBRO_PROPIO = {
 }
 
 
-def fila_de_titulos_libro_propio(crudo: pd.DataFrame) -> int | None:
-    """La fila de títulos si el Libro IVA es el del sistema del cliente
-    («Nro comprobante», «Importe Neto», «Iva No D»...), si no ``None``."""
-    for i in range(min(20, len(crudo))):
-        titulos = {_norm_titulo(v) for v in crudo.iloc[i].tolist() if not pd.isna(v)}
-        if "nro comprobante" in titulos and "importe neto" in titulos:
-            return i
-    return None
-
-
-def columnas_libro_propio(df: pd.DataFrame, nombre_archivo: str = "") -> pd.DataFrame:
-    origen: dict[str, object] = {}
-    for c in df.columns:
-        n = _norm_titulo(c)
-        if n in dict(COLUMNAS_LIBRO_PROPIO) and n not in origen:
-            origen[n] = c
-    faltan = [n for n in _CLAVE_LIBRO_PROPIO if n not in origen]
-    if faltan:
-        raise ArchivoIlegible(
-            f"El Libro IVA{f' «{nombre_archivo}»' if nombre_archivo else ''} no tiene "
-            f"{'la columna' if len(faltan) == 1 else 'las columnas'} "
-            f"{', '.join(dict(COLUMNAS_LIBRO_PROPIO)[n] for n in faltan)}. "
-            "Exportalo de nuevo del sistema sin cambiarle las columnas.",
-            detalle={"faltan": faltan},
-        )
-    return pd.DataFrame(
-        {
-            nombre: (df[origen[clave]] if clave in origen else pd.Series(0.0, index=df.index))
-            for clave, nombre in COLUMNAS_LIBRO_PROPIO
-        },
-        index=df.index,
-    )
 
 
 # Para el Libro IVA propio los textos no hablan de Xubio (el orden importa).
@@ -1479,12 +1438,13 @@ def procesar_cruce(
     
     nombre_xubio = os.path.basename(ruta_xubio)
     # MATERIALES SAN FERNANDO trae el Libro IVA de su sistema (no de Xubio).
-    fila_propio = None if df_xubio_raw.empty else fila_de_titulos_libro_propio(df_xubio_raw)
-    libro_propio = fila_propio is not None
+    libro_propio = libro_iva_flexible.es_libro_propio(df_xubio_raw)
     if libro_propio:
         log(f"      [INFO] {operacion}: Libro IVA del sistema del cliente (no de Xubio).")
-        df_xubio = pd.read_csv(ruta_xubio, skiprows=fila_propio) if ruta_xubio.endswith('.csv') else pd.read_excel(ruta_xubio, skiprows=fila_propio)
-        df_xubio = columnas_libro_propio(df_xubio, nombre_xubio)
+        leido = libro_iva_flexible.leer(df_xubio_raw, nombre_xubio)
+        for aviso in leido.avisos:
+            log(f"      [AVISO] {operacion}: {aviso}")
+        df_xubio = leido.tabla
     elif df_xubio_raw.empty:
         df_xubio = pd.DataFrame(columns=COLUMNAS_LIBRO_IVA)
     else:
