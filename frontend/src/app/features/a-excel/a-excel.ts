@@ -19,6 +19,7 @@ import {
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
 import { HistorialPanel } from './historial-panel';
+import { ClaveGemini } from './clave-gemini';
 
 /** Lo elegido en pantalla para cada archivo que no sale de la lectura. */
 interface Extras {
@@ -58,7 +59,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
  */
 @Component({
   selector: 'app-a-excel',
-  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel],
+  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel, ClaveGemini],
   styles: `
     :host {
       /* Los colores de la app (styles.css): mismo texto, bordes y azul que las demás pantallas. */
@@ -249,6 +250,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
       titulo="Conversor de facturas"
       bajada="Subí la factura (foto, PDF o planilla): la leo, revisás lo que haga falta y la bajás a Excel o la preparás para Xubio."
     >
+      <app-clave-gemini />
       <button type="button" class="mf-btn mf-btn-suave mf-btn-chico cf-hist-btn" (click)="historialAbierto.set(true)" aria-haspopup="dialog" [attr.aria-expanded]="historialAbierto()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
         Historial

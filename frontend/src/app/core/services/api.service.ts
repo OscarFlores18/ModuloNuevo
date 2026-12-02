@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion } from '../models';
+import { AccionPausa, Ajustes, EstadoGemini, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
 import type { VistaDeArchivo } from '../ui/vista-archivo';
 
@@ -167,6 +167,18 @@ export class ApiService {
   }
   olvidarXubio(): Promise<void> {
     return firstValueFrom(this.http.delete<void>(`${this.url}/ajustes/xubio`));
+  }
+  estadoGemini(): Promise<EstadoGemini> {
+    return firstValueFrom(this.http.get<EstadoGemini>(`${this.url}/ajustes/gemini`));
+  }
+  /** Google la prueba antes de guardarla: si la rechaza, tira el error con el motivo. */
+  guardarGemini(clave: string): Promise<EstadoGemini> {
+    return firstValueFrom(
+      this.http.put<EstadoGemini>(`${this.url}/ajustes/gemini`, { clave }).pipe(errorLegible('No se pudo guardar la clave.')),
+    );
+  }
+  borrarGemini(): Promise<EstadoGemini> {
+    return firstValueFrom(this.http.delete<EstadoGemini>(`${this.url}/ajustes/gemini`).pipe(errorLegible('No se pudo borrar la clave.')));
   }
 
   // Ejecuciones

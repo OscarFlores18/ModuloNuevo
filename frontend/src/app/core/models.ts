@@ -56,6 +56,17 @@ export interface Ajustes {
   xubio: { usuario: string; tiene_clave: boolean; recordar: boolean; del_servidor: boolean };
 }
 
+/** La clave de Gemini del Conversor (GET/PUT/DELETE /api/ajustes/gemini). */
+export interface EstadoGemini {
+  configurada: boolean;
+  /** Los últimos 4 caracteres, para reconocerla; la clave nunca llega al navegador. */
+  final: string;
+  /** «entorno»: sale de una variable de entorno y manda sobre la guardada desde acá. */
+  origen: '' | 'archivo' | 'entorno';
+  /** Al guardar sin poder probarla (sin internet). */
+  aviso?: string;
+}
+
 /** Cuántos controles hubo de una operación en el período y cuál sería el próximo. */
 export interface ResumenControl {
   realizados: number;

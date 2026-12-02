@@ -732,6 +732,57 @@ def olvidar_xubio(
     creds.guardar("", "", False)
 
 
+class ClaveGeminiEntrada(BaseModel):
+    clave: str = Field(min_length=1)
+
+
+def _estado_gemini() -> dict:
+    """Si hay clave y de dónde sale; de la clave, solo los últimos 4 caracteres."""
+    from ...extraccion import entorno, gemini
+
+    actual = gemini.clave()
+    return {
+        "configurada": bool(actual),
+        "final": actual[-4:] if len(actual) >= 8 else "",
+        # «entorno»: viene de una variable de entorno, que manda sobre lo que se guarde acá.
+        "origen": entorno.origen("GEMINI_API_KEY"),
+    }
+
+
+@router.get("/ajustes/gemini")
+def estado_gemini() -> dict:
+    return _estado_gemini()
+
+
+@router.put("/ajustes/gemini", dependencies=[Depends(exigir_acceso_clientes)])
+def guardar_gemini(body: ClaveGeminiEntrada) -> dict:
+    """Prueba la clave con Google y la guarda en el .env de la carpeta de datos.
+    Si no se pudo probar (sin internet), la guarda igual y lo avisa."""
+    from ...extraccion import entorno, gemini
+
+    nueva = body.clave.strip().strip("'\"")
+    # Formato nuevo de AI Studio («AQ.…», con punto) y el viejo («AIza…»).
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{20,300}", nueva):
+        raise HTTPException(status_code=400, detail={"mensaje": "Eso no parece una clave de Gemini: copiala entera desde AI Studio."})
+    aviso = ""
+    try:
+        gemini.probar_clave(nueva)
+    except gemini.ClaveInvalida as exc:
+        raise HTTPException(status_code=400, detail={"mensaje": str(exc)}) from exc
+    except gemini.GeminiNoDisponible as exc:
+        aviso = f"{exc} Se guardó igual, sin probar."
+    entorno.guardar("GEMINI_API_KEY", nueva)
+    return {**_estado_gemini(), "aviso": aviso}
+
+
+@router.delete("/ajustes/gemini", dependencies=[Depends(exigir_acceso_clientes)])
+def borrar_gemini() -> dict:
+    from ...extraccion import entorno
+
+    entorno.guardar("GEMINI_API_KEY", "")
+    return _estado_gemini()
+
+
 # --- Actualización de la app ----------------------------------------------------
 
 
