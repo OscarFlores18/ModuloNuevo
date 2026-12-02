@@ -17,7 +17,7 @@ import { validarComprobante } from './comprobantes';
 import { RevisionComprobantes } from './revision';
 
 /** Lo que dice el nombre del AUX de la app: operación, período y cliente. */
-const NOMBRE_AUX = /^AUX - Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)(?: - \d+\S* control)?\.xlsx?$/i;
+const NOMBRE_AUX = /^(?:AUX - )?Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)(?: - \d+\S* control)?\.xlsx?$/i;
 
 interface ArchivoElegido {
   archivo: File;

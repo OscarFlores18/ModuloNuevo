@@ -460,7 +460,7 @@ export class EjecucionPantalla {
     const sinArca = new Map<string, FilaFaltanteExcel[]>();
     await Promise.all(
       e.detalle_clientes.map(async (c, indice) => {
-        if (!c.archivos.some((a) => /^AUX - Control de facturas/i.test(a.nombre))) return;
+        if (!c.archivos.some((a) => /^(?:AUX - )?Control de facturas/i.test(a.nombre))) return;
         try {
           const leido = await this.api.faltantes(id, indice);
           for (const op of ['Ventas', 'Compras'] as const) {

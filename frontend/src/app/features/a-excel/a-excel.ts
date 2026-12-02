@@ -151,6 +151,20 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-vista-sola { max-width: 720px; margin-top: 12px; }
     @media (max-width: 1000px) { .cf-grilla { grid-template-columns: minmax(0, 1fr); } }
     .cf-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .cf-sectores { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--cf-borde); border-radius: 12px; }
+    .cf-sectores-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .cf-sectores-cab h3 { margin: 0; font-size: .85rem; font-weight: 700; }
+    .cf-sectores-cab span { font-size: .75rem; color: var(--cf-tenue); }
+    .cf-sectores-lista { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+    .cf-sector { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; background: #fff; border: 1px solid var(--cf-borde); border-radius: 10px; cursor: pointer; text-align: left; font: inherit; color: inherit; transition: border-color .15s, background .15s; }
+    .cf-sector:hover { border-color: #93c5fd; }
+    .cf-sector.activo { border-color: #1d4ed8; background: #eff6ff; box-shadow: 0 0 0 1px #1d4ed8 inset; }
+    .cf-sector-n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: #16a34a; color: #fff; font-size: .78rem; font-weight: 700; }
+    .cf-sector-n.aviso { background: #d97706; }
+    .cf-sector-n.error { background: #dc2626; }
+    .cf-sector-txt { display: flex; flex-direction: column; line-height: 1.2; }
+    .cf-sector-num { font-size: .78rem; color: var(--cf-suave); font-variant-numeric: tabular-nums; }
+    .cf-sector-total { font-size: .88rem; font-weight: 700; font-variant-numeric: tabular-nums; }
     .cf-bloque { background: #fff; border: 1px solid var(--cf-borde); border-radius: 12px; overflow: hidden; }
     .cf-bloque-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--cf-borde); }
     .cf-bloque-cab h3 { margin: 0; font-size: 1rem; font-weight: 700; }
@@ -464,6 +478,25 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
               }
               <div class="cf-form">
+                @if (deEstaFoto().length) {
+                  <nav class="cf-sectores" aria-labelledby="cf-sectores-t">
+                    <div class="cf-sectores-cab">
+                      <h3 id="cf-sectores-t">Comprobantes de esta foto</h3>
+                      <span>{{ deEstaFoto().length }} {{ deEstaFoto().length === 1 ? 'leído' : 'leídos' }} con el recuadro</span>
+                    </div>
+                    <div class="cf-sectores-lista">
+                      @for (s of deEstaFoto(); track s.archivo) {
+                        <button type="button" class="cf-sector" [class.activo]="s.activo" (click)="irA(s.archivo)" [attr.aria-current]="s.activo ? 'true' : null" [title]="s.archivo">
+                          <span class="cf-sector-n" [class.aviso]="s.nivel === 'aviso'" [class.error]="s.nivel === 'error'">{{ s.n }}</span>
+                          <span class="cf-sector-txt">
+                            <span class="cf-sector-num">{{ s.numero }}</span>
+                            <span class="cf-sector-total">{{ s.total }}</span>
+                          </span>
+                        </button>
+                      }
+                    </div>
+                  </nav>
+                }
                 @if (l.tipo === 'comprobante') {
                   <section class="cf-bloque" aria-labelledby="cf-comp-t">
                     <div class="cf-bloque-cab"><h3 id="cf-comp-t">Comprobante</h3></div>
@@ -802,6 +835,19 @@ export class PasarAExcel implements OnDestroy {
   /** La foto de la lectura a la vista (la misma lectura, o la foto de la que salió el sector). */
   protected readonly origenActual = computed(() => this.origenDe(this.actual()?.archivo ?? ''));
   protected readonly recuadroActual = computed(() => this.recuadros()[this.origenActual()] ?? null);
+  /** La franja «Comprobantes de esta foto»: cada sector con su número y su total. */
+  protected readonly deEstaFoto = computed(() => {
+    const lecturas = this.lecturas();
+    return this.sectoresVista().map((s) => {
+      const l = lecturas.find((x) => x.archivo === s.archivo);
+      const total = l?.totales?.['total'];
+      return {
+        ...s,
+        numero: l?.encabezado?.['numero'] || (l?.error ? 'No se leyó' : 'Sin número'),
+        total: typeof total === 'number' ? '$ ' + aTexto(esNotaCredito(l) ? -Math.abs(total) : total) : '—',
+      };
+    });
+  });
   /** Los sectores de esa foto, dibujados en el visor con el estado de su lectura. */
   protected readonly sectoresVista = computed<SectorVista[]>(() => {
     const actual = this.actual()?.archivo;

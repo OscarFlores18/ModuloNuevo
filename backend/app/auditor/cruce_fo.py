@@ -21,7 +21,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.dataframe import dataframe_to_rows
 
 from ..core.archivos_excel import guardar_excel
-from ..core.controles import ordinal, ruta_siguiente_control
+from ..core.controles import ordinal, ruta_siguiente_control, sin_prefijo_aux
+from ..core.libro_propio import usa_libro_propio
 from ..core.errors import ArchivoIlegible, ArchivoNoEncontrado
 from . import libro_iva_flexible
 from .resumen_general import agregar_hoja_resumen
@@ -1442,6 +1443,9 @@ def procesar_cruce(
     nombre_xubio = os.path.basename(ruta_xubio)
     # MATERIALES SAN FERNANDO trae el Libro IVA de su sistema (no de Xubio).
     libro_propio = libro_iva_flexible.es_libro_propio(df_xubio_raw)
+    # El Excel de MATERIALES se llama «Control de facturas…», sin «AUX - ».
+    if not ruta_salida_manual and (libro_propio or usa_libro_propio(empresa)):
+        ruta_salida = sin_prefijo_aux(ruta_salida)
     if libro_propio:
         log(f"      [INFO] {operacion}: Libro IVA del sistema del cliente (no de Xubio).")
         leido = libro_iva_flexible.leer(df_xubio_raw, nombre_xubio)
