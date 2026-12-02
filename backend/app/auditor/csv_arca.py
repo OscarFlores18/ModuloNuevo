@@ -541,7 +541,7 @@ def excel_de(tablas: dict[str, pd.DataFrame]) -> bytes:
 # devuelve un .zip por cliente y período. No se escribe nada en las carpetas.
 
 _NOMBRE_AUX = re.compile(
-    r"^AUX - Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)"
+    r"^(?:AUX - )?Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)"
     r"(?: - \d+\S* control)?\.xlsx?$",
     re.IGNORECASE,
 )

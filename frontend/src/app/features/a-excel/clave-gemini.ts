@@ -8,7 +8,8 @@ import { DemoGemini, URL_CLAVES_GEMINI } from './demo-gemini';
 
 /**
  * «Clave de Gemini» del Conversor: el botón del encabezado (con un punto que dice si
- * hay clave), el «?» con el video de cómo sacarla y la ventana para cargarla por primera vez o cambiarla.
+ * hay clave) y la ventana para cargarla por primera vez o cambiarla, con un «?» que
+ * muestra el video de cómo sacarla.
  *
  * La clave va al .env de la carpeta de datos (PUT /api/ajustes/gemini), que Google
  * prueba antes de guardar. Nunca vuelve al navegador: solo sus últimos 4 caracteres.
@@ -17,24 +18,24 @@ import { DemoGemini, URL_CLAVES_GEMINI } from './demo-gemini';
 @Component({
   selector: 'app-clave-gemini',
   imports: [DemoGemini],
-  host: { class: 'inline-flex items-center gap-1.5' },
   template: `
     <button type="button" class="mf-btn mf-btn-suave mf-btn-chico inline-flex items-center gap-1.5" (click)="abrir()" aria-haspopup="dialog" [attr.aria-expanded]="abierto()"
       [title]="estado()?.configurada ? 'Gemini lee las fotos y capturas. Clic para cambiar la clave.' : 'Sin clave de Gemini: las fotos se leen con el OCR local. Clic para cargarla.'">
       <span class="inline-block h-2 w-2 rounded-full" [style.background]="estado() === null ? 'var(--color-tenue)' : estado()!.configurada ? 'var(--color-ok)' : 'var(--color-aviso-texto)'" aria-hidden="true"></span>
       Clave de Gemini
     </button>
-    <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" style="padding-inline: 14px" (click)="demo.abrir()" aria-haspopup="dialog"
-      aria-label="Cómo sacar la clave de Gemini" title="Video: cómo sacar la clave de Gemini">?</button>
     <app-demo-gemini #demo (cargarClave)="abrir()" />
 
     <dialog #dialogo (close)="abierto.set(false)" (click)="alClicFuera($event)" aria-labelledby="t-gemini" class="mf-dialogo w-[min(32rem,calc(100vw-2rem))]">
       <div class="flex flex-col gap-3 p-5">
-        <h2 id="t-gemini" class="m-0 text-lg font-semibold">Clave de Gemini</h2>
+        <div class="flex items-center gap-2">
+          <h2 id="t-gemini" class="m-0 text-lg font-semibold">Clave de Gemini</h2>
+          <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" style="padding-inline: 14px" (click)="abierto.set(false); demo.abrir()" aria-haspopup="dialog"
+            aria-label="Cómo sacar la clave de Gemini" title="Video: cómo sacar la clave de Gemini">?</button>
+        </div>
         <p class="mf-tenue m-0 text-sm">
           Con la clave, las fotos y capturas se leen con la IA de Google (Gemini). Sin clave, con el OCR local, que lee peor.
-          La sacás gratis en <a class="mf-btn-link underline" [href]="urlClaves" target="_blank" rel="noopener">aistudio.google.com/api-keys</a>.
-          <button type="button" class="mf-btn-link" (click)="abierto.set(false); demo.abrir()">Ver el video paso a paso</button>
+          La sacás gratis en <a class="underline" style="color: var(--color-acento)" [href]="urlClaves" target="_blank" rel="noopener">aistudio.google.com/api-keys</a>.
         </p>
 
         @if (estado(); as e) {

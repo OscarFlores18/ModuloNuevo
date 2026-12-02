@@ -958,7 +958,7 @@ def ver_archivo_ejecucion(ejecucion_id: str, indice: int, nombre: str) -> dict:
         raise HTTPException(status_code=415, detail={"mensaje": str(exc)}) from exc
 
 
-_AUX_CONTROL = re.compile(r"^AUX - Control de facturas (Ventas|Compras)\b.*\.xlsx?$", re.IGNORECASE)
+_AUX_CONTROL = re.compile(r"^(?:AUX - )?Control de facturas (Ventas|Compras)\b.*\.xlsx?$", re.IGNORECASE)
 
 
 def _aux_activos(nombres: list[str]) -> dict[str, str]:

@@ -57,6 +57,16 @@ def base_aux(operacion: str, fecha_desde: str, cliente: str) -> str:
     )
 
 
+PREFIJO_AUX = "AUX - "
+
+
+def sin_prefijo_aux(ruta: str) -> str:
+    """El mismo archivo sin «AUX - »: así se llama el de los clientes con Libro IVA
+    propio (MATERIALES). Todo lo que busca un AUX por el nombre acepta los dos."""
+    p = Path(ruta)
+    return str(p.with_name(p.name.removeprefix(PREFIJO_AUX)))
+
+
 @dataclass(frozen=True)
 class ControlPrevio:
     numero: int
@@ -66,7 +76,7 @@ class ControlPrevio:
 
 def _patron(base: str) -> re.Pattern[str]:
     return re.compile(
-        re.escape(base) + r"(?: - (\d+)\S* control)?\.xlsx$", re.IGNORECASE
+        "(?:AUX - )?" + re.escape(base.removeprefix(PREFIJO_AUX)) + r"(?: - (\d+)\S* control)?\.xlsx$", re.IGNORECASE
     )
 
 
