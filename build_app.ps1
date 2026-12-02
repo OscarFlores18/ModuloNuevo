@@ -34,7 +34,10 @@ $raiz = $PSScriptRoot
 Set-Location $raiz
 
 # Con la app abierta Windows no deja reemplazar sus archivos (dist\ControlFCT).
-if (Get-Process ControlFCT -ErrorAction SilentlyContinue) {
+# La copia instalada puede quedar abierta, salvo que además haya que instalar.
+$deDist = Join-Path $raiz 'dist'
+if (Get-Process ControlFCT -ErrorAction SilentlyContinue |
+        Where-Object { $Instalar -or -not $_.Path -or $_.Path.StartsWith($deDist, 'OrdinalIgnoreCase') }) {
     throw 'Control de Facturas está abierto: cerralo y volvé a correr este script.'
 }
 
@@ -97,7 +100,9 @@ $argumentos = @(
     '--hidden-import', 'xlwt',
     # OpenCV pesa 125 MB y la app no lo usa (las fotos se preparan con Pillow);
     # solo lo pide PaddleOCR, que no va en la app.
-    '--exclude-module', 'cv2'
+    '--exclude-module', 'cv2',
+    # Lector de imágenes AVIF de Pillow (8 MB): ningún comprobante llega así.
+    '--exclude-module', 'PIL._avif'
 )
 # Lectura de PDF (pypdfium2 trae su propia DLL de PDFium).
 $argumentos += @('--collect-all', 'pypdfium2', '--collect-all', 'pypdfium2_raw')
@@ -136,6 +141,27 @@ Remove-Item $archivoCompilacion -Force -ErrorAction SilentlyContinue
 
 $exe = Join-Path $raiz 'dist\ControlFCT\ControlFCT.exe'
 if (-not (Test-Path $exe)) { throw "No se generó $exe" }
+
+# PyInstaller repite en la raíz las DLL de Tesseract, que ya están en su carpeta
+# (~21 MB). zlib1.dll queda: también la usa Tcl (los diálogos de archivos).
+$interno = Join-Path $raiz 'dist\ControlFCT\_internal'
+$tessArmado = Join-Path $interno 'tesseract'
+if (Test-Path $tessArmado) {
+    Get-ChildItem $tessArmado -Filter '*.dll' | Where-Object { $_.Name -ne 'zlib1.dll' } | ForEach-Object {
+        $copia = Join-Path $interno $_.Name
+        if ((Test-Path $copia) -and (Get-FileHash $copia).Hash -eq (Get-FileHash $_.FullName).Hash) { Remove-Item $copia -Force }
+    }
+    # El Control inteligente de aplicaciones de Windows puede no dejar correr un .exe
+    # recién armado: eso no es una falla del armado, solo no se puede probar acá.
+    $arranca = $null
+    try {
+        & (Join-Path $tessArmado 'tesseract.exe') --version | Out-Null
+        $arranca = $LASTEXITCODE -eq 0
+    } catch {
+        Write-Host "Windows no dejó probar el Tesseract armado: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    if ($arranca -eq $false) { throw 'El Tesseract de la app no arranca.' }
+}
 
 # --- Datos (opcional) -----------------------------------------------------------
 # La misma carpeta que usa la app (config.py: ~\Documents\ControlFCT).
