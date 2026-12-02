@@ -1,4 +1,5 @@
-import { Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
+import { LADO_MINIMO, SectorVista, Zona, dentroDeLaFoto, recuadroInicial } from './sectores';
 
 const ZOOM_MAX = 4;
 const PASO = 1.25;
@@ -21,6 +22,10 @@ function dentro(centro: number, foto: number, marco: number): number {
  *
  * Con límites: se aleja hasta ver la foto entera y se mueve hasta sus bordes; si en un
  * sentido entra entera, queda centrada.
+ *
+ * Encima, el recuadro para leer una parte de la foto (una foto con varios tiques): se
+ * arrastra y se agranda desde las esquinas, y acompaña el zoom y el giro porque va en la
+ * misma capa que la imagen. También los sectores ya leídos, numerados (clic: su ficha).
  */
 @Component({
   selector: 'app-visor-imagen',
@@ -29,7 +34,23 @@ function dentro(centro: number, foto: number, marco: number): number {
     .vi-marco { position: relative; height: 100%; overflow: hidden; touch-action: none; cursor: grab; outline: none; }
     .vi-marco:focus-visible { box-shadow: inset 0 0 0 2px #1d4ed8; }
     .vi-marco.arrastrando { cursor: grabbing; }
-    .vi-marco img { display: block; width: 100%; height: auto; transform-origin: center center; user-select: none; -webkit-user-drag: none; will-change: transform; }
+    .vi-lienzo { position: relative; transform-origin: center center; will-change: transform; }
+    .vi-lienzo img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
+    .vi-sector { position: absolute; box-sizing: border-box; border: calc(2px / var(--z)) solid #16a34a; background: rgba(22, 163, 74, .06); cursor: pointer; }
+    .vi-sector.aviso { border-color: #d97706; background: rgba(217, 119, 6, .06); }
+    .vi-sector.error { border-color: #dc2626; background: rgba(220, 38, 38, .06); }
+    .vi-sector.activo { border-width: calc(3px / var(--z)); background: rgba(29, 78, 216, .08); }
+    .vi-num { position: absolute; top: calc(4px / var(--z)); left: calc(4px / var(--z)); min-width: calc(20px / var(--z)); height: calc(20px / var(--z)); padding: 0 calc(5px / var(--z)); box-sizing: border-box; border-radius: calc(10px / var(--z)); background: #16a34a; color: #fff; font: 600 calc(12px / var(--z)) / calc(20px / var(--z)) system-ui, sans-serif; text-align: center; }
+    .aviso > .vi-num { background: #d97706; }
+    .error > .vi-num { background: #dc2626; }
+    .activo > .vi-num { background: #1d4ed8; }
+    .vi-recuadro { position: absolute; box-sizing: border-box; border: calc(2px / var(--z)) dashed #1d4ed8; background: rgba(29, 78, 216, .07); box-shadow: 0 0 0 calc(1px / var(--z)) rgba(255, 255, 255, .9); cursor: move; outline: none; touch-action: none; }
+    .vi-recuadro:focus-visible { border-style: solid; }
+    .vi-asa { position: absolute; width: calc(14px / var(--z)); height: calc(14px / var(--z)); background: #1d4ed8; border: calc(2px / var(--z)) solid #fff; border-radius: calc(3px / var(--z)); box-sizing: border-box; cursor: crosshair; }
+    .vi-asa.nw { left: calc(-7px / var(--z)); top: calc(-7px / var(--z)); }
+    .vi-asa.ne { right: calc(-7px / var(--z)); top: calc(-7px / var(--z)); }
+    .vi-asa.sw { left: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); }
+    .vi-asa.se { right: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); }
   `,
   template: `
     <div
@@ -47,13 +68,40 @@ function dentro(centro: number, foto: number, marco: number): number {
       (keydown)="tecla($event)"
       (dblclick)="restablecer()"
     >
-      <img #imagen [src]="src()" (load)="restablecer()" alt="" draggable="false" [style.transform]="transformacion()" />
+      <div class="vi-lienzo" [style.transform]="transformacion()" [style.--z]="zoom()">
+        <img #imagen [src]="src()" (load)="alCargar()" alt="" draggable="false" />
+        @for (s of sectores(); track s.archivo) {
+          <div class="vi-sector" [class.aviso]="s.nivel === 'aviso'" [class.error]="s.nivel === 'error'" [class.activo]="s.activo"
+            [style.left.%]="s.x * 100" [style.top.%]="s.y * 100" [style.width.%]="s.w * 100" [style.height.%]="s.h * 100"
+            [title]="'Sector ' + s.n + ': clic para ver su ficha'" (click)="tocarSector(s.archivo)">
+            <span class="vi-num">{{ s.n }}</span>
+          </div>
+        }
+        @if (recuadro(); as r) {
+          <div class="vi-recuadro" [style.left.%]="r.x * 100" [style.top.%]="r.y * 100" [style.width.%]="r.w * 100" [style.height.%]="r.h * 100"
+            tabindex="0" role="group" aria-label="Recuadro para leer: arrastralo o movelo con las flechas; las esquinas (o Alt y las flechas) lo agrandan"
+            (pointerdown)="tomar($event, 'mover')" (pointermove)="arrastrarRecuadro($event)" (pointerup)="largar($event)" (pointercancel)="largar($event)"
+            (keydown)="teclaRecuadro($event)" (dblclick)="$event.stopPropagation()">
+            @for (a of asas; track a) { <span class="vi-asa" [class]="'vi-asa ' + a" (pointerdown)="tomar($event, a)"></span> }
+          </div>
+        }
+      </div>
     </div>
   `,
 })
 export class VisorImagen {
   readonly src = input.required<string>();
   readonly alt = input('Imagen del comprobante');
+  /** Los sectores ya leídos de esta foto. */
+  readonly sectores = input<SectorVista[]>([]);
+  /** El recuadro para leer (null: todavía no se puso; al cargar la foto se pone solo). */
+  readonly recuadro = model<Zona | null>(null);
+  /** Clic en un sector: su archivo (la lectura). */
+  readonly elegir = output<string>();
+  protected readonly asas = ['nw', 'ne', 'sw', 'se'] as const;
+  private tomado: { modo: 'mover' | 'nw' | 'ne' | 'sw' | 'se'; px: number; py: number; z: Zona; id: number } | null = null;
+  /** El arrastre de la foto se movió: el clic que lo termina no elige un sector. */
+  private movido = false;
 
   /** Con este zoom la foto entra entera en el marco (depende de su forma, del giro y del panel). */
   readonly zoomMin = signal(1);
@@ -94,6 +142,92 @@ export class VisorImagen {
 
   alejar(): void {
     this.zoomHacia(this.zoom() / PASO);
+  }
+
+  protected alCargar(): void {
+    this.restablecer();
+    if (this.recuadro()) return;
+    const img = this.imagen().nativeElement;
+    this.recuadro.set(recuadroInicial(img.naturalWidth, img.naturalHeight, this.sectores().at(-1)));
+  }
+
+  /** Lo que está dentro del recuadro, derecho como se ve (con el giro), en JPEG. */
+  async recortar(): Promise<Blob | null> {
+    const r = this.recuadro();
+    const img = this.imagen().nativeElement;
+    if (!r || !img.naturalWidth) return null;
+    const [sx, sy] = [Math.round(r.x * img.naturalWidth), Math.round(r.y * img.naturalHeight)];
+    const [sw, sh] = [Math.max(1, Math.round(r.w * img.naturalWidth)), Math.max(1, Math.round(r.h * img.naturalHeight))];
+    const giro = this.giro();
+    const lienzo = document.createElement('canvas');
+    [lienzo.width, lienzo.height] = giro % 180 ? [sh, sw] : [sw, sh];
+    const ctx = lienzo.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+    ctx.translate(lienzo.width / 2, lienzo.height / 2);
+    ctx.rotate((giro * Math.PI) / 180);
+    ctx.drawImage(img, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+    return new Promise((ok) => lienzo.toBlob(ok, 'image/jpeg', 0.92));
+  }
+
+  /** Un desplazamiento en la pantalla, en fracciones de la foto sin girar. */
+  private aFoto(dx: number, dy: number): [number, number] {
+    const g = this.giro();
+    const [lx, ly] = g === 90 ? [dy, -dx] : g === 180 ? [-dx, -dy] : g === 270 ? [-dy, dx] : [dx, dy];
+    const img = this.imagen().nativeElement;
+    const z = this.zoom();
+    return [lx / (img.offsetWidth * z || 1), ly / (img.offsetHeight * z || 1)];
+  }
+
+  protected tomar(e: PointerEvent, modo: 'mover' | 'nw' | 'ne' | 'sw' | 'se'): void {
+    const z = this.recuadro();
+    e.stopPropagation();
+    if (e.button !== 0 || !z || this.tomado) return;
+    e.preventDefault();
+    this.tomado = { modo, px: e.clientX, py: e.clientY, z, id: e.pointerId };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  }
+
+  protected arrastrarRecuadro(e: PointerEvent): void {
+    const t = this.tomado;
+    if (!t || e.pointerId !== t.id) return;
+    e.stopPropagation();
+    const [fx, fy] = this.aFoto(e.clientX - t.px, e.clientY - t.py);
+    const z = t.z;
+    if (t.modo === 'mover') {
+      this.recuadro.set(dentroDeLaFoto({ ...z, x: z.x + fx, y: z.y + fy }));
+      return;
+    }
+    const lim = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+    let [izq, arr, der, aba] = [z.x, z.y, z.x + z.w, z.y + z.h];
+    if (t.modo.includes('w')) izq = lim(izq + fx, 0, der - LADO_MINIMO);
+    if (t.modo.includes('e')) der = lim(der + fx, izq + LADO_MINIMO, 1);
+    if (t.modo.includes('n')) arr = lim(arr + fy, 0, aba - LADO_MINIMO);
+    if (t.modo.includes('s')) aba = lim(aba + fy, arr + LADO_MINIMO, 1);
+    this.recuadro.set({ x: izq, y: arr, w: der - izq, h: aba - arr });
+  }
+
+  protected largar(e: PointerEvent): void {
+    if (!this.tomado || e.pointerId !== this.tomado.id) return;
+    e.stopPropagation();
+    this.tomado = null;
+  }
+
+  /** Con el recuadro enfocado, las flechas lo mueven (Mayús: más rápido; Alt: lo agrandan o achican). */
+  protected teclaRecuadro(e: KeyboardEvent): void {
+    const z = this.recuadro();
+    const paso = e.shiftKey ? 0.05 : 0.01;
+    const d: Record<string, [number, number]> = { ArrowLeft: [-paso, 0], ArrowRight: [paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso] };
+    if (!z || !d[e.key]) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const [dx, dy] = d[e.key];
+    this.recuadro.set(dentroDeLaFoto(e.altKey ? { ...z, w: z.w + dx, h: z.h + dy } : { ...z, x: z.x + dx, y: z.y + dy }));
+  }
+
+  protected tocarSector(archivo: string): void {
+    if (!this.movido) this.elegir.emit(archivo);
   }
 
   restablecer(): void {
@@ -154,12 +288,14 @@ export class VisorImagen {
   protected empezar(e: PointerEvent): void {
     if (e.button !== 0) return;
     this.inicio = { px: e.clientX, py: e.clientY, x: this.x(), y: this.y(), id: e.pointerId };
+    this.movido = false;
     this.marco().nativeElement.setPointerCapture(e.pointerId);
     this.arrastrando.set(true);
   }
 
   protected mover(e: PointerEvent): void {
     if (!this.inicio || e.pointerId !== this.inicio.id) return;
+    if (Math.abs(e.clientX - this.inicio.px) + Math.abs(e.clientY - this.inicio.py) > 4) this.movido = true;
     this.x.set(this.inicio.x + e.clientX - this.inicio.px);
     this.y.set(this.inicio.y + e.clientY - this.inicio.py);
     this.limitar();

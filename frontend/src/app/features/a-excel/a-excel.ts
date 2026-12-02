@@ -8,6 +8,7 @@ import { AlertasService } from '../../core/ui/alertas.service';
 import { Alerta } from '../../core/ui/alerta';
 import { Encabezado } from '../../core/ui/encabezado';
 import { VistaArchivo } from './vista-archivo';
+import { SectorVista, Zona, nombreDeSector, recuadroInicial, sectorCoincidente } from './sectores';
 import { corta } from './verificaciones';
 import { ToastService } from '../../core/ui/toast';
 import {
@@ -147,8 +148,23 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-revision { display: flex; flex-direction: column; gap: 16px; }
     .cf-grilla { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; align-items: start; }
     .cf-grilla.sin-vista { grid-template-columns: minmax(0, 1fr); }
+    .cf-vista-sola { max-width: 720px; margin-top: 12px; }
     @media (max-width: 1000px) { .cf-grilla { grid-template-columns: minmax(0, 1fr); } }
     .cf-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .cf-sectores { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--cf-borde); border-radius: 12px; }
+    .cf-sectores-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .cf-sectores-cab h3 { margin: 0; font-size: .85rem; font-weight: 700; }
+    .cf-sectores-cab span { font-size: .75rem; color: var(--cf-tenue); }
+    .cf-sectores-lista { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+    .cf-sector { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; background: #fff; border: 1px solid var(--cf-borde); border-radius: 10px; cursor: pointer; text-align: left; font: inherit; color: inherit; transition: border-color .15s, background .15s; }
+    .cf-sector:hover { border-color: #93c5fd; }
+    .cf-sector.activo { border-color: #1d4ed8; background: #eff6ff; box-shadow: 0 0 0 1px #1d4ed8 inset; }
+    .cf-sector-n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: #16a34a; color: #fff; font-size: .78rem; font-weight: 700; }
+    .cf-sector-n.aviso { background: #d97706; }
+    .cf-sector-n.error { background: #dc2626; }
+    .cf-sector-txt { display: flex; flex-direction: column; line-height: 1.2; }
+    .cf-sector-num { font-size: .78rem; color: var(--cf-suave); font-variant-numeric: tabular-nums; }
+    .cf-sector-total { font-size: .88rem; font-weight: 700; font-variant-numeric: tabular-nums; }
     .cf-bloque { background: #fff; border: 1px solid var(--cf-borde); border-radius: 12px; overflow: hidden; }
     .cf-bloque-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--cf-borde); }
     .cf-bloque-cab h3 { margin: 0; font-size: 1rem; font-weight: 700; }
@@ -380,6 +396,16 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
 
           @if (l.error) {
             <app-alerta class="cf-alerta-lectura" nivel="error" [mensajes]="[l.error]" />
+            <!-- La foto entera no se leyó: igual se puede leer por partes con el recuadro. -->
+            @if (vista(); as v) {
+              @if (v.tipo === 'imagen') {
+                <div class="cf-vista-sola">
+                  <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
+                    [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                    [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
+                </div>
+              }
+            }
           } @else {
             @if (l.tipo === 'comprobante') {
               <div class="cf-estudio" data-tour="ax-estudio">
@@ -447,9 +473,30 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
           <section class="cf-revision" id="ax-revision" aria-label="Revisión" data-tour="ax-verificar">
             <div class="cf-grilla" [class.sin-vista]="!vista()">
               @if (vista(); as v) {
-                <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="l.archivo" />
+                <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
+                  [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                  [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
               }
               <div class="cf-form">
+                @if (deEstaFoto().length) {
+                  <nav class="cf-sectores" aria-labelledby="cf-sectores-t">
+                    <div class="cf-sectores-cab">
+                      <h3 id="cf-sectores-t">Comprobantes de esta foto</h3>
+                      <span>{{ deEstaFoto().length }} {{ deEstaFoto().length === 1 ? 'leído' : 'leídos' }} con el recuadro</span>
+                    </div>
+                    <div class="cf-sectores-lista">
+                      @for (s of deEstaFoto(); track s.archivo) {
+                        <button type="button" class="cf-sector" [class.activo]="s.activo" (click)="irA(s.archivo)" [attr.aria-current]="s.activo ? 'true' : null" [title]="s.archivo">
+                          <span class="cf-sector-n" [class.aviso]="s.nivel === 'aviso'" [class.error]="s.nivel === 'error'">{{ s.n }}</span>
+                          <span class="cf-sector-txt">
+                            <span class="cf-sector-num">{{ s.numero }}</span>
+                            <span class="cf-sector-total">{{ s.total }}</span>
+                          </span>
+                        </button>
+                      }
+                    </div>
+                  </nav>
+                }
                 @if (l.tipo === 'comprobante') {
                   <section class="cf-bloque" aria-labelledby="cf-comp-t">
                     <div class="cf-bloque-cab"><h3 id="cf-comp-t">Comprobante</h3></div>
@@ -768,6 +815,13 @@ export class PasarAExcel implements OnDestroy {
   protected readonly error = signal<string | null>(null);
   /** archivo → vista previa (object URL de la imagen o del PDF). */
   private readonly vistas = signal<Record<string, Vista>>({});
+  /**
+   * Foto → sus sectores: los recortes que se leyeron aparte (una foto con varios tiques).
+   * Cada sector es una lectura más, con su nombre («foto · 2.jpg»), y usa la vista de la foto.
+   */
+  private readonly sectores = signal<Record<string, { archivo: string; zona: Zona; n: number }[]>>({});
+  /** Foto → dónde está su recuadro para leer (null: lo pone el visor al cargarla). */
+  private readonly recuadros = signal<Record<string, Zona | null>>({});
   /** archivo → la imagen o el PDF original, para guardarlo en el historial al exportar. */
   private readonly originales = new Map<string, File>();
   /** archivo → espera para volver a verificarlo (cada archivo la suya: cambiar de pestaña no la pierde). */
@@ -776,7 +830,32 @@ export class PasarAExcel implements OnDestroy {
   protected readonly actual = computed(() => this.lecturas()[this.indice()] ?? null);
   protected readonly vista = computed(() => {
     const l = this.actual();
-    return l ? (this.vistas()[l.archivo] ?? null) : null;
+    return l ? (this.vistas()[this.origenDe(l.archivo)] ?? null) : null;
+  });
+  /** La foto de la lectura a la vista (la misma lectura, o la foto de la que salió el sector). */
+  protected readonly origenActual = computed(() => this.origenDe(this.actual()?.archivo ?? ''));
+  protected readonly recuadroActual = computed(() => this.recuadros()[this.origenActual()] ?? null);
+  /** La franja «Comprobantes de esta foto»: cada sector con su número y su total. */
+  protected readonly deEstaFoto = computed(() => {
+    const lecturas = this.lecturas();
+    return this.sectoresVista().map((s) => {
+      const l = lecturas.find((x) => x.archivo === s.archivo);
+      const total = l?.totales?.['total'];
+      return {
+        ...s,
+        numero: l?.encabezado?.['numero'] || (l?.error ? 'No se leyó' : 'Sin número'),
+        total: typeof total === 'number' ? '$ ' + aTexto(esNotaCredito(l) ? -Math.abs(total) : total) : '—',
+      };
+    });
+  });
+  /** Los sectores de esa foto, dibujados en el visor con el estado de su lectura. */
+  protected readonly sectoresVista = computed<SectorVista[]>(() => {
+    const actual = this.actual()?.archivo;
+    const lecturas = this.lecturas();
+    return (this.sectores()[this.origenActual()] ?? []).map((s) => {
+      const l = lecturas.find((x) => x.archivo === s.archivo);
+      return { ...s.zona, archivo: s.archivo, n: s.n, nivel: l ? this.estadoArchivo(l).nivel : 'aviso', activo: s.archivo === actual };
+    });
   });
   // El CAE no se muestra: sus controles tampoco.
   private readonly verificaciones = computed(() => (this.actual()?.verificaciones ?? []).filter((v) => v.campo !== 'cae'));
@@ -1436,21 +1515,102 @@ export class PasarAExcel implements OnDestroy {
   protected quitar(i: number): void {
     const l = this.lecturas()[i];
     if (!l) return;
-    const v = this.vistas()[l.archivo];
-    if (v) {
-      URL.revokeObjectURL(v.url);
-      const { [l.archivo]: _, ...resto } = this.vistas();
-      this.vistas.set(resto);
+    const origen = this.origenDe(l.archivo);
+    if (origen !== l.archivo) {
+      this.sectores.update((m) => ({ ...m, [origen]: (m[origen] ?? []).filter((s) => s.archivo !== l.archivo) }));
     }
     this.originales.delete(l.archivo);
     this.lecturas.update((ls) => ls.filter((_, j) => j !== i));
+    this.liberarVista(origen);
     const n = this.lecturas().length;
     if (this.indice() >= n) this.indice.set(Math.max(0, n - 1));
+  }
+
+  /** La vista de la foto se suelta cuando ya no queda ni la foto ni ninguno de sus sectores. */
+  private liberarVista(origen: string): void {
+    if (this.lecturas().some((x) => x.archivo === origen) || (this.sectores()[origen] ?? []).length) return;
+    const v = this.vistas()[origen];
+    if (v) {
+      URL.revokeObjectURL(v.url);
+      const { [origen]: _, ...resto } = this.vistas();
+      this.vistas.set(resto);
+    }
+    const { [origen]: _s, ...sectores } = this.sectores();
+    this.sectores.set(sectores);
+    const { [origen]: _r, ...recuadros } = this.recuadros();
+    this.recuadros.set(recuadros);
+  }
+
+  // --- Sectores: una foto con varios comprobantes -------------------------------------
+
+  /** La foto de la que salió el sector (o el mismo archivo, si no es un sector). */
+  private origenDe(archivo: string): string {
+    for (const [origen, lista] of Object.entries(this.sectores())) {
+      if (lista.some((s) => s.archivo === archivo)) return origen;
+    }
+    return archivo;
+  }
+
+  protected ponerRecuadro(zona: Zona | null): void {
+    const origen = this.origenActual();
+    if (origen) this.recuadros.update((m) => ({ ...m, [origen]: zona }));
+  }
+
+  protected irA(archivo: string): void {
+    const i = this.lecturas().findIndex((l) => l.archivo === archivo);
+    if (i >= 0) this.indice.set(i);
+  }
+
+  /**
+   * «Leer recuadro»: el recorte se lee como un comprobante aparte. Si el recuadro está
+   * sobre un sector ya leído, lo vuelve a leer (lo reemplaza); si no, es un sector nuevo
+   * y el recuadro pasa al lado, donde suele estar el siguiente tique.
+   */
+  protected async leerSector({ recorte, zona }: { recorte: Blob; zona: Zona }): Promise<void> {
+    const origen = this.origenActual();
+    if (!origen || this.leyendo()) return;
+    const propios = this.sectores()[origen] ?? [];
+    const mismo = sectorCoincidente(zona, propios.map((s) => ({ ...s.zona, archivo: s.archivo, n: s.n })));
+    const n = mismo?.n ?? Math.max(0, ...propios.map((s) => s.n)) + 1;
+    const nombre = mismo?.archivo ?? nombreDeSector(origen, n);
+    const archivo = new File([recorte], nombre, { type: 'image/jpeg' });
+    this.error.set(null);
+    this.leyendo.set(true);
+    try {
+      const { lecturas } = await this.api.leerAExcel([{ nombre, contenido: await base64De(archivo) }]);
+      if (!lecturas[0]) return;
+      const nueva = aplicarContrapartes({ ...lecturas[0], archivo: nombre });
+      this.originales.set(nombre, archivo);
+      this.olvidarXubio(nombre);
+      this.extrasPorArchivo.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== nombre)));
+      const sectores = [...propios.filter((s) => s.archivo !== nombre), { archivo: nombre, zona, n }].sort((a, b) => a.n - b.n);
+      this.sectores.update((m) => ({ ...m, [origen]: sectores }));
+      // Releído: en su lugar. Nuevo: después de la foto y de sus otros sectores.
+      const ls = this.lecturas();
+      let pos = ls.findIndex((x) => x.archivo === nombre);
+      if (pos >= 0) {
+        this.lecturas.set(ls.map((x, i) => (i === pos ? nueva : x)));
+      } else {
+        const grupo = new Set([origen, ...sectores.map((s) => s.archivo)]);
+        pos = ls.reduce((ultimo, x, i) => (grupo.has(x.archivo) ? i : ultimo), -1) + 1;
+        this.lecturas.set([...ls.slice(0, pos), nueva, ...ls.slice(pos)]);
+        this.recuadros.update((m) => ({ ...m, [origen]: recuadroInicial(1, 1, zona) }));
+      }
+      this.indice.set(pos);
+      const h = this.historial.deLectura(nueva);
+      if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
+    } catch (err) {
+      this.error.set(mensajeDeError(err, 'No se pudo leer el recuadro.'));
+    } finally {
+      this.leyendo.set(false);
+    }
   }
 
   protected limpiar(): void {
     Object.values(this.vistas()).forEach((v) => URL.revokeObjectURL(v.url));
     this.vistas.set({});
+    this.sectores.set({});
+    this.recuadros.set({});
     this.originales.clear();
     this.lecturas.set([]);
     this.extrasPorArchivo.set({});
@@ -1491,6 +1651,8 @@ export class PasarAExcel implements OnDestroy {
         vistas[a.name] = this.vistaDe(a, tipo);
       }
       this.vistas.set(vistas);
+      // Una foto subida otra vez: su recuadro vuelve a empezar.
+      this.recuadros.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !validos.some((a) => a.name === k))));
       // Los nuevos reemplazan a los del mismo nombre; el primero nuevo queda a la vista.
       const nombres = new Set(lecturas.map((l) => l.archivo));
       const resto = this.lecturas().filter((l) => !nombres.has(l.archivo));
