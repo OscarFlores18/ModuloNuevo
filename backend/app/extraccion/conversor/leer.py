@@ -110,7 +110,7 @@ def _leer_imagen(nombre: str, contenido: bytes, motor: str | None = None) -> Lec
     - gemini: solo Gemini, sin plazo ni respaldo;
     - paddle / tesseract: solo ese OCR local;
     - auto: las capturas limpias, primero el OCR local en una pasada: si cierra,
-      listo. Si no, Gemini con plazo (GEMINI_PLAZO_S, 15 s); si no hay clave, falla,
+      listo. Si no, Gemini con plazo (GEMINI_PLAZO_S, 40 s); si no hay clave, falla,
       da 429/503 o tarda, el OCR local (PaddleOCR o Tesseract)."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -166,8 +166,8 @@ def _leer_pil(nombre: str, imagen, motor: str | None = None, captura: bool = Fal
             lectura = _leer_local(nombre, imagen, lectura)
             if not lectura.texto:
                 lectura.avisos.append(
-                    "Para leer imágenes con IA, poné la clave de Gemini (GEMINI_API_KEY) en el archivo .env "
-                    "de la carpeta de datos de la app y volvé a subir la imagen."
+                    "Para leer imágenes con IA, cargá la clave de Gemini con el botón «Clave de Gemini» "
+                    "del Conversor de facturas y volvé a subir la imagen."
                 )
     if qrs:
         lectura = _aplicar_qr(lectura, qrs[0])

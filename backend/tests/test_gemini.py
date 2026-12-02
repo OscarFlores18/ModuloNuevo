@@ -97,7 +97,7 @@ def test_clave_y_plazo_desde_env_de_la_carpeta_de_datos(monkeypatch, tmp_path):
         monkeypatch.delenv(nombre, raising=False)
     monkeypatch.setattr(entorno.config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(entorno.config, "BACKEND_DIR", tmp_path / "otro")
-    assert gemini.plazo_auto() == 15.0
+    assert gemini.plazo_auto() == 40.0
     (tmp_path / ".env").write_text('# clave\nGEMINI_API_KEY="abc123"\nGEMINI_PLAZO_S=10  # más\n', encoding="utf-8")
     assert gemini.clave() == "abc123" and gemini.plazo_auto() == 10.0
 
@@ -156,6 +156,31 @@ def test_con_plazo_nunca_pide_menos_de_10_s_y_empieza_por_el_rapido(monkeypatch)
     assert gemini._pedir(Cliente(), types, errors, b"jpeg", plazo_s=3) == "respuesta"
     assert [m for m, _ in pedidos] == ["gemini-3.1-flash-lite", "primero", "gemini-3.5-flash"]
     assert all(t >= 10_000 for _, t in pedidos)
+
+
+def test_con_plazo_no_reintenta_el_saturado_y_despues_empieza_por_el_que_contesto(monkeypatch):
+    # En los picos de demanda: el 503 pasa enseguida al siguiente, y la foto
+    # siguiente va directo al que contestó, sin gastar el plazo en los saturados.
+    from google.genai import errors, types
+
+    monkeypatch.setattr(gemini, "modelo", lambda: "primero")
+    pedidos = []
+
+    class Modelos:
+        def generate_content(self, model, contents, config):
+            pedidos.append(model)
+            if model != "gemini-3.5-flash":
+                raise errors.ServerError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+            return "respuesta"
+
+    class Cliente:
+        models = Modelos()
+
+    assert gemini._pedir(Cliente(), types, errors, b"jpeg", plazo_s=30) == "respuesta"
+    assert pedidos == ["gemini-3.1-flash-lite", "primero", "gemini-3.5-flash"]
+    pedidos.clear()
+    assert gemini._pedir(Cliente(), types, errors, b"jpeg", plazo_s=30) == "respuesta"
+    assert pedidos == ["gemini-3.5-flash"]
 
 
 def test_gemini_con_plazo_vencido_no_espera():

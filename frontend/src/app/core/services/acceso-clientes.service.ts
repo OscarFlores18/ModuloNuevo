@@ -102,7 +102,8 @@ export class AccesoClientesService {
 
 /** Le agrega el token a los pedidos de clientes y re-bloquea si el backend lo rechaza. */
 export const accesoClientesInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(`${environment.apiUrl}/clientes`)) return next(req);
+  // Las credenciales de Ajustes (Xubio, clave de Gemini) piden la misma contraseña.
+  if (!req.url.startsWith(`${environment.apiUrl}/clientes`) && !req.url.startsWith(`${environment.apiUrl}/ajustes`)) return next(req);
   const acceso = inject(AccesoClientesService);
   const token = acceso.token();
   const pedido = token ? req.clone({ setHeaders: { 'X-Clientes-Token': token } }) : req;

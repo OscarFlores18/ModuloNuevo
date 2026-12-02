@@ -11,7 +11,7 @@ entorno.py):
 - ``GEMINI_API_KEY``: la clave.
 - ``GEMINI_MODELO``: el modelo, por si Google retira el de ``MODELO``.
 - ``GEMINI_PLAZO_S``: en modo «auto», cuánto se le espera antes de leer con el OCR
-  local (15 s).
+  local (40 s).
 
 Sin clave, o si Gemini falla (sin internet, cuota gratuita agotada…), la app
 sigue con el OCR local (PaddleOCR o Tesseract) y lo avisa.
@@ -37,10 +37,16 @@ LADO_MAXIMO = 1600
 ESPERA_S = 60
 # En modo «auto» del Conversor: si Gemini no contesta en este tiempo (o da 429/503),
 # la imagen se lee con el OCR local. Se cambia con GEMINI_PLAZO_S.
-PLAZO_AUTO_S = 15.0
+# 40 s: con 15, en los picos de demanda casi nunca llegaba y parecía que la clave no andaba.
+PLAZO_AUTO_S = 40.0
 # Google rechaza (400) un pedido con un plazo menor a este.
 PLAZO_MINIMO_S = 10.0
 MOTOR = "gemini"
+
+
+# Los avisos de demora o saturación: el problema es de Google, no de la clave.
+SATURADO = "Gemini (Google) está con mucha demanda"
+CLAVE_BIEN = ": tu clave está bien."
 
 
 class GeminiNoDisponible(RuntimeError):
@@ -57,6 +63,35 @@ def modelo() -> str:
 
 def plazo_auto() -> float:
     return numero("GEMINI_PLAZO_S", PLAZO_AUTO_S)
+
+
+class ClaveInvalida(ValueError):
+    """Google rechazó la clave: el mensaje es para mostrarle a la persona."""
+
+
+def probar_clave(nueva: str) -> None:
+    """Pregunta a Google por el modelo con esa clave (no gasta cupo). Lanza
+    ClaveInvalida si la rechaza y GeminiNoDisponible si no se pudo preguntar
+    (sin internet, SDK sin instalar…)."""
+    try:
+        from google import genai
+        from google.genai import errors, types
+    except ImportError as exc:
+        raise GeminiNoDisponible("Esta instalación no tiene el paquete de Gemini (google-genai).") from exc
+    try:
+        cliente = genai.Client(
+            api_key=nueva,
+            http_options=types.HttpOptions(timeout=15_000, retry_options=types.HttpRetryOptions(attempts=1)),
+        )
+        cliente.models.get(model=modelo())
+    except errors.APIError as exc:
+        if exc.code in (400, 401, 403):
+            raise ClaveInvalida("Google rechazó la clave: revisá que esté completa y que sea de Gemini (AI Studio).") from exc
+        # 404 (el modelo ya no está), 429, 5xx: la clave anduvo.
+        logger.info("Prueba de la clave de Gemini: %s %s", exc.code, exc.message)
+    except Exception as exc:  # sin internet, tiempo agotado…
+        logger.warning("No se pudo probar la clave de Gemini: %s", exc)
+        raise GeminiNoDisponible("No se pudo conectar con Gemini para probarla (¿hay internet?).") from exc
 
 
 def disponible() -> bool:
@@ -147,7 +182,7 @@ def _json_de(texto: str) -> dict:
 
 
 # Si un modelo está saturado (503), falla del lado de Google (500) o tarda
-# demasiado, se reintenta una vez y se pasa al siguiente. El «lite» es el que mejor
+# demasiado, se pasa al siguiente (sin plazo, antes se reintenta una vez). El «lite» es el que mejor
 # aguanta los picos de demanda (respondió en 2 s cuando los otros daban 503).
 # El cupo gratuito es por modelo y por día (20 pedidos cada uno): con varios de
 # respaldo, la app sigue leyendo aunque el primero se haya quedado sin cupo.
@@ -174,6 +209,22 @@ def _demora_s(exc) -> float | None:
 def _con_cupo(modelos: list[str]) -> list[str]:
     ahora = time.monotonic()
     return [m for m in modelos if _sin_cupo_hasta.get(m, 0) <= ahora]
+
+
+# En los picos de demanda casi todos dan 503 y uno solo contesta (y no siempre el
+# mismo): el último que contestó va primero, y los que dieron 503/504 hace poco, al
+# final. Si no, cada foto gastaba el plazo probando los saturados.
+SATURADO_POR_S = 120.0
+_saturado_hasta: dict[str, float] = {}
+_ultimo_que_contesto: str | None = None
+
+
+def _ordenar(modelos: list[str]) -> list[str]:
+    ahora = time.monotonic()
+    primero = [m for m in modelos if m == _ultimo_que_contesto]
+    libres = [m for m in modelos if m != _ultimo_que_contesto and _saturado_hasta.get(m, 0) <= ahora]
+    saturados = [m for m in modelos if m != _ultimo_que_contesto and _saturado_hasta.get(m, 0) > ahora]
+    return primero + libres + saturados
 
 
 # Sin plazo (no hay OCR local para seguir): si todos los modelos dan el límite por
@@ -234,12 +285,14 @@ def _generar(cliente, types, errors, m: str, jpeg: bytes, extra: dict):
 
 
 def _pedir_una_vuelta(cliente, types, errors, jpeg: bytes, plazo_s: float | None = None):
+    global _ultimo_que_contesto
     modelos = list(dict.fromkeys([modelo(), *RESPALDOS]))
     if plazo_s:
         # Con plazo, primero el más rápido: el resto suele tardar más que el plazo.
         modelos = list(dict.fromkeys([RAPIDO, *modelos]))
     if not (modelos := _con_cupo(modelos)):
         raise GeminiNoDisponible("Gemini: se usó todo el cupo gratuito del día de todos los modelos. Se renueva mañana.")
+    modelos = _ordenar(modelos)
     fin = time.monotonic() + plazo_s if plazo_s else None
     ultimo: Exception | None = None
     for m in modelos:
@@ -250,7 +303,10 @@ def _pedir_una_vuelta(cliente, types, errors, jpeg: bytes, plazo_s: float | None
             # Google no acepta plazos menores a PLAZO_MINIMO_S (responde 400).
             extra = {"http_options": types.HttpOptions(timeout=int(max(restante, PLAZO_MINIMO_S) * 1000))} if restante else {}
             try:
-                return _generar(cliente, types, errors, m, jpeg, extra)
+                respuesta = _generar(cliente, types, errors, m, jpeg, extra)
+                _ultimo_que_contesto = m
+                _saturado_hasta.pop(m, None)
+                return respuesta
             except errors.APIError as exc:
                 if exc.code == 429:
                     # El cupo gratuito es por modelo: sin reintentar, al siguiente. Sin
@@ -274,6 +330,9 @@ def _pedir_una_vuelta(cliente, types, errors, jpeg: bytes, plazo_s: float | None
                     break
                 if exc.code not in (500, 503, 504):
                     raise
+                _saturado_hasta[m] = time.monotonic() + SATURADO_POR_S
+                if _ultimo_que_contesto == m:
+                    _ultimo_que_contesto = None
                 if exc.code == 504:
                     # Se le acabó el plazo: reintentar el mismo modelo tarda lo mismo.
                     if not (isinstance(ultimo, errors.APIError) and ultimo.code == 429):
@@ -283,7 +342,11 @@ def _pedir_una_vuelta(cliente, types, errors, jpeg: bytes, plazo_s: float | None
                 if not (isinstance(ultimo, errors.APIError) and ultimo.code == 429):
                     ultimo = exc
                 logger.info("Gemini %s respondió %s (intento %s).", m, exc.code, intento + 1)
+                if fin:
+                    # Con plazo, reintentar el saturado al instante casi nunca anda: al siguiente.
+                    break
             except Exception as exc:  # tiempo agotado: al siguiente modelo
+                _saturado_hasta[m] = time.monotonic() + SATURADO_POR_S
                 ultimo = exc
                 logger.info("Gemini %s no respondió a tiempo: %s", m, exc)
                 break
@@ -313,9 +376,9 @@ def leer_imagen(imagen, plazo_s: float | None = None) -> dict:
     except errors.APIError as exc:
         logger.warning("Gemini respondió %s: %s", exc.code, exc.message)
         if exc.code == 504:
-            raise GeminiNoDisponible(f"Gemini no contestó en {plazo_s or ESPERA_S:g} s.") from exc
+            raise GeminiNoDisponible(f"{SATURADO} y no contestó en {plazo_s or ESPERA_S:g} s{CLAVE_BIEN}") from exc
         if exc.code in (500, 503):
-            raise GeminiNoDisponible("Gemini está saturado en este momento (mucha demanda). Probá de nuevo en un rato.") from exc
+            raise GeminiNoDisponible(f"{SATURADO} en este momento{CLAVE_BIEN} Probá de nuevo en un rato.") from exc
         if exc.code == 429:
             if "PerDay" in str(exc):
                 raise GeminiNoDisponible("Gemini: se usó todo el cupo gratuito del día. Se renueva mañana.") from exc
@@ -330,7 +393,7 @@ def leer_imagen(imagen, plazo_s: float | None = None) -> dict:
     except Exception as exc:  # sin internet, tiempo agotado…
         logger.warning("Gemini no respondió: %s", exc)
         if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower() or "timeout" in type(exc).__name__.lower():
-            raise GeminiNoDisponible(f"Gemini no contestó en {plazo_s or ESPERA_S:g} s.") from exc
+            raise GeminiNoDisponible(f"{SATURADO} y no contestó en {plazo_s or ESPERA_S:g} s{CLAVE_BIEN}") from exc
         raise GeminiNoDisponible("No se pudo conectar con Gemini (¿hay internet?).") from exc
     try:
         datos = _json_de(respuesta.text or "")
