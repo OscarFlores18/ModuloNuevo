@@ -1,23 +1,33 @@
 import { Component, HostListener, computed, inject, output, signal } from '@angular/core';
+import { AlertasService } from '../../core/ui/alertas.service';
 import { aTexto } from './logica';
-import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
+import { EstadoHistorial, HistorialConversor, RegistroHistorial, textoEstados } from './historial';
+
+/** Un día del historial: «Hoy · 01/12», con sus comprobantes. */
+interface GrupoHistorial {
+  dia: string;
+  titulo: string;
+  registros: RegistroHistorial[];
+}
 
 /**
  * El historial del Conversor en un panel que se abre desde la derecha, encima de la
  * pantalla (no le quita lugar al editor). Se cierra con la ×, con Esc o tocando afuera.
+ * Guarda los datos extraídos, no los archivos: tocar una tarjeta los carga en el editor.
  */
 @Component({
   selector: 'app-historial-panel',
   styles: `
-    :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: var(--color-ok); }
+    :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: var(--color-ok); --h-aviso: #b45309; --h-aviso-suave: #fffbeb; }
     .fondo { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .28); animation: aparece .15s ease-out; }
     .panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(440px, 100vw); background: #fff; border-left: 1px solid var(--h-borde); box-shadow: -12px 0 32px rgba(15, 23, 42, .14); animation: entra .18s ease-out; font-size: .92rem; color: var(--color-texto); }
     @keyframes aparece { from { opacity: 0; } }
     @keyframes entra { from { transform: translateX(24px); opacity: 0; } }
     .cab { display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 12px; border-bottom: 1px solid var(--h-borde); }
-    .titulo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .titulo { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
     .titulo h2 { margin: 0; font-size: 1.05rem; font-weight: 700; }
-    .x { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: #94a3b8; cursor: pointer; }
+    .sub { margin: 2px 0 0; font-size: .78rem; color: var(--h-tenue); }
+    .x { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: #94a3b8; cursor: pointer; }
     .x:hover { background: #f1f5f9; color: var(--color-texto); }
     .x svg { width: 14px; height: 14px; }
     .buscar { width: 100%; height: 36px; padding: 0 10px; border: 1px solid #c3cfe4; border-radius: 8px; font: inherit; font-size: .9rem; }
@@ -26,30 +36,48 @@ import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, tex
     .pill { padding: 4px 12px; border: 1px solid var(--h-borde); border-radius: 999px; background: #fff; color: var(--h-suave); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
     .pill:hover { border-color: #c3cfe4; color: var(--color-texto); }
     .pill[aria-pressed='true'] { border-color: var(--h-acento); background: var(--h-acento-suave); color: var(--h-acento); }
-    ul { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
-    li.item { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; }
-    li.item:hover { background: var(--color-panel-alt); }
-    .l1 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: .9rem; }
-    .total { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .l2 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .8rem; color: var(--h-tenue); }
-    .razon { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--h-suave); }
-    .fecha { flex: none; font-variant-numeric: tabular-nums; }
+    .lista { flex: 1; overflow-y: auto; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    .dia { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 16px 6px; background: #f8fafc; border-bottom: 1px solid #f1f5f9; font-size: .74rem; font-weight: 700; letter-spacing: .02em; color: var(--h-tenue); text-transform: uppercase; }
+    li { display: flex; align-items: stretch; border-bottom: 1px solid #f1f5f9; }
+    li:hover { background: var(--color-panel-alt); }
+    .item { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 4px 10px 16px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+    .borrar { flex: none; display: grid; place-items: center; width: 34px; border: 0; background: none; color: #cbd5e1; cursor: pointer; }
+    li:hover .borrar { color: #94a3b8; }
+    .borrar:hover { color: var(--color-error, #dc2626) !important; background: #fef2f2; }
+    .borrar svg { width: 15px; height: 15px; }
+    .acciones-cab { display: flex; align-items: center; gap: 4px; }
+    .vaciar { border: 0; background: none; padding: 4px 6px; border-radius: 6px; color: var(--h-tenue); font: inherit; font-size: .78rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .vaciar:hover { color: var(--color-error, #dc2626); background: #fef2f2; }
+    .razon { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .total { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+    .meta { min-width: 0; font-size: .8rem; color: var(--h-tenue); font-variant-numeric: tabular-nums; }
+    .der { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
     .badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--h-acento-suave); color: var(--h-acento); font-size: .72rem; font-weight: 600; white-space: nowrap; }
     .badge.xubio { background: var(--color-ok-suave); color: var(--h-ok); }
-    .reabrir { flex: none; border: 0; background: none; padding: 0; color: var(--h-acento); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
-    .reabrir:hover { text-decoration: underline; }
-    li.vacio { padding: 24px 16px; color: var(--h-tenue); font-size: .86rem; text-align: center; }
-    :is(button, input):focus-visible { outline: 2px solid var(--h-acento); outline-offset: 2px; }
+    .badge.duplicado { background: var(--h-aviso-suave); color: var(--h-aviso); }
+    .chevron { flex: none; width: 14px; height: 14px; color: #94a3b8; }
+    .item:hover .chevron { color: var(--h-suave); }
+    .vacio { padding: 24px 16px; color: var(--h-tenue); font-size: .86rem; text-align: center; }
+    :is(button, input):focus-visible { outline: 2px solid var(--h-acento); outline-offset: -2px; }
   `,
   template: `
     <div class="fondo" (click)="cerrar.emit()" aria-hidden="true"></div>
-    <aside class="panel" role="dialog" aria-modal="true" aria-labelledby="hist-t">
+    <aside class="panel" role="dialog" aria-modal="true" aria-labelledby="hist-t" aria-describedby="hist-sub">
       <header class="cab">
         <div class="titulo">
-          <h2 id="hist-t">Historial de comprobantes</h2>
-          <button type="button" class="x" (click)="cerrar.emit()" aria-label="Cerrar el historial">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
-          </button>
+          <div>
+            <h2 id="hist-t">Historial de comprobantes</h2>
+            <p id="hist-sub" class="sub">Datos extraídos de tus comprobantes (las imágenes y PDFs originales no se almacenan).</p>
+          </div>
+          <div class="acciones-cab">
+            @if (historial.cantidad()) {
+              <button type="button" class="vaciar" (click)="vaciar()">Vaciar historial</button>
+            }
+            <button type="button" class="x" (click)="cerrar.emit()" aria-label="Cerrar el historial">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
         </div>
         <input class="buscar" type="search" placeholder="Buscar proveedor, CUIT o número…" aria-label="Buscar en el historial" [value]="buscar()" (input)="buscar.set($any($event.target).value)" />
         <div class="pills" role="group" aria-label="Filtrar el historial">
@@ -58,30 +86,47 @@ import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, tex
           }
         </div>
       </header>
-      <ul>
-        @for (h of visibles(); track h.clave) {
-          <li class="item">
-            <div class="l1">
-              <strong>{{ h.tipo }} · {{ h.numero }}</strong>
-              <span class="total">{{ h.total === null ? '—' : '$ ' + importe(h.total) }}</span>
-            </div>
-            <div class="l2">
-              <span class="razon" [title]="h.razonSocial">{{ h.razonSocial || 'Sin razón social' }}</span>
-              <span class="fecha">{{ fecha(h.fecha) }}</span>
-              @let xubio = h.estados.includes('xubio');
-              <span class="badge" [class.xubio]="xubio" [title]="estados(h.estados)">{{ xubio ? 'Subido a Xubio' : 'Excel descargado' }}</span>
-              <button type="button" class="reabrir" (click)="reabrir.emit(h)" [attr.aria-label]="'Reabrir ' + h.tipo + ' ' + h.numero">Reabrir</button>
-            </div>
-          </li>
+      <div class="lista">
+        @for (g of grupos(); track g.dia) {
+          <section [attr.aria-label]="g.titulo">
+            <h3 class="dia">{{ g.titulo }}</h3>
+            <ul>
+              @for (h of g.registros; track h.clave) {
+                @let xubio = h.estados.includes('xubio');
+                @let dup = duplicados().has(h.clave);
+                <li>
+                  <button type="button" class="item" (click)="reabrir.emit(h)"
+                    [attr.aria-label]="'Abrir los datos de ' + (h.razonSocial || 'sin razón social') + ', ' + h.tipo + ' ' + h.numero"
+                    [title]="'Exportado ' + hora(h.fecha) + ' · ' + estados(h.estados)">
+                    <span class="razon">{{ h.razonSocial || 'Sin razón social' }}</span>
+                    <span class="total">{{ h.total === null ? '—' : '$ ' + importe(h.total) }}</span>
+                    <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}</span>
+                    <span class="der">
+                      @if (dup) {
+                        <span class="badge duplicado" title="Hay otro comprobante con el mismo número y el mismo total: revisá antes de subirlo a Xubio">Posible duplicado</span>
+                      }
+                      <span class="badge" [class.xubio]="xubio">{{ xubio ? 'Subido a Xubio' : 'Excel descargado' }}</span>
+                      <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                    </span>
+                  </button>
+                  <button type="button" class="borrar" (click)="borrar(h)" title="Borrar del historial"
+                    [attr.aria-label]="'Borrar del historial ' + h.tipo + ' ' + h.numero + (h.razonSocial ? ' de ' + h.razonSocial : '')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
+                  </button>
+                </li>
+              }
+            </ul>
+          </section>
         } @empty {
-          <li class="vacio">{{ historial.cantidad() ? 'Nada coincide con la búsqueda.' : 'Todavía no exportaste comprobantes: aparecen acá cuando los bajás a Excel o los subís a Xubio.' }}</li>
+          <p class="vacio">{{ historial.cantidad() ? 'Nada coincide con la búsqueda.' : 'Todavía no exportaste comprobantes: aparecen acá cuando los bajás a Excel o los subís a Xubio.' }}</p>
         }
-      </ul>
+      </div>
     </aside>
   `,
 })
 export class HistorialPanel {
   protected readonly historial = inject(HistorialConversor);
+  private readonly alertas = inject(AlertasService);
   readonly cerrar = output<void>();
   readonly reabrir = output<RegistroHistorial>();
 
@@ -104,14 +149,87 @@ export class HistorialPanel {
     });
   });
 
-  protected readonly fecha = fechaCorta;
+  /** Por el día en que se exportó: «Hoy · 01/12», «Ayer · 30/11», «Jueves · 27/11»… */
+  protected readonly grupos = computed<GrupoHistorial[]>(() => {
+    const grupos: GrupoHistorial[] = [];
+    for (const h of this.visibles()) {
+      const dia = diaLocal(h.fecha);
+      const ultimo = grupos[grupos.length - 1];
+      if (ultimo?.dia === dia) ultimo.registros.push(h);
+      else grupos.push({ dia, titulo: tituloDia(h.fecha), registros: [h] });
+    }
+    return grupos;
+  });
+
+  /** Mismo número (los últimos 8 dígitos) y mismo total que otro del historial. */
+  protected readonly duplicados = computed(() => {
+    const porClave = new Map<string, string[]>();
+    for (const h of this.historial.registros()) {
+      const nro = h.numero.replace(/\D/g, '').slice(-8);
+      if (!nro || h.total === null) continue;
+      const k = `${nro}|${h.total.toFixed(2)}`;
+      porClave.set(k, [...(porClave.get(k) ?? []), h.clave]);
+    }
+    return new Set([...porClave.values()].filter((c) => c.length > 1).flat());
+  });
+
   protected readonly estados = textoEstados;
   protected importe(n: number): string {
     return aTexto(n);
   }
+  /** La fecha de emisión del comprobante (DD/MM/AAAA), si se leyó. */
+  protected emision(h: RegistroHistorial): string {
+    return /^\d{2}\/\d{2}\/\d{4}$/.test(h.lectura?.encabezado?.['fecha'] ?? '') ? h.lectura.encabezado['fecha'] : '';
+  }
+  /** «16:45» de cuando se exportó. */
+  protected hora(iso: string): string {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  /** Saca un comprobante del historial (lo ya subido a Xubio o el Excel bajado no cambian). */
+  protected async borrar(h: RegistroHistorial): Promise<void> {
+    const ok = await this.alertas.confirmarAccionPeligrosa(
+      'Borrar del historial',
+      `${h.tipo} ${h.numero}${h.razonSocial ? ' de ' + h.razonSocial : ''}. Solo se saca de esta lista: lo que ya subiste a Xubio o el Excel que bajaste no cambian.`,
+      'Sí, borrar',
+    );
+    if (ok) this.historial.borrar(h.clave);
+  }
+
+  protected async vaciar(): Promise<void> {
+    const n = this.historial.cantidad();
+    const ok = await this.alertas.confirmarAccionPeligrosa(
+      'Vaciar el historial',
+      `Se borran los ${n} ${n === 1 ? 'comprobante' : 'comprobantes'} de esta lista. No se puede deshacer; lo que ya subiste a Xubio no cambia.`,
+      'Sí, vaciar',
+    );
+    if (ok) this.historial.borrarTodo();
+  }
 
   @HostListener('document:keydown.escape')
   protected alEscape(): void {
+    // Con una confirmación abierta, Esc la cierra a ella y no al panel.
+    if (document.querySelector('.swal2-container')) return;
     this.cerrar.emit();
   }
+}
+
+function diaLocal(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+function tituloDia(iso: string, hoy = new Date()): string {
+  const d = new Date(iso);
+  const dos = (n: number) => String(n).padStart(2, '0');
+  const ddmm = `${dos(d.getDate())}/${dos(d.getMonth() + 1)}`;
+  const medianoche = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dias = Math.round((medianoche(hoy) - medianoche(d)) / 86_400_000);
+  if (dias === 0) return `Hoy · ${ddmm}`;
+  if (dias === 1) return `Ayer · ${ddmm}`;
+  if (dias > 1 && dias < 7) return `${DIAS[d.getDay()]} · ${ddmm}`;
+  return `${ddmm}/${d.getFullYear()}`;
 }
