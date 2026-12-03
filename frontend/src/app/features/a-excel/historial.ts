@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { LecturaExcel } from '../../core/models';
+import { Zona } from './sectores';
 
 /**
  * Historial del Conversor: cada comprobante que se bajó a Excel o se subió a Xubio.
@@ -11,6 +12,19 @@ import { LecturaExcel } from '../../core/models';
  */
 
 export type EstadoHistorial = 'xubio' | 'excel';
+
+/** Un tique que salió de una foto con varios (leído con el recuadro). */
+export interface FotoHistorial {
+  /** La misma foto subida una vez: todos sus tiques comparten este id. */
+  grupo: string;
+  /** El nombre de la foto («tiques.jpg»). */
+  nombre: string;
+  /** El número del tique en la foto y dónde está. */
+  n: number;
+  zona: Zona;
+  /** Se guardó la foto entera (en IndexedDB, por `claveDeFoto(grupo)`). */
+  conArchivo?: boolean;
+}
 
 export interface RegistroHistorial {
   /** Emisor + tipo + número: el mismo comprobante, aunque venga de otro archivo. */
@@ -33,7 +47,12 @@ export interface RegistroHistorial {
   lectura: LecturaExcel;
   /** Se guardó la imagen o el PDF original (en IndexedDB, por `clave`). */
   conArchivo?: boolean;
+  /** Si salió de una foto con varios tiques: el historial los muestra juntos. */
+  foto?: FotoHistorial;
 }
+
+/** Dónde se guarda la foto entera de un grupo (una sola vez para todos sus tiques). */
+export const claveDeFoto = (grupo: string) => `foto|${grupo}`;
 
 const CLAVE_STORAGE = 'cf-historial-v1';
 const MAXIMO = 200;
@@ -76,7 +95,12 @@ export class HistorialConversor {
 
   constructor() {
     // Los archivos de registros que ya no están (descartados por la cuota del navegador).
-    void this.archivos.dejarSolo(new Set(this.lista().map((r) => r.clave)));
+    void this.archivos.dejarSolo(this.clavesConArchivo());
+  }
+
+  /** Las claves de IndexedDB que siguen en uso: las de cada registro y la foto de cada grupo. */
+  private clavesConArchivo(): Set<string> {
+    return new Set(this.lista().flatMap((r) => [r.clave, ...(r.foto ? [claveDeFoto(r.foto.grupo)] : [])]));
   }
 
   /** Del más reciente al más viejo. */
@@ -89,17 +113,29 @@ export class HistorialConversor {
     return clave ? (this.lista().find((r) => r.clave === clave) ?? null) : null;
   }
 
-  /** `archivo`: la imagen o el PDF original, para verlo al reabrir. */
+  /**
+   * `archivo`: la imagen o el PDF original, para verlo al reabrir. `foto`: si el tique
+   * salió de una foto con varios, de cuál (y la foto entera, que se guarda una vez por grupo).
+   */
   registrar(
     l: LecturaExcel,
     estado: EstadoHistorial,
     contexto: { empresa?: string; operacion?: 'Compras' | 'Ventas' | null } = {},
     archivo?: File | null,
+    foto?: { datos: Omit<FotoHistorial, 'conArchivo'>; archivo?: File | null },
   ): void {
     const clave = claveDe(l);
     if (!clave) return;
     const guardaArchivo = !!archivo && archivo.size <= ARCHIVO_MAXIMO;
     if (guardaArchivo) void this.archivos.guardar(clave, archivo);
+    let datosFoto: FotoHistorial | undefined;
+    if (foto) {
+      const grupo = foto.datos.grupo;
+      const yaGuardada = this.lista().some((r) => r.foto?.grupo === grupo && r.foto.conArchivo);
+      const guardaFoto = !yaGuardada && !!foto.archivo && foto.archivo.size <= ARCHIVO_MAXIMO;
+      if (guardaFoto) void this.archivos.guardar(claveDeFoto(grupo), foto.archivo!);
+      datosFoto = { ...foto.datos, conArchivo: yaGuardada || guardaFoto };
+    }
     const e = l.encabezado;
     const lado = contexto.operacion === 'Ventas' ? 'receptor' : 'emisor';
     const previo = this.lista().find((r) => r.clave === clave);
@@ -117,11 +153,17 @@ export class HistorialConversor {
       fecha: new Date().toISOString(),
       lectura: { ...l, texto: '' },
       conArchivo: guardaArchivo || !!previo?.conArchivo,
+      foto: datosFoto ?? previo?.foto,
     };
     const todos = [registro, ...this.lista().filter((r) => r.clave !== clave)];
-    for (const r of todos.slice(MAXIMO)) void this.archivos.borrar(r.clave);
     this.lista.set(todos.slice(0, MAXIMO));
     escribir(this.lista());
+    if (todos.length > MAXIMO) void this.archivos.dejarSolo(this.clavesConArchivo());
+  }
+
+  /** La foto entera de un grupo de tiques, si se guardó. */
+  fotoDe(f: FotoHistorial): Promise<File | null> {
+    return f.conArchivo ? this.archivos.leer(claveDeFoto(f.grupo)).then((a) => a && new File([a], f.nombre, { type: a.type })) : Promise.resolve(null);
   }
 
   /** La imagen o el PDF original de ese registro, si se guardó. */
@@ -131,9 +173,15 @@ export class HistorialConversor {
 
   /** Saca un comprobante del historial (no toca lo que ya se subió a Xubio ni el Excel bajado). */
   borrar(clave: string): void {
-    this.lista.update((ls) => ls.filter((r) => r.clave !== clave));
+    this.borrarVarios([clave]);
+  }
+
+  /** Saca varios (los tiques de una foto); la foto entera se borra con el último de su grupo. */
+  borrarVarios(claves: string[]): void {
+    const fuera = new Set(claves);
+    this.lista.update((ls) => ls.filter((r) => !fuera.has(r.clave)));
     escribir(this.lista());
-    void this.archivos.borrar(clave);
+    void this.archivos.dejarSolo(this.clavesConArchivo());
   }
 
   /** Vacía el historial. */
