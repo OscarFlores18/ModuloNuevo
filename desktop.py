@@ -445,6 +445,42 @@ def _instalar_descargas() -> None:
     edge.EdgeChrome.on_download_starting = on_download_starting
 
 
+def _ruta_chrome() -> str | None:
+    """chrome.exe de Google Chrome (en Archivos de programa o instalado solo para el usuario)."""
+    if os.name != "nt":
+        return None
+    bases = (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA"))
+    for base in filter(None, bases):
+        ruta = os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")
+        if os.path.isfile(ruta):
+            return ruta
+    try:  # Instalado en otra carpeta: lo dice el registro («App Paths»).
+        import winreg
+
+        for raiz in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(raiz, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as clave:
+                    ruta = winreg.QueryValue(clave, None)
+            except OSError:
+                continue
+            if ruta and os.path.isfile(ruta):
+                return ruta
+    except ImportError:
+        pass
+    return None
+
+
+def _usar_chrome() -> None:
+    """Lo que la app abre en el navegador (links externos como Gmail, ARCA o Xubio) va
+    siempre a Google Chrome, no al navegador predeterminado de Windows (que suele ser
+    Edge). pywebview y el resto usan `webbrowser.open`: Chrome queda como preferido.
+    Sin Chrome instalado, sigue el predeterminado."""
+    import webbrowser
+
+    if ruta := _ruta_chrome():
+        webbrowser.register("chrome-app", None, webbrowser.BackgroundBrowser(ruta), preferred=True)
+
+
 def main() -> int:
     _salidas_sin_consola()
     if _ya_hay_una_abierta():
@@ -452,6 +488,7 @@ def main() -> int:
 
     import webview
 
+    _usar_chrome()
     if os.name == "nt":
         _instalar_descargas()
 
