@@ -1199,6 +1199,27 @@ def aplicar_cambios_ejecucion(
         raise _http_error(exc) from exc
 
 
+class SubidoRequest(BaseModel):
+    operacion: str = Field(pattern="^(Ventas|Compras)$")
+    # «xubio»: lo importó el bot; «manual»: lo dijo la persona; null: deshacer.
+    como: str | None = Field(default=None, pattern="^(xubio|manual)$")
+
+
+@router.post("/ejecuciones/{ejecucion_id}/clientes/{indice}/subido")
+def marcar_subido_ejecucion(
+    ejecucion_id: str,
+    indice: int,
+    pedido: SubidoRequest,
+    _usuario: Usuario = Depends(usuario_actual),
+) -> dict:
+    """Anota que los faltantes de esa operación ya se cargaron (o lo deshace)."""
+    try:
+        ej = ejecuciones_srv.obtener(ejecucion_id)
+        return ejecuciones_srv.marcar_subido(ej, indice, pedido.operacion, pedido.como)
+    except ejecuciones_srv.ErrorEjecucion as exc:
+        raise _http_error(exc) from exc
+
+
 def _solo_local() -> None:
     """Las ventanas de Windows abren en la PC del backend: en un servidor no."""
     if not config.DIALOGOS_LOCALES:

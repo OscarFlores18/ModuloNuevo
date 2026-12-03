@@ -11,6 +11,7 @@ import { Alerta } from '../../core/ui/alerta';
 import { Ayuda } from '../../core/ui/ayuda';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ToastService } from '../../core/ui/toast';
+import { EjecucionStore } from '../../core/services/ejecucion.store';
 import { Precarga, borrarPrecarga, leerPrecarga } from '../ejecucion/seleccion';
 import { abreviarTipo } from '../ejecucion/ventana-errores';
 import { validarComprobante } from './comprobantes';
@@ -282,6 +283,13 @@ interface ArchivoElegido {
                           @let clave = i + '-' + op;
                           @if (cargados()[clave]) {
                             <span class="fx-hecho">✓ {{ op }} cargado en Xubio</span>
+                            @if (precargaDe(r); as p) {
+                              @if (anotados()[clave]) {
+                                <span class="mf-tenue text-sm">Anotado en el historial. <a class="mf-btn-link" [routerLink]="['/ejecuciones', p.ejecucionId]">Volver al control</a></span>
+                              } @else {
+                                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="anotarSubido(p, op, clave, 'manual')" [disabled]="!perspectiva.canEdit()" title="Lo anota en el historial de ese mes">Ya apreté «Importar»</button>
+                              }
+                            }
                           } @else {
                             <button type="button" class="mf-btn fx-subir inline-flex items-center gap-2" (click)="cargarEnXubio(r, i, op)" [disabled]="!!cargandoXubio() || !empresaDe(r, i) || !perspectiva.canEdit()" [attr.aria-busy]="cargandoXubio() === clave" [title]="perspectiva.motivoBloqueo() ?? (empresaDe(r, i) ? '' : 'Elegí primero la empresa en Xubio')">
                               @if (cargandoXubio() === clave) {
@@ -355,6 +363,8 @@ export class ConvertirPantalla {
   /** «fila-operación» que se está subiendo, las que ya se cargaron (no se reenvían) y su mensaje. */
   protected readonly cargandoXubio = signal<string | null>(null);
   protected readonly cargados = signal<Record<string, true>>({});
+  /** Los que ya quedaron como subidos en el historial del control. */
+  protected readonly anotados = signal<Record<string, true>>({});
   protected readonly estadoXubio = signal<Record<string, { ok: boolean; texto: string }>>({});
   /** «⬆ Subir a Xubio» desde un control: lo tildado ahí, ya convertido en el paso 2. */
   protected readonly precarga = signal<Precarga | null>(null);
@@ -369,6 +379,8 @@ export class ConvertirPantalla {
   protected readonly nombresClientes = computed(() => this.clientes.lista().map((c) => c.nombre));
   /** Hay algo que no es un AUX del control (por el nombre): se lee y se revisa antes. */
   protected readonly hayParaLeer = computed(() => this.elegidos().some((e) => !NOMBRE_AUX.test(e.archivo.name)));
+
+  private readonly ejecuciones = inject(EjecucionStore);
 
   constructor() {
     void this.clientes.cargar();
@@ -392,6 +404,7 @@ export class ConvertirPantalla {
       if (this.precarga() !== p) return;
       this.resultados.set(r.resultados);
       this.cargados.set({});
+      this.anotados.set({});
       this.estadoXubio.set({});
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudo armar el archivo con el CSV de ARCA de este control.'));
@@ -444,6 +457,16 @@ export class ConvertirPantalla {
     return (['Compras', 'Ventas'] as const).filter((op) => r.zips[op]);
   }
 
+  /** Deja esa operación como subida en el control del que vino, para verlo en el historial. */
+  protected async anotarSubido(p: Precarga, op: 'Ventas' | 'Compras', clave: string, como: 'xubio' | 'manual'): Promise<void> {
+    try {
+      await this.ejecuciones.marcarSubido(p.ejecucionId, p.indice, op, como);
+      this.anotados.update((m) => ({ ...m, [clave]: true }));
+    } catch (err) {
+      this.toast.aviso('No se anotó en el historial', mensajeDeError(err));
+    }
+  }
+
   /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)», aprieta «Importar» y avisa lo que dijo Xubio. */
   protected async cargarEnXubio(r: ResultadoConversion, i: number, op: 'Ventas' | 'Compras'): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
@@ -484,6 +507,8 @@ export class ConvertirPantalla {
         this.cargados.update((m) => ({ ...m, [clave]: true }));
         this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: true, texto: `${op} importado en Xubio (${empresa}).${dijo}` } }));
         this.toast.ok('Importado en Xubio', `${op} · ${empresa}`);
+        const p = this.precargaDe(r);
+        if (p) void this.anotarSubido(p, op, clave, 'xubio');
       } else if (res.importado === null) {
         // Se apretó «Importar» pero no se reconoció la respuesta: no se ofrece repetir
         // sin mirar, porque podría duplicar los comprobantes.

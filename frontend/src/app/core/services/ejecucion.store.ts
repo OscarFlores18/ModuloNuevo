@@ -64,6 +64,16 @@ export class EjecucionStore {
     }
   }
 
+  /** «Ya los subí» (o deshacerlo): queda en el control y en el historial. */
+  async marcarSubido(id: string, indice: number, operacion: 'Ventas' | 'Compras', como: 'xubio' | 'manual' | null): Promise<void> {
+    const r = await this.api.marcarSubido(id, indice, operacion, como);
+    this.historial.update((l) => l.map((h) => (h.id === id ? r : h)));
+    const subido = r.operaciones?.find((o) => o.operacion === operacion && o.cliente === r.nombres?.[indice])?.subido ?? undefined;
+    this.actual.update((a) =>
+      a?.id !== id ? a : { ...a, detalle_clientes: a.detalle_clientes.map((c, i) => (i === indice ? { ...c, subidos: { ...c.subidos, [operacion]: subido } } : c)) },
+    );
+  }
+
   async iniciar(pedido: PedidoEjecucion): Promise<DetalleEjecucion> {
     this.enviando.set(true);
     try {

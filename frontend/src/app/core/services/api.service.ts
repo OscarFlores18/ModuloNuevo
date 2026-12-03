@@ -197,6 +197,14 @@ export class ApiService {
   eliminarEjecucion(id: string): Promise<void> {
     return firstValueFrom(this.http.delete<void>(`${this.url}/ejecuciones/${id}`).pipe(errorLegible('No se pudo borrar el control del historial.')));
   }
+  /** Anota que los faltantes de esa operación ya se cargaron (`como` null lo deshace). */
+  marcarSubido(id: string, indice: number, operacion: 'Ventas' | 'Compras', como: 'xubio' | 'manual' | null): Promise<ResumenEjecucion> {
+    return firstValueFrom(
+      this.http
+        .post<ResumenEjecucion>(`${this.url}/ejecuciones/${id}/clientes/${indice}/subido`, { operacion, como })
+        .pipe(errorLegible('No se pudo anotar en el historial.')),
+    );
+  }
   activa(): Promise<ResumenEjecucion | null> {
     return firstValueFrom(this.http.get<ResumenEjecucion | null>(`${this.url}/ejecuciones/activa`));
   }

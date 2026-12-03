@@ -15,6 +15,8 @@ export interface Reintento {
   compras: boolean;
   /** Para el aviso: de qué control viene. */
   creada: string;
+  /** Se cargaron los faltantes y se vuelve a controlar (no es que algo falló). */
+  trasSubir?: boolean;
 }
 
 /** Un cliente se reintenta si algún paso falló o si no llegó a correr (cancelado). */

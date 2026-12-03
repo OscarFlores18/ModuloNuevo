@@ -126,8 +126,8 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'historial',
       titulo: 'Historial',
-      texto: 'Los controles anteriores, por día y con sus clientes. Tocá uno para volver a verlo.',
-      puntos: ['Buscá por cliente o por mes.', 'Con el tachito lo sacás de la lista; los Excel quedan en las carpetas.'],
+      texto: 'Cada mes con sus clientes: qué está al día, qué falta cargar y a quién no controlaste. Tocá una línea para abrir ese control.',
+      puntos: ['Buscá por cliente o por mes.', 'En «Por día» están todos los controles en orden; con el tachito sacás uno de la lista y los Excel quedan en las carpetas.'],
     },
   ],
   'convertir-aux': [

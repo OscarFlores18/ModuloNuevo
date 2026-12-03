@@ -618,6 +618,19 @@ input[type='checkbox'] {
 }
 
 /* Los dos Libros IVA no cubren las mismas fechas. */
+/* Nuevo control: los elegidos que ya se controlaron ese mes. */
+.nc-hechos {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eff5ff;
+  color: #1e3a8a;
+  font-size: 0.78rem;
+}
+.nc-hechos ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.nc-hechos li + li { margin-top: 3px; }
+.nc-hechos-cliente { font-weight: 700; }
+
 .nc-ojo {
   margin: 6px 0 0;
   padding: 7px 10px;
@@ -2140,6 +2153,39 @@ details[open] > summary .ej-chevron {
   }
 }
 
+.ej-hist-vista {
+  display: flex;
+  flex-shrink: 0;
+  margin: 0 0 8px;
+}
+.ej-hist-vista button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-tenue);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ej-hist-vista button.activo { background: var(--color-acento); color: #fff; }
+
+/* «Ya los subí»: anotado, hasta que otro control lo confirme. */
+.tr-subido {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #e0ebff;
+  color: #1d4ed8;
+  font-size: 0.85rem;
+}
+
 .ej-hist-buscar {
   margin: 0 0 8px;
   padding-top: 6px;
@@ -3003,12 +3049,13 @@ label.tr-texto {
   text-overflow: ellipsis;
 }
 
-.tr-falt-tabla th:nth-child(1) { width: 40px; }
-.tr-falt-tabla th:nth-child(2) { width: 92px; }
-.tr-falt-tabla th:nth-child(3) { width: 62px; }
-.tr-falt-tabla th:nth-child(4) { width: 138px; }
-.tr-falt-tabla th:nth-child(5) { width: 112px; }
-.tr-falt-tabla th:nth-child(7) { width: 104px; }
+/* Por clase y no por posición: los clientes sin Xubio no tienen la columna del tilde. */
+.tr-falt-tabla th.tr-falt-sel { width: 40px; }
+.tr-falt-tabla th.tr-falt-fecha { width: 92px; }
+.tr-falt-tabla th.tr-falt-tipo { width: 62px; }
+.tr-falt-tabla th.tr-falt-comp { width: 138px; }
+.tr-falt-tabla th.tr-falt-cuit { width: 126px; }
+.tr-falt-tabla th.num { width: 104px; }
 /* Checkbox por comprobante: tildados van a Xubio; el resto queda a la vista, apagado. */
 .tr-falt-tabla .tr-falt-sel { text-align: center; padding-left: 0; padding-right: 0; }
 .tr-falt-tabla .tr-falt-sel input { width: 18px; height: 18px; margin: 0; vertical-align: middle; cursor: pointer; accent-color: #2563eb; }

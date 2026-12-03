@@ -193,6 +193,7 @@
               @let idCheck = 'tr-' + g.id + '-' + i;
               @let faltantes = faltantesDe(tarea.advertencia);
               @let nTildadas = tildadas(tarea.advertencia, faltantes);
+              @let subido = subidoDe(tarea.advertencia);
               @if (tarea.advertencia.tipo === 'faltante_en_xubio' && faltantes.length) {
                 <!-- Faltantes en IVA: la lista de comprobantes a la vista y «Subir a Xubio» primero -->
                 <li class="tr-tarea tr-faltantes">
@@ -206,6 +207,11 @@
                       }
                     </div>
                     <span class="tr-acciones">
+                      @if (subido) {
+                        <button type="button" class="mf-btn" (click)="volverAControlar(tarea.advertencia)" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Volver a controlar</button>
+                      } @else {
+                      <button type="button" class="mf-btn mf-btn-suave" (click)="marcarSubido(tarea.advertencia, true)" [disabled]="!perspectiva.canEdit() || marcando()"
+                        [title]="perspectiva.motivoBloqueo() ?? 'Lo anota en el historial. Queda «Al día» cuando vuelvas a controlar y no falte nada.'">{{ esPropio(tarea.cliente) ? 'Ya los cargué' : 'Ya los subí' }}</button>
                       @if (puedeSubir(tarea.advertencia)) {
                         <button type="button" class="mf-btn mf-btn-ok" (click)="subirAXubio(tarea.advertencia)"
                           [disabled]="!perspectiva.canEdit() || !nTildadas"
@@ -213,8 +219,15 @@
                       } @else if (destinoVisible(tarea); as d) {
                         <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="irA(tarea)">{{ d.texto }}</button>
                       }
+                      }
                     </span>
                   </div>
+                  @if (subido) {
+                    <p class="tr-subido" role="status">
+                      <span><strong>✓ {{ textoSubido(tarea.advertencia, subido) }}.</strong> Volvé a controlar para confirmar que no falte nada.</span>
+                      <button type="button" class="mf-btn-link" (click)="marcarSubido(tarea.advertencia, false)" [disabled]="!perspectiva.canEdit() || marcando()">Deshacer</button>
+                    </p>
+                  }
                   <div class="tr-falt-tabla">
                     <table>
                       <thead><tr>
@@ -223,7 +236,7 @@
                           <input type="checkbox" [checked]="nTildadas === faltantes.length" [indeterminate]="nTildadas > 0 && nTildadas < faltantes.length"
                             [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Tildar / destildar todos'" aria-label="Subir todos" (change)="alternarTodas(tarea.advertencia, faltantes, $event)" />
                         </th>
-                        }<th>Fecha</th><th>Tipo</th><th>Comprobante</th><th class="tr-falt-cuit">CUIT</th><th>Razón social</th><th class="num">Total</th></tr></thead>
+                        }<th class="tr-falt-fecha">Fecha</th><th class="tr-falt-tipo">Tipo</th><th class="tr-falt-comp">Comprobante</th><th class="tr-falt-cuit">CUIT</th><th>Razón social</th><th class="num">Total</th></tr></thead>
                       <tbody>
                         @for (f of faltantes.slice(0, maxFaltantes); track $index) {
                           @let va = incluida(tarea.advertencia, f);
@@ -431,7 +444,14 @@
       <input type="search" class="mf-input ej-hist-buscar" placeholder="Buscar cliente o mes…" aria-label="Buscar en el historial"
         [value]="busqueda()" (input)="busqueda.set($any($event.target).value)" />
     }
+    <div class="mf-segmentado ej-hist-vista" role="group" aria-label="Cómo ver el historial">
+      <button type="button" [class.activo]="vistaHistorial() === 'mes'" [attr.aria-pressed]="vistaHistorial() === 'mes'" (click)="verHistorial('mes')">Por mes</button>
+      <button type="button" [class.activo]="vistaHistorial() === 'dia'" [attr.aria-pressed]="vistaHistorial() === 'dia'" (click)="verHistorial('dia')">Por día</button>
+    </div>
     <div class="ej-hist-scroll">
+      @if (vistaHistorial() === 'mes') {
+        <app-historial-por-mes [historial]="store.historial()" [clientes]="nombresClientes()" [busqueda]="busqueda()" [actual]="e?.id" />
+      } @else {
       @for (g of historialAgrupado(); track g.dia) {
         <h3 class="ej-hist-dia">{{ g.dia }}</h3>
         <ul class="ej-historial-lista">
@@ -459,6 +479,7 @@
         </ul>
       } @empty {
         <p class="mf-tenue m-1 text-sm">Ningún control coincide con «{{ busqueda() }}».</p>
+      }
       }
     </div>
   </aside>
