@@ -127,6 +127,8 @@ from .conversor.exportar import (  # noqa: F401
     _numero_xubio,
     _tipo_xubio,
     excel_importacion,
+    excel_importacion_varios,
+    nombre_excel_varios,
     filas_compras,
     filas_importacion,
     generar,

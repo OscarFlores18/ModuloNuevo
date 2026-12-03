@@ -6,6 +6,7 @@ import { Usuario } from './core/models';
 import { ApiService } from './core/services/api.service';
 import { ClientesStore } from './core/services/clientes.store';
 import { EjecucionStore } from './core/services/ejecucion.store';
+import { LecturaEnCursoService } from './core/services/lectura-en-curso.service';
 import { PerspectivaService } from './core/services/perspectiva.service';
 import { SesionService } from './core/services/sesion.service';
 import { Recorrido } from './core/ui/recorrido';
@@ -26,6 +27,7 @@ export class App {
   protected readonly sesion = inject(SesionService);
   protected readonly ejecucion = inject(EjecucionStore);
   protected readonly clientes = inject(ClientesStore);
+  protected readonly lectura = inject(LecturaEnCursoService);
   private readonly recorrido = inject(RecorridoService);
   protected readonly perspectiva = inject(PerspectivaService);
   private readonly router = inject(Router);

@@ -874,6 +874,8 @@ def _desde_json(lectura: Lectura, datos: dict, metodo: Literal["ia", "ocr"]) -> 
     ]
     lectura.tributos = [_tributo(x) for x in (t.get("desglose_tributos") or [])[:30] if isinstance(x, dict)]
     lectura.tributos = [x for x in lectura.tributos if x.descripcion or x.importe]
+    _conceptos_no_gravados(lectura)
+    _items_de_combustible(lectura)
     for advertencia in (validaciones.get("advertencias") or [])[:5]:
         if not isinstance(advertencia, str) or not advertencia.strip():
             continue
@@ -882,6 +884,53 @@ def _desde_json(lectura: Lectura, datos: dict, metodo: Literal["ia", "ocr"]) -> 
             # Lo demás que no cierra ya lo dice la verificación.
             lectura.avisos.append(f"{advertencia.strip()[:300]} Compará con la imagen.")
     return lectura
+
+
+_NO_GRAVADO = re.compile(r"\bno\s*grav")
+_MONTO = r"(\d{1,3}(?:\.\d{3})+,\d{2}|\d+[,.]\d{2})"
+
+
+def _conceptos_no_gravados(lectura: Lectura) -> None:
+    """Los «CONCEPTOS NO GRAVADOS» del pie (en los tiques de combustible, el impuesto a
+    los combustibles) son el neto no gravado, no un tributo: la IA a veces los pone en
+    otros tributos, y de ahí terminaban como «Percepción IIBB». Se pasan a no gravado."""
+    t = lectura.totales
+    filas = [x for x in lectura.tributos if _NO_GRAVADO.search(norm(x.descripcion)) and x.importe]
+    if filas:
+        lectura.tributos = [x for x in lectura.tributos if x not in filas]
+        monto = round(sum(x.importe or 0 for x in filas), 2)
+        if not t.get("no_gravado"):
+            t["no_gravado"] = monto
+        if (otros := t.get("otros_tributos")) and abs(otros - monto) <= TOLERANCIA:
+            t["otros_tributos"] = None
+        return
+    # Sin renglón: el pie del texto dice cuánto es; si ese monto quedó en un total de tributos, se mueve.
+    m = re.search(r"conceptos?\s+no\s+gravad\w*\W{0,5}" + _MONTO, norm(lectura.texto or ""))
+    monto = importe(m.group(1)) if m else None
+    if not monto:
+        return
+    for campo in ("otros_tributos", "percepcion_iibb", "impuestos_internos"):
+        if (v := t.get(campo)) and abs(v - monto) <= TOLERANCIA:
+            t[campo] = None
+            t["no_gravado"] = t.get("no_gravado") or monto
+            lectura.tributos = [x for x in lectura.tributos if not (x.importe and abs(x.importe - monto) <= TOLERANCIA)]
+            return
+
+
+def _items_de_combustible(lectura: Lectura) -> None:
+    """Tiques de combustible: «1,0000 x 969519,7500 INFINIA DIESEL» es el ítem (1 por ese
+    importe); los renglones de abajo («BI x 1Un 1895,463», «511,495x189 (21,00)») son
+    litros y precios informativos. La IA a veces toma litros × precio por litro, que no
+    da el importe: si el texto trae «1,0000 x <importe>», el ítem queda 1 × importe."""
+    texto = re.sub(r"\s+", " ", lectura.texto or "")
+    for it in lectura.items:
+        if not it.importe or it.cantidad is None or it.precio is None:
+            continue
+        if abs(it.cantidad * it.precio - it.importe) <= max(1.0, abs(it.importe) * 0.001):
+            continue
+        entero, decimales = f"{abs(it.importe):.2f}".split(".")
+        if re.search(rf"\b1[,.]0{{2,4}}\s*[xX]\s*{entero}[,.]{decimales}0*\b", texto):
+            it.cantidad, it.precio = 1.0, it.importe
 
 
 def _tributo(x: dict) -> Tributo:

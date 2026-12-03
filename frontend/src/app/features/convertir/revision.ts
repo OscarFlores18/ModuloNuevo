@@ -6,7 +6,7 @@ import { Ayuda } from '../../core/ui/ayuda';
 import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contraparte, recalcularTotales, validarComprobante } from './comprobantes';
 
 /**
- * Revisión de los comprobantes leídos de PDF, fotos, CSV y planillas (Convertir).
+ * Revisión de los comprobantes leídos de PDF, CSV y planillas (Convertir).
  * Todo se puede corregir; los avisos se recalculan al editar. «Preparar para
  * Xubio» los arma igual que un AUX y siguen por el paso «Subilos a Xubio».
  */
@@ -45,7 +45,7 @@ import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contrap
     <section class="mf-panel" aria-labelledby="t-revision" data-tour="revision">
       <div class="rv-cab">
         <div class="min-w-0 flex-1">
-          <h2 id="t-revision" class="m-0 text-lg font-bold">Revisá lo que se leyó<app-ayuda texto="Lo leído de PDF, fotos, CSV y planillas. Corregí lo que haga falta: lo marcado en amarillo conviene mirarlo. Lo destildado no se sube." /></h2>
+          <h2 id="t-revision" class="m-0 text-lg font-bold">Revisá lo que se leyó<app-ayuda texto="Lo leído de PDF, CSV y planillas. Corregí lo que haga falta: lo marcado en amarillo conviene mirarlo. Lo destildado no se sube." /></h2>
           <p class="mf-sub m-0 mt-1">
             {{ comprobantes().length }} {{ comprobantes().length === 1 ? 'comprobante' : 'comprobantes' }} · {{ conAvisos() }} para mirar.
             Tocá el estado de una fila para ver el detalle (IVA, CAE, emisor y receptor).

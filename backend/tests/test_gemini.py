@@ -69,16 +69,18 @@ def test_tabla_leida_con_gemini(con_gemini):
     assert l.hojas[0].filas == [["Fecha", "Total"], ["01/08/2026", 1210.5]]
 
 
-def test_si_gemini_falla_sigue_con_ocr(con_gemini):
+def test_si_gemini_falla_no_sigue_con_ocr(con_gemini):
+    # Las imágenes, solo con IA: si Gemini no pudo, el archivo queda sin leer (con el motivo).
     def falla(imagen, **_):
         raise gemini.GeminiNoDisponible("Gemini: se llegó al límite gratuito por minuto.")
 
+    local = []
     con_gemini.setattr(gemini, "leer_imagen", falla)
     con_gemini.setattr(paso_leer, "hay_ocr_local", lambda: True)
-    con_gemini.setattr(paso_leer, "_leer_local", lambda nombre, imagen, lectura, *a, **k: lectura.model_copy(update={"metodo": "ocr"}))
-    l = a_excel.leer("factura.jpg", _png())
-    assert l.metodo == "ocr"
-    assert any("límite gratuito" in a and "OCR local" in a for a in l.avisos)
+    con_gemini.setattr(paso_leer, "_leer_local", lambda *a, **k: local.append(1))
+    with pytest.raises(ValueError, match="límite gratuito"):
+        a_excel.leer("factura.jpg", _png())
+    assert not local
 
 
 def test_sin_clave_no_se_usa(monkeypatch, tmp_path):
@@ -111,6 +113,9 @@ def test_achica_la_imagen_a_1600():
 
 def test_json_entre_comillas_de_codigo():
     assert gemini._json_de('```json\n{"tipo": "tabla"}\n```') == {"tipo": "tabla"}
+    # Una foto con varios comprobantes: el primero, con cuántos había.
+    assert gemini._json_de('[{"tipo": "comprobante", "n": 1}, {"tipo": "comprobante", "n": 2}]') == {"tipo": "comprobante", "n": 1, "_comprobantes": 2}
+    assert gemini._json_de('[{"tipo": "comprobante"}]') == {"tipo": "comprobante"}
 
 
 def test_si_un_modelo_esta_saturado_pasa_al_siguiente(monkeypatch):

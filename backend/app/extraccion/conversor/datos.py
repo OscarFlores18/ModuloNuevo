@@ -159,6 +159,9 @@ class Lectura(BaseModel):
     motor: str = Field(default="", max_length=40)
     # Cuánto tardó la lectura de la imagen (para comparar motores).
     duracion_ms: int | None = None
+    # Cuántos comprobantes se ven en la foto (lo cuenta Gemini). None: no se sabe
+    # (OCR local, PDF, planilla). Con más de uno, el visor muestra el recuadro azul.
+    comprobantes_en_imagen: int | None = Field(default=None, ge=1, le=50)
     encabezado: dict[str, str] = Field(default_factory=dict)
     items: list[Item] = Field(default_factory=list, max_length=2000)
     totales: dict[str, float | None] = Field(default_factory=dict)

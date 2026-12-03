@@ -2,8 +2,9 @@ import { ApplicationConfig, LOCALE_ID, inject, provideAppInitializer, provideBro
 import { registerLocaleData } from '@angular/common';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import localeEsAr from '@angular/common/locales/es-AR';
-import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { RouteReuseStrategy, provideRouter, withComponentInputBinding } from '@angular/router';
 import { routes } from './app.routes';
+import { MantenerPantallas } from './core/mantener-pantallas';
 import { EjecucionStore } from './core/services/ejecucion.store';
 import { accesoClientesInterceptor } from './core/services/acceso-clientes.service';
 import { SesionService, sesionInterceptor } from './core/services/sesion.service';
@@ -14,6 +15,7 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes, withComponentInputBinding()),
+    { provide: RouteReuseStrategy, useClass: MantenerPantallas },
     provideHttpClient(withInterceptors([sesionInterceptor, accesoClientesInterceptor])),
     // Antes de la primera pantalla: quién es (pase de ContadorWeb o usuario de prueba)
     // y si hay un control corriendo en el servidor.

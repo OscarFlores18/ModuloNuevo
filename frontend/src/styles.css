@@ -575,18 +575,81 @@ input[type='checkbox'] {
   background: #fbf3e1;
 }
 
+/* Fila del Libro IVA: naranja con «!» mientras falta el archivo, verde con «✓» cuando está. */
 .nc-libro {
+  --c: #ea580c;
+  --c-texto: #9a3412;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border: 1px dashed var(--color-borde);
+  border: 1.5px dashed var(--c);
   border-radius: 8px;
+  background: color-mix(in srgb, var(--c) 9%, #fff);
+}
+
+.nc-libro::before {
+  content: '!' / '';
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--c);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.nc-libro-estado {
+  color: var(--c-texto);
+  font-weight: 600;
 }
 
 .nc-libro-ok {
+  --c: var(--color-ok);
+  --c-texto: var(--color-ok-texto);
   border-style: solid;
-  background: var(--color-panel-alt);
+}
+
+.nc-libro-ok::before {
+  content: '✓' / '';
+}
+
+/* Los dos Libros IVA no cubren las mismas fechas. */
+.nc-ojo {
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  border-left: 3px solid #ea580c;
+  border-radius: 6px;
+  background: color-mix(in srgb, #ea580c 10%, #fff);
+  color: #9a3412;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Ya hay uno cargado: el otro es opcional, no falta nada. */
+.nc-libro-opcional {
+  --c: #94a3b8;
+  --c-texto: var(--color-tenue);
+  background: transparent;
+}
+
+.nc-libro-opcional::before {
+  content: '+' / '';
+}
+
+/* Con un archivo arrastrado encima: se puede soltar ahí. */
+.nc-libro-encima {
+  --c: var(--color-acento);
+  --c-texto: var(--color-acento-texto);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--c) 9%, #fff);
+}
+
+.nc-libro-encima::before {
+  content: '↓' / '';
 }
 
 /* Período u operaciones propios de un cliente (fila de «A procesar»). */

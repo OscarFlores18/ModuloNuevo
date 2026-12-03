@@ -1,6 +1,7 @@
-import { Component, HostListener, OnDestroy, computed, effect, inject, signal } from '@angular/core';
+import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
-import { RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { descargarBlob } from '../../core/descargar';
 import { AlicuotaIva, ItemLeido, LecturaExcel, NivelVerificacion, TributoLeido, Verificacion, mensajeDeError } from '../../core/models';
 import { ApiService, ProductosXubio } from '../../core/services/api.service';
@@ -15,9 +16,10 @@ import {
   ACEPTA, ALICUOTAS_IVA, CAMPOS_ENCABEZADO, CAMPOS_TOTALES, EmpresaEstudio, FORMATOS_A_EXCEL, FacturaDelEstudio, Operacion, aNumero, aTexto, adaptar, contar,
   cuitConGuiones, detectarEmpresa, empresaDeTrabajo, empresaPorDefecto, recordarEmpresaDeTrabajo, itemVacio, nivelDe, sinCae, sinDuda, sumaItems, usarSugerencia,
   alicuotaLibre, conDesglose, conTotal, conTributos, conceptosTributo, grupoTributo, nombreAlicuota, productosSugeridos, revisarDesglose,
-  aplicarContrapartes, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
+  aplicarContrapartes, cuitDeOtrasLecturas, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
   TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, esNotaCredito, tipoXubio,
 } from './logica';
+import { LecturaEnCursoService } from '../../core/services/lectura-en-curso.service';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
 import { HistorialPanel } from './historial-panel';
@@ -151,20 +153,27 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-vista-sola { max-width: 720px; margin-top: 12px; }
     @media (max-width: 1000px) { .cf-grilla { grid-template-columns: minmax(0, 1fr); } }
     .cf-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-    .cf-sectores { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--cf-borde); border-radius: 12px; }
-    .cf-sectores-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-    .cf-sectores-cab h3 { margin: 0; font-size: .85rem; font-weight: 700; }
-    .cf-sectores-cab span { font-size: .75rem; color: var(--cf-tenue); }
-    .cf-sectores-lista { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
-    .cf-sector { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; background: #fff; border: 1px solid var(--cf-borde); border-radius: 10px; cursor: pointer; text-align: left; font: inherit; color: inherit; transition: border-color .15s, background .15s; }
-    .cf-sector:hover { border-color: #93c5fd; }
-    .cf-sector.activo { border-color: #1d4ed8; background: #eff6ff; box-shadow: 0 0 0 1px #1d4ed8 inset; }
-    .cf-sector-n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; background: #16a34a; color: #fff; font-size: .78rem; font-weight: 700; }
-    .cf-sector-n.aviso { background: #d97706; }
-    .cf-sector-n.error { background: #dc2626; }
-    .cf-sector-txt { display: flex; flex-direction: column; line-height: 1.2; }
-    .cf-sector-num { font-size: .78rem; color: var(--cf-suave); font-variant-numeric: tabular-nums; }
-    .cf-sector-total { font-size: .88rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .cf-sectores { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: linear-gradient(180deg, #f8fafc, #fff); border: 1px solid var(--cf-borde); border-radius: 14px; }
+    .cf-sectores-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .cf-sectores-cab h3 { margin: 0; font-size: .92rem; font-weight: 700; }
+    .cf-sectores-cab p { margin: 2px 0 0; font-size: .76rem; color: var(--cf-tenue); }
+    .cf-sectores-lista { display: flex; gap: 8px; margin: 0; padding: 2px 0 4px; list-style: none; overflow-x: auto; }
+    .cf-sector { --c: #16a34a; flex: 0 0 auto; position: relative; display: flex; align-items: stretch; background: #fff; border: 1px solid var(--cf-borde); border-radius: 12px; transition: border-color .15s, box-shadow .15s, transform .15s; }
+    .cf-sector.aviso { --c: #d97706; } .cf-sector.error { --c: #dc2626; }
+    .cf-sector:hover { border-color: #93c5fd; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 23, 42, .06); }
+    .cf-sector.activo { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 1px #2563eb inset, 0 4px 12px rgba(37, 99, 235, .12); }
+    .cf-sector-btn { display: flex; align-items: center; gap: 10px; padding: 8px 30px 8px 8px; border: 0; background: none; cursor: pointer; text-align: left; font: inherit; color: inherit; border-radius: 12px; }
+    .cf-sector-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, var(--c) 14%, #fff); color: var(--c); font-size: .85rem; font-weight: 800; box-shadow: inset 0 0 0 1.5px var(--c); }
+    .cf-sector.activo .cf-sector-n { background: var(--c); color: #fff; }
+    .cf-sector-txt { display: flex; flex-direction: column; line-height: 1.25; }
+    .cf-sector-num { font-size: .76rem; color: var(--cf-suave); font-variant-numeric: tabular-nums; }
+    .cf-sector-total { font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .cf-sector-x { position: absolute; top: 4px; right: 4px; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #94a3b8; cursor: pointer; opacity: 0; transition: opacity .15s; }
+    .cf-sector:hover .cf-sector-x, .cf-sector-x:focus-visible { opacity: 1; }
+    .cf-sector-x:hover { background: var(--cf-error-fondo); color: var(--cf-error); }
+    .cf-sector-x svg { width: 12px; height: 12px; }
+    .cf-chip-fotos { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px 2px 5px; border-radius: 999px; background: var(--cf-acento-suave); color: var(--cf-acento); font-size: .76rem; font-weight: 700; }
+    .cf-chip-fotos svg { width: 14px; height: 14px; }
     .cf-bloque { background: #fff; border: 1px solid var(--cf-borde); border-radius: 12px; overflow: hidden; }
     .cf-bloque-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--cf-borde); }
     .cf-bloque-cab h3 { margin: 0; font-size: 1rem; font-weight: 700; }
@@ -179,6 +188,12 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     .cf-in::placeholder { color: #94a3b8; }
     .cf-in.error { border-color: var(--color-error); background: var(--cf-error-fondo); }
     .cf-in.aviso { border-color: var(--color-aviso); background: var(--cf-aviso-fondo); }
+    /* Lo que la persona cambió a mano: manda sobre la verificación. */
+    .cf-corregido { display: inline-flex; align-items: center; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #e0f2fe; color: #0369a1; font-size: .68rem; font-weight: 600; line-height: 1.6; letter-spacing: .01em; vertical-align: middle; white-space: nowrap; }
+    .cf-corregido::before { content: '✓'; margin-right: 3px; font-weight: 700; }
+    td > .cf-corregido, th > .cf-corregido { display: table; margin: 3px 0 0; }
+    td.num > .cf-corregido, td > input.num + .cf-corregido { margin-left: auto; }
+    .cf-in.corregido { border-color: #7dd3fc; background-color: #f0f9ff; }
     .cf-campo { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: .82rem; font-weight: 600; color: var(--cf-suave); }
 
     /* Comprobante */
@@ -323,23 +338,31 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
         (drop)="soltar($event)"
       >
         <ul>
-          @for (l of lecturas(); track l.archivo; let i = $index) {
-            @let estado = estadoArchivo(l);
-            <li class="cf-chip" [class.activo]="i === indice()">
-              <button type="button" class="cf-chip-btn" (click)="indice.set(i)" [attr.aria-current]="i === indice() ? 'true' : null" [title]="l.archivo">
-                <span class="cf-punto" [class]="estado.nivel" aria-hidden="true"></span>
+          @for (p of pestanas(); track p.l.archivo) {
+            @let l = p.l;
+            @let estado = p.estado;
+            <li class="cf-chip" [class.activo]="p.activo" [class.foto]="p.tiques">
+              <button type="button" class="cf-chip-btn" (click)="irAPestana(p.i)" [attr.aria-current]="p.activo ? 'true' : null" [title]="l.archivo">
+                @if (p.tiques) {
+                  <span class="cf-chip-fotos" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21zM10 8h4M10 12h4" /></svg>
+                    {{ p.tiques }}
+                  </span>
+                } @else {
+                  <span class="cf-punto" [class]="estado.nivel" aria-hidden="true"></span>
+                }
                 <span class="cf-chip-txt">
                   <span class="cf-chip-nombre">{{ l.archivo }}</span>
                   <span class="cf-chip-estado" [class]="estado.nivel">{{ estado.texto }}</span>
                 </span>
-                @if (historial.deLectura(l); as h) {
+                @if (!p.tiques && historial.deLectura(l); as h) {
                   <span class="cf-chip-exp" [class.xubio]="h.estados.includes('xubio')" [title]="textoEstados(h.estados) + ' el ' + fechaCorta(h.fecha)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
                     <span class="sr-only">{{ textoEstados(h.estados) }}</span>
                   </span>
                 }
               </button>
-              <button type="button" class="cf-x" (click)="quitar(i)" [attr.aria-label]="'Quitar ' + l.archivo" [disabled]="leyendo()">
+              <button type="button" class="cf-x" (click)="p.tiques ? quitarFoto(l.archivo) : quitar(p.i)" [attr.aria-label]="'Quitar ' + l.archivo + (p.tiques ? ' y sus ' + p.tiques + ' tiques' : '')" [disabled]="leyendo()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
               </button>
             </li>
@@ -347,7 +370,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
         </ul>
         <div class="cf-archivos-fin">
           @if (leyendo()) { <span class="cf-leyendo" aria-live="polite"><span class="cf-spinner" aria-hidden="true"></span> Leyendo…</span> }
-          @if (lecturas().length > 1) { <button type="button" class="cf-link" (click)="limpiar()" [disabled]="leyendo()">Quitar todos</button> }
+          @if (pestanas().length > 1) { <button type="button" class="cf-link" (click)="limpiar()" [disabled]="leyendo()">Quitar todos</button> }
           <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="abrirSelector(entrada)" [disabled]="leyendo()">+ Agregar</button>
         </div>
       </nav>
@@ -376,6 +399,18 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
 
           @if (!l.error) {
             <div class="cf-res-acciones">
+              @let varios = tiquesDeLaFoto().length;
+              @if (varios > 1) {
+                <!-- Una foto con varios tiques: los botones de arriba van con todos (una factura por tique). -->
+                <button type="button" class="mf-btn mf-btn-suave" (click)="subirTodosAXubio()" [disabled]="!estudio() || subiendo() || generando() || verificando()" [attr.aria-busy]="subiendo()"
+                  [title]="estudio() ? 'Una sola carga en ' + estudio()!.empresa + ': ' + varios + ' facturas separadas, una por tique' : 'Elegí primero la empresa'">
+                  @if (subiendo()) { <span class="cf-spinner" aria-hidden="true"></span> Subiendo a Xubio… } @else { Subir los {{ varios }} a Xubio }
+                </button>
+                <button type="button" class="mf-btn" (click)="descargarTodos()" [disabled]="generando() || subiendo() || verificando()" [attr.aria-busy]="generando()" data-tour="ax-generar"
+                  title="Un solo Excel de Xubio con una factura por tique">
+                  @if (generando()) { <span class="cf-spinner" aria-hidden="true"></span> Armando… } @else { Descargar los {{ varios }} }
+                </button>
+              } @else {
               @if (l.tipo === 'comprobante') {
                 <button type="button" class="mf-btn mf-btn-suave" (click)="subirAXubio()" [disabled]="!estudio() || subiendo() || generando() || verificando()" [attr.aria-busy]="subiendo()"
                   [title]="estudio() ? 'Arma el Excel y lo importa en ' + estudio()!.empresa + ' (' + estudio()!.operacion + ' > Importar > Desde Excel)' : 'Elegí primero la empresa'">
@@ -385,6 +420,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
               <button type="button" class="mf-btn" (click)="generar()" [disabled]="generando() || verificando()" [attr.aria-busy]="generando()" data-tour="ax-generar">
                 @if (generando()) { <span class="cf-spinner" aria-hidden="true"></span> Armando… } @else { Descargar Excel }
               </button>
+              }
             </div>
             @if (revisionErrores().length) {
               <app-alerta class="cf-alerta-lectura" nivel="error" [mensajes]="revisionErrores()" />
@@ -401,7 +437,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
               @if (v.tipo === 'imagen') {
                 <div class="cf-vista-sola">
                   <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
-                    [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                    [sectores]="sectoresVista()" [varios]="variosEnLaFoto()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
                     [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
                 </div>
               }
@@ -474,27 +510,34 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
             <div class="cf-grilla" [class.sin-vista]="!vista()">
               @if (vista(); as v) {
                 <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
-                  [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                  [sectores]="sectoresVista()" [varios]="variosEnLaFoto()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
                   [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
               }
               <div class="cf-form">
                 @if (deEstaFoto().length) {
                   <nav class="cf-sectores" aria-labelledby="cf-sectores-t">
                     <div class="cf-sectores-cab">
-                      <h3 id="cf-sectores-t">Comprobantes de esta foto</h3>
-                      <span>{{ deEstaFoto().length }} {{ deEstaFoto().length === 1 ? 'leído' : 'leídos' }} con el recuadro</span>
+                      <div>
+                        <h3 id="cf-sectores-t">Tiques de esta foto</h3>
+                        <p>Cada uno es una factura aparte; «Subir» y «Descargar» de arriba van con todos. Para sumar otro, mové el recuadro y apretá «Leer este tique».</p>
+                      </div>
                     </div>
-                    <div class="cf-sectores-lista">
+                    <ul class="cf-sectores-lista">
                       @for (s of deEstaFoto(); track s.archivo) {
-                        <button type="button" class="cf-sector" [class.activo]="s.activo" (click)="irA(s.archivo)" [attr.aria-current]="s.activo ? 'true' : null" [title]="s.archivo">
-                          <span class="cf-sector-n" [class.aviso]="s.nivel === 'aviso'" [class.error]="s.nivel === 'error'">{{ s.n }}</span>
-                          <span class="cf-sector-txt">
-                            <span class="cf-sector-num">{{ s.numero }}</span>
-                            <span class="cf-sector-total">{{ s.total }}</span>
-                          </span>
-                        </button>
+                        <li [class]="'cf-sector ' + s.nivel" [class.activo]="s.activo">
+                          <button type="button" class="cf-sector-btn" (click)="irA(s.archivo)" [attr.aria-current]="s.activo ? 'true' : null" [title]="s.archivo">
+                            <span class="cf-sector-n">{{ s.n }}</span>
+                            <span class="cf-sector-txt">
+                              <span class="cf-sector-num">{{ s.numero }}</span>
+                              <span class="cf-sector-total">{{ s.total }}</span>
+                            </span>
+                          </button>
+                          <button type="button" class="cf-sector-x" (click)="quitarTique(s.archivo)" [disabled]="leyendo()" [attr.aria-label]="'Quitar el tique ' + s.n" title="Quitar este tique">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                          </button>
+                        </li>
                       }
-                    </div>
+                    </ul>
                   </nav>
                 }
                 @if (l.tipo === 'comprobante') {
@@ -510,8 +553,8 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                         </select>
                       </label>
                       @for (c of camposComprobante; track c.id) {
-                        <label class="cf-campo">{{ c.etiqueta }}
-                          <input class="cf-in" [class]="nivel(c.id)" [attr.title]="explicar(c.id, estadoCampo(c.id, l.encabezado[c.id]))" [placeholder]="c.ayuda ?? ''" [value]="l.encabezado[c.id] ?? ''" (change)="cambiarEncabezado(c.id, $any($event.target).value)" />
+                        <label class="cf-campo"><span>{{ c.etiqueta }}@if (aMano(c.id)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</span>
+                          <input class="cf-in" [class]="nivel(c.id)" [class.corregido]="aMano(c.id)" [attr.title]="explicar(c.id, estadoCampo(c.id, l.encabezado[c.id]))" [placeholder]="c.ayuda ?? ''" [value]="l.encabezado[c.id] ?? ''" (change)="cambiarEncabezado(c.id, $any($event.target).value)" />
                         </label>
                       }
                     </div>
@@ -519,16 +562,16 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                       @for (rol of roles; track rol) {
                         <fieldset class="cf-parte">
                           <legend>{{ rol === 'emisor' ? 'Emisor' : 'Receptor' }}@if (papel(rol); as p) { <span class="cf-papel">{{ p }}</span> }</legend>
-                          <label class="cf-campo">Razón social
-                            <input class="cf-in" [class]="nivel(rol)" [attr.title]="explicar(rol, estadoCampo(rol, l.encabezado[rol]))" [value]="l.encabezado[rol] ?? ''" (change)="cambiarEncabezado(rol, $any($event.target).value)" />
+                          <label class="cf-campo"><span>Razón social@if (aMano(rol)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</span>
+                            <input class="cf-in" [class]="nivel(rol)" [class.corregido]="aMano(rol)" [attr.title]="explicar(rol, estadoCampo(rol, l.encabezado[rol]))" [value]="l.encabezado[rol] ?? ''" (change)="cambiarEncabezado(rol, $any($event.target).value)" />
                           </label>
-                          <label class="cf-campo">CUIT
-                            <input class="cf-in" inputmode="numeric" [class]="nivel(rol + '_cuit')" [attr.title]="explicar(rol + '_cuit', estadoCampo(rol + '_cuit', l.encabezado[rol + '_cuit']))" [value]="l.encabezado[rol + '_cuit'] ?? ''" (change)="cambiarEncabezado(rol + '_cuit', $any($event.target).value)" />
+                          <label class="cf-campo"><span>CUIT@if (aMano(rol + '_cuit')) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</span>
+                            <input class="cf-in" inputmode="numeric" [class]="nivel(rol + '_cuit')" [class.corregido]="aMano(rol + '_cuit')" [attr.title]="explicar(rol + '_cuit', estadoCampo(rol + '_cuit', l.encabezado[rol + '_cuit']))" [value]="l.encabezado[rol + '_cuit'] ?? ''" (change)="cambiarEncabezado(rol + '_cuit', $any($event.target).value)" />
                           </label>
                           @if (rol === 'emisor') {
                             <!-- La actividad impresa en la factura, en pocas palabras (ver backend rubro.py). -->
-                            <label class="cf-campo">Rubro
-                              <input class="cf-in" [attr.title]="l.encabezado['actividad'] || 'Sale de la actividad impresa en la factura'" placeholder="Sin actividad impresa" [value]="l.encabezado['rubro'] ?? ''" (change)="cambiarEncabezado('rubro', $any($event.target).value)" />
+                            <label class="cf-campo"><span>Rubro@if (aMano('rubro')) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</span>
+                              <input class="cf-in" [class.corregido]="aMano('rubro')" [attr.title]="l.encabezado['actividad'] || 'Sale de la actividad impresa en la factura'" placeholder="Sin actividad impresa" [value]="l.encabezado['rubro'] ?? ''" (change)="cambiarEncabezado('rubro', $any($event.target).value)" />
                             </label>
                           }
                         </fieldset>
@@ -546,9 +589,9 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                         <tbody>
                           @for (c of camposImportes(); track c.id) {
                             <tr>
-                              <th scope="row"><label [for]="'cf-' + c.id">{{ c.etiqueta }}</label></th>
+                              <th scope="row"><label [for]="'cf-' + c.id">{{ c.etiqueta }}</label>@if (aMano(c.id)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</th>
                               <td></td>
-                              <td><input [id]="'cf-' + c.id" class="cf-in num" inputmode="decimal" [class]="nivel(c.id)" [attr.title]="explicar(c.id, estadoCampo(c.id, l.totales[c.id]))" placeholder="0,00" [value]="l.totales[c.id] ? texto(l.totales[c.id]) : ''" (change)="cambiarTotal(c.id, $any($event.target).value)" /></td>
+                              <td><input [id]="'cf-' + c.id" class="cf-in num" inputmode="decimal" [class]="nivel(c.id)" [class.corregido]="aMano(c.id)" [attr.title]="explicar(c.id, estadoCampo(c.id, l.totales[c.id]))" placeholder="0,00" [value]="l.totales[c.id] ? texto(l.totales[c.id]) : ''" (change)="cambiarTotal(c.id, $any($event.target).value)" /></td>
                               <td></td>
                             </tr>
                           }
@@ -562,12 +605,13 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                                   @if (f.alicuota === null) { <option value="" selected>Elegí…</option> }
                                   @for (a of alicuotasDe(f.alicuota); track a) { <option [value]="a" [selected]="a === f.alicuota">{{ nombreAlicuota(a) }}</option> }
                                 </select>
+                                @if (aMano('iva_' + i)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }
                               </th>
                               <td><input class="cf-in num" inputmode="decimal" [attr.aria-label]="'Base imponible ' + nombreAlicuota(f.alicuota)" [value]="texto(f.base)" (change)="cambiarFilaIva(i, 'base', $any($event.target).value)" /></td>
-                              <td><input class="cf-in num" inputmode="decimal" [class]="f.estado === 'ok' ? '' : f.estado" [attr.aria-label]="'Importe ' + nombreAlicuota(f.alicuota)" [attr.aria-invalid]="f.estado === 'error' ? 'true' : null" [attr.title]="f.motivo" [value]="texto(f.importe)" (change)="cambiarFilaIva(i, 'importe', $any($event.target).value)" /></td>
+                              <td><input class="cf-in num" inputmode="decimal" [class]="aMano('iva_' + i) ? 'corregido' : f.estado === 'ok' ? '' : f.estado" [attr.aria-label]="'Importe ' + nombreAlicuota(f.alicuota)" [attr.aria-invalid]="f.estado === 'error' ? 'true' : null" [attr.title]="f.motivo" [value]="texto(f.importe)" (change)="cambiarFilaIva(i, 'importe', $any($event.target).value)" /></td>
                               <td><button type="button" class="cf-x" (click)="sacarAlicuota(i)" [attr.aria-label]="'Quitar ' + nombreAlicuota(f.alicuota)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                             </tr>
-                            @if (f.estado !== 'ok') { <tr class="cf-nota"><td colspan="4"><p [class]="f.estado">{{ f.motivo }}</p></td></tr> }
+                            @if (f.estado !== 'ok' && !aMano('iva_' + i)) { <tr class="cf-nota"><td colspan="4"><p [class]="f.estado">{{ f.motivo }}</p></td></tr> }
                           } @empty {
                             @if (discriminaIva()) {
                               <tr class="cf-sin-filas"><td colspan="4"><div class="cf-vacio-caja aviso">Una {{ l.encabezado['tipo'] }} discrimina el IVA: agregá la alícuota con su importe.</div></td></tr>
@@ -601,7 +645,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                                 </div>
                               </th>
                               <td><input class="cf-in num" inputmode="decimal" placeholder="Base" title="Base imponible: el monto sobre el que se calculó. Si la factura trae solo la alícuota, se calcula sola. Opcional." [attr.aria-label]="'Base imponible de ' + (t.descripcion || 'la percepción ' + (i + 1))" [value]="texto(t.base)" (change)="cambiarTributo(i, 'base', $any($event.target).value)" /></td>
-                              <td><input class="cf-in num" inputmode="decimal" [class]="estado === 'ok' ? '' : (estado ?? '')" [attr.aria-label]="'Importe de ' + (t.descripcion || 'el tributo ' + (i + 1))" [attr.title]="explicar('tributo_' + i, estado)" [value]="texto(t.importe)" (change)="cambiarTributo(i, 'importe', $any($event.target).value)" /></td>
+                              <td><input class="cf-in num" inputmode="decimal" [class]="estado === 'ok' ? '' : (estado ?? '')" [class.corregido]="aMano('tributo_' + i)" [attr.aria-label]="'Importe de ' + (t.descripcion || 'el tributo ' + (i + 1))" [attr.title]="explicar('tributo_' + i, estado)" [value]="texto(t.importe)" (change)="cambiarTributo(i, 'importe', $any($event.target).value)" />@if (aMano('tributo_' + i)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</td>
                               <td><button type="button" class="cf-x" (click)="sacarTributo(i)" [attr.aria-label]="'Quitar ' + (t.descripcion || 'el tributo ' + (i + 1))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                             </tr>
                           } @empty {
@@ -614,7 +658,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <tr class="cf-total">
                             <th scope="row"><label for="cf-total">Total de la factura</label></th>
                             <td></td>
-                            <td><input id="cf-total" class="cf-in num" inputmode="decimal" [class]="nivel('total')" [attr.title]="explicar('total', estadoCampo('total', l.totales['total']))" [value]="texto(conSigno(l.totales['total']))" (change)="cambiarTotal('total', $any($event.target).value)" /></td>
+                            <td><input id="cf-total" class="cf-in num" inputmode="decimal" [class]="nivel('total')" [class.corregido]="aMano('total')" [attr.title]="explicar('total', estadoCampo('total', l.totales['total']))" [value]="texto(conSigno(l.totales['total']))" (change)="cambiarTotal('total', $any($event.target).value)" />@if (aMano('total')) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</td>
                             <td></td>
                           </tr>
                           <tr class="cf-cuadre">
@@ -690,7 +734,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                       @for (x of l.items; track $index; let i = $index) {
                         <tr>
                           <td style="width: 90px"><input class="cf-in" [value]="x.codigo" (change)="cambiarItem(i, 'codigo', $any($event.target).value)" [attr.aria-label]="'Código del ítem ' + (i + 1)" /></td>
-                          <td><input class="cf-in" [class.aviso]="!!x.leido && x.leido !== x.descripcion" [attr.title]="x.leido && x.leido !== x.descripcion ? 'Corregido solo: decía «' + x.leido + '»' : x.descripcion || null" [value]="x.descripcion" (change)="cambiarItem(i, 'descripcion', $any($event.target).value)" [attr.aria-label]="'Descripción del ítem ' + (i + 1)" /></td>
+                          <td><input class="cf-in" [class.aviso]="!!x.leido && x.leido !== x.descripcion" [attr.title]="x.leido && x.leido !== x.descripcion ? 'Corregido solo: decía «' + x.leido + '»' : x.descripcion || null" [value]="x.descripcion" (change)="cambiarItem(i, 'descripcion', $any($event.target).value)" [attr.aria-label]="'Descripción del ítem ' + (i + 1)" />@if (aMano('item_' + i)) { <span class="cf-corregido" title="Lo cambiaste a mano: se toma como correcto">corregido</span> }</td>
                           <td style="width: 230px">
                             <input class="cf-in" [class.aviso]="!agrupado() && autoProducto(i)" [value]="agrupado() || productoDe(i)" [disabled]="!!agrupado()" placeholder="Elegí o escribí" autocomplete="off"
                               [attr.title]="autoProducto(i) ? 'Autocompletado (' + origenSugerido(i) + '): revisalo' : productoDe(i) || null"
@@ -700,7 +744,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                           <td style="width: 90px"><input class="cf-in num" inputmode="decimal" [value]="cantidadTexto(x.cantidad)" (change)="cambiarItem(i, 'cantidad', $any($event.target).value)" [attr.aria-label]="'Cantidad del ítem ' + (i + 1)" /></td>
                           <td style="width: 120px"><input class="cf-in num" inputmode="decimal" [value]="texto(x.precio)" (change)="cambiarItem(i, 'precio', $any($event.target).value)" [attr.aria-label]="'Precio del ítem ' + (i + 1)" /></td>
                           <td style="width: 74px"><input class="cf-in num" inputmode="decimal" [value]="x.alicuota ?? ''" (change)="cambiarItem(i, 'alicuota', $any($event.target).value)" [attr.aria-label]="'IVA % del ítem ' + (i + 1)" /></td>
-                          <td style="width: 130px"><input class="cf-in num" inputmode="decimal" [class.aviso]="importeCorregido(x) || nivel('item_' + i) === 'aviso'" [attr.title]="importeCorregido(x) ? 'Corregido solo: se leyó ' + texto(x.importe_leido) : explicar('item_' + i, estadoCampo('item_' + i, x.importe))" [value]="texto(x.importe)" (change)="cambiarItem(i, 'importe', $any($event.target).value)" [attr.aria-label]="'Importe del ítem ' + (i + 1)" /></td>
+                          <td style="width: 130px"><input class="cf-in num" inputmode="decimal" [class.aviso]="importeCorregido(x) || nivel('item_' + i) === 'aviso'" [class.corregido]="aMano('item_' + i)" [attr.title]="importeCorregido(x) ? 'Corregido solo: se leyó ' + texto(x.importe_leido) : explicar('item_' + i, estadoCampo('item_' + i, x.importe))" [value]="texto(x.importe)" (change)="cambiarItem(i, 'importe', $any($event.target).value)" [attr.aria-label]="'Importe del ítem ' + (i + 1)" /></td>
                           <td style="width: 40px"><button type="button" class="cf-x" (click)="sacarItem(i)" [attr.aria-label]="'Quitar el ítem ' + (i + 1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></td>
                         </tr>
                       } @empty {
@@ -774,8 +818,7 @@ export class PasarAExcel implements OnDestroy {
   }
 
   /** Exportado: queda en el historial (y la pestaña muestra la marca). */
-  private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial): void {
-    const f = this.estudio();
+  private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial, f = this.estudio()): void {
     this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null }, this.originales.get(l.archivo));
   }
 
@@ -808,7 +851,10 @@ export class PasarAExcel implements OnDestroy {
 
   protected readonly lecturas = signal<LecturaExcel[]>([]);
   protected readonly indice = signal(0);
-  protected readonly leyendo = signal(false);
+  private readonly lectura = inject(LecturaEnCursoService);
+  protected readonly leyendo = this.lectura.leyendo;
+  /** Se está mirando otra pantalla: esta queda guardada y sigue leyendo (ver MantenerPantallas). */
+  private fuera = false;
   protected readonly verificando = signal(false);
   protected readonly generando = signal(false);
   protected readonly encima = signal(false);
@@ -835,6 +881,62 @@ export class PasarAExcel implements OnDestroy {
   /** La foto de la lectura a la vista (la misma lectura, o la foto de la que salió el sector). */
   protected readonly origenActual = computed(() => this.origenDe(this.actual()?.archivo ?? ''));
   protected readonly recuadroActual = computed(() => this.recuadros()[this.origenActual()] ?? null);
+  /**
+   * Si la foto a la vista tiene más de un tique (lo cuenta Gemini al leerla): solo ahí va
+   * el recuadro azul. También si ya se leyeron sectores o si la foto entera no se pudo
+   * leer (ahí se lee por partes). Con un tique o sin saberlo, no.
+   */
+  protected readonly variosEnLaFoto = computed(() => {
+    const origen = this.origenActual();
+    if ((this.sectores()[origen] ?? []).length) return true;
+    const foto = this.lecturas().find((x) => x.archivo === origen);
+    return !foto || !!foto.error || (foto.comprobantes_en_imagen ?? 1) > 1;
+  });
+  /**
+   * Las pestañas de arriba: una por archivo. Una foto con tiques leídos con el recuadro
+   * es una sola pestaña («5 tiques») y sus tiques van en la franja de la revisión; la
+   * lectura de la foto entera queda reemplazada (no se sube ni se baja: duplicaría un tique).
+   */
+  protected readonly pestanas = computed(() => {
+    const ls = this.lecturas();
+    const sectores = this.sectores();
+    const actual = this.actual()?.archivo;
+    const porArchivo = new Map(ls.map((l) => [l.archivo, l]));
+    const deFoto = new Set(Object.entries(sectores).filter(([origen]) => porArchivo.has(origen)).flatMap(([, s]) => s.map((x) => x.archivo)));
+    return ls.flatMap((l, i) => {
+      if (deFoto.has(l.archivo)) return [];
+      const tiques = (sectores[l.archivo] ?? []).map((s) => porArchivo.get(s.archivo)).filter((x): x is LecturaExcel => !!x);
+      if (!tiques.length) return [{ l, i, tiques: 0, activo: l.archivo === actual, estado: this.estadoArchivo(l) }];
+      const errores = tiques.reduce((n, t) => n + (t.error ? 1 : this.errores(t)), 0);
+      const pendientes = tiques.reduce((n, t) => n + (t.error ? 1 : this.pendientes(t)), 0);
+      const n = tiques.length === 1 ? '1 tique' : `${tiques.length} tiques`;
+      return [{
+        l, i, tiques: tiques.length, activo: l.archivo === actual || tiques.some((t) => t.archivo === actual),
+        estado: { nivel: errores ? 'error' : pendientes ? 'aviso' : 'ok', texto: pendientes ? `${n} · ${pendientes} para revisar` : `${n} · todo cuadra` },
+      }];
+    });
+  });
+
+  /** La pestaña de una foto con tiques abre el primero (o sigue en el que se estaba mirando). */
+  protected irAPestana(i: number): void {
+    const l = this.lecturas()[i];
+    const tiques = l ? (this.sectores()[l.archivo] ?? []) : [];
+    if (!tiques.length) {
+      this.indice.set(i);
+      return;
+    }
+    if (tiques.some((s) => s.archivo === this.actual()?.archivo)) return;
+    this.irA(tiques[0].archivo);
+  }
+
+  /** Los tiques de la foto a la vista que se pueden exportar (leídos y comprobantes). */
+  protected readonly tiquesDeLaFoto = computed(() => {
+    const lecturas = this.lecturas();
+    return (this.sectores()[this.origenActual()] ?? [])
+      .map((s) => lecturas.find((x) => x.archivo === s.archivo))
+      .filter((x): x is LecturaExcel => !!x && !x.error && x.tipo === 'comprobante');
+  });
+
   /** La franja «Comprobantes de esta foto»: cada sector con su número y su total. */
   protected readonly deEstaFoto = computed(() => {
     const lecturas = this.lecturas();
@@ -1230,14 +1332,27 @@ export class PasarAExcel implements OnDestroy {
   });
 
   constructor() {
-    // Si Clientes está bloqueado, el panel avisa y se elige a mano después.
-    this.api.clientes().then(
-      (cs) => this.empresas.set(cs.map((c) => ({ nombre: c.nombre, cuits: [c.arca.cuit_representado, c.arca.cuit_login].filter(Boolean) }))),
-      () => this.empresas.set([]),
-    );
+    this.cargarEmpresas();
+    inject(Router).events.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (!(e instanceof NavigationEnd)) return;
+      const antes = this.fuera;
+      this.fuera = !e.urlAfterRedirects.startsWith('/pasar-a-excel');
+      if (this.fuera || !antes) return;
+      // Se volvió: pudo cambiar la lista de clientes mientras tanto.
+      this.lectura.resultado.set(null);
+      this.cargarEmpresas();
+    });
     // El Conversor arranca vacío: no se recuperan archivos de otra vez. Lo que
     // guardaban versiones anteriores en el navegador (PDF, fotos y lo leído) se borra.
     void borrarTodo();
+    // La foto entera ya no es un comprobante cuando tiene tiques leídos: se ve su primer tique.
+    effect(() => {
+      const l = this.actual();
+      const tiques = l ? (this.sectores()[l.archivo] ?? []) : [];
+      if (!tiques.length) return;
+      const i = this.lecturas().findIndex((x) => x.archivo === tiques[0].archivo);
+      if (i >= 0) untracked(() => this.indice.set(i));
+    });
     effect(() => {
       const empresa = this.estudio()?.empresa;
       if (empresa && !this.pedidas.has(empresa)) {
@@ -1258,6 +1373,22 @@ export class PasarAExcel implements OnDestroy {
       this.listas();
       void this.alinearTributos();
     });
+  }
+
+  private cargarEmpresas(): void {
+    // Si Clientes está bloqueado, el panel avisa y se elige a mano después.
+    this.api.clientes().then(
+      (cs) => this.empresas.set(cs.map((c) => ({ nombre: c.nombre, cuits: [c.arca.cuit_representado, c.arca.cuit_login].filter(Boolean) }))),
+      () => this.empresas.set([]),
+    );
+  }
+
+  /** Terminó de leer mientras se miraba otra pantalla: se avisa ahí y queda en la pestaña. */
+  private avisarSiEstaFuera(ok: boolean, detalle: string): void {
+    if (!this.fuera) return;
+    this.lectura.resultado.set(ok ? 'listo' : 'error');
+    if (ok) this.toast.ok('Conversor: terminó de leer', detalle);
+    else this.toast.error('Conversor: no se pudo leer', detalle);
   }
 
   private vistaDe(blob: Blob, tipo: 'imagen' | 'pdf'): Vista {
@@ -1406,6 +1537,137 @@ export class PasarAExcel implements OnDestroy {
     }
   }
 
+  // --- Los tiques de una foto, todos juntos -------------------------------------------
+
+  /**
+   * Lo que hace falta de cada tique para exportarlo (empresa, operación, productos...).
+   * Todo eso se calcula sobre la factura a la vista: se pasa por cada una y se vuelve.
+   */
+  private paraExportar(lecturas: LecturaExcel[]): TiqueParaExportar[] {
+    const antes = this.indice();
+    try {
+      return lecturas.map((l, n) => {
+        this.indice.set(this.lecturas().findIndex((x) => x.archivo === l.archivo));
+        const actual = this.actual()!;
+        return {
+          l: actual, n: this.sectoresVista().find((s) => s.archivo === l.archivo)?.n ?? n + 1, f: this.estudio(), extras: this.extrasDe(actual),
+          tributosMalos: this.tributosInvalidos().length,
+          errores: this.aMirar().filter((v) => v.nivel === 'error').length,
+          sinProducto: this.agrupado() ? 0 : actual.items.filter((_, i) => !this.productoDe(i)).length,
+        };
+      });
+    } finally {
+      this.indice.set(antes);
+    }
+  }
+
+  /** Los tiques de la foto listos para ir juntos, o null (con el porqué en un toast). */
+  private async prepararLote(): Promise<Lote | null> {
+    const tiques = this.paraExportar(this.tiquesDeLaFoto());
+    if (!tiques.length) return null;
+    const f = tiques[0].f;
+    if (!f) {
+      this.toast.error('Elegí la empresa', 'Ningún CUIT de los tiques es de un cliente del estudio.');
+      return null;
+    }
+    const otros = tiques.filter((t) => t.f?.empresa !== f.empresa || t.f?.operacion !== f.operacion);
+    if (otros.length) {
+      this.toast.error('Los tiques no son de la misma empresa', `${otros.map((t) => 'el ' + t.n).join(', ')} ${otros.length === 1 ? 'va' : 'van'} a otra empresa u operación: subilos de a uno.`);
+      return null;
+    }
+    const malos = tiques.filter((t) => t.tributosMalos);
+    if (malos.length) {
+      this.toast.error('Hay tributos sin concepto de Xubio', `En el tique ${malos.map((t) => t.n).join(', ')}: elegí el concepto en Percepciones y otros tributos.`);
+      return null;
+    }
+    const avisos: string[] = [];
+    const revisiones = await Promise.all(tiques.map((t) =>
+      this.api.revisarParaXubio(t.l, f.operacion, f.empresa, t.extras).then((r) => r.verificaciones, () => [] as Verificacion[])));
+    revisiones.forEach((vs, k) => vs.filter((v) => v.nivel === 'error').forEach((v) => avisos.push(`Tique ${tiques[k].n}: ${v.mensaje}`)));
+    for (const t of tiques) {
+      if (t.errores) avisos.push(`Tique ${t.n}: ${t.errores === 1 ? 'queda 1 dato mal leído' : `quedan ${t.errores} datos mal leídos`} sin corregir.`);
+      if (t.sinProducto) avisos.push(`Tique ${t.n}: ${t.sinProducto === 1 ? '1 ítem no tiene' : `${t.sinProducto} ítems no tienen`} producto de Xubio.`);
+      const h = this.historial.deLectura(t.l);
+      if (h?.estados.includes('xubio')) avisos.push(`Tique ${t.n} (${t.l.encabezado['numero'] ?? ''}) ya se subió a Xubio el ${this.fechaCorta(h.fecha)}: quedaría repetido.`);
+    }
+    return { tiques, f, avisos };
+  }
+
+  /** Todos los tiques de la foto en un solo Excel de Xubio: una factura por tique. */
+  private armarLote(lote: Lote): Promise<{ nombre: string; contenido: string }> {
+    return this.api.generarVariosAExcel(lote.tiques.map((t) => ({ lectura: t.l, extras: t.extras })), lote.f.operacion, lote.f.empresa);
+  }
+
+  protected async subirTodosAXubio(): Promise<void> {
+    if (this.subiendo()) return;
+    const lote = await this.prepararLote();
+    if (!lote) return;
+    const { tiques, f } = lote;
+    const n = tiques.length;
+    const seguir = await this.alertas.confirmar(
+      `Subir ${n} tiques a Xubio como ${f.operacion === 'Compras' ? 'compras' : 'ventas'}`,
+      `${this.origenActual()} → ${f.empresa}`,
+      `Cargar los ${n} en Xubio`,
+      [
+        ...lote.avisos,
+        `Va un solo Excel con ${n} facturas separadas (una por tique, cada una con su número): Xubio no las junta.`,
+        `El bot abre Xubio, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel. Revisalo en Chrome y apretá «Importar».`,
+        'Importar no se deshace: si alguno ya está subido, quedaría repetido.',
+      ],
+    );
+    if (!seguir) return;
+    this.subiendo.set(true);
+    const poner = (ok: boolean, texto: string) =>
+      this.xubio.update((m) => ({ ...m, ...Object.fromEntries(tiques.map((t) => [t.l.archivo, { ok, texto }])) }));
+    const registrar = () => tiques.forEach((t) => this.registrarEnHistorial(t.l, 'xubio', t.f));
+    try {
+      const excel = await this.armarLote(lote);
+      const r = await this.api.subirExcelAXubio(f.empresa, f.operacion, excel.nombre, excel.contenido);
+      const dijo = r.mensaje ? ` Xubio: «${r.mensaje}».` : '';
+      if (r.frenado) {
+        poner(r.boton_importar_habilitado, r.mensaje);
+        if (r.boton_importar_habilitado) {
+          registrar();
+          this.toast.info(`${n} tiques cargados en Xubio`, `${f.operacion} · ${f.empresa}: revisalos y apretá «Importar» en Chrome.`);
+        }
+      } else if (r.importado === true) {
+        poner(true, `✓ Los ${n} tiques de la foto se importaron en Xubio (${f.empresa}, ${f.operacion}), cada uno como una factura.${dijo}`);
+        registrar();
+        this.toast.ok(`${n} tiques importados en Xubio`, `${f.operacion} · ${f.empresa}`);
+      } else if (r.importado === null) {
+        poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana quedó abierta) antes de subirlos de nuevo.`);
+        this.toast.aviso('Revisá en Xubio', 'No se pudo confirmar si se importaron.');
+      } else {
+        poner(false, `Xubio no los importó.${dijo} Revisá la ventana de Chrome.`);
+        this.toast.error('Xubio no los importó', r.mensaje || f.operacion);
+      }
+    } catch (err) {
+      poner(false, mensajeDeError(err, 'No se pudo subir a Xubio.'));
+    } finally {
+      this.subiendo.set(false);
+    }
+  }
+
+  protected async descargarTodos(): Promise<void> {
+    if (this.generando()) return;
+    this.generando.set(true);
+    try {
+      const lote = await this.prepararLote();
+      if (!lote) return;
+      const errores = lote.avisos.filter((a) => !/ya se subió/.test(a));
+      if (errores.length && !(await this.alertas.confirmar('Xubio va a rechazar parte de este Excel', this.origenActual(), 'Descargar igual', errores))) return;
+      const r = await this.armarLote(lote);
+      const bytes = Uint8Array.from(atob(r.contenido), (c) => c.charCodeAt(0));
+      descargarBlob(r.nombre, new Blob([bytes], { type: 'application/vnd.ms-excel' }));
+      lote.tiques.forEach((t) => this.registrarEnHistorial(t.l, 'excel', t.f));
+      this.toast.ok('Excel listo', `${r.nombre} · ${lote.tiques.length} facturas`);
+    } catch (err) {
+      this.toast.error('No se pudo armar el Excel', mensajeDeError(err, ''));
+    } finally {
+      this.generando.set(false);
+    }
+  }
+
   /** Emisor y receptor son clientes: mirarla desde el otro lado (compra <-> venta, la otra empresa). */
   protected invertir(): void {
     const l = this.actual();
@@ -1425,6 +1687,7 @@ export class PasarAExcel implements OnDestroy {
   /** Ctrl+V con una captura (o una imagen copiada) en cualquier lugar de la pantalla. */
   @HostListener('document:paste', ['$event'])
   protected pegar(e: ClipboardEvent): void {
+    if (this.fuera) return; // Pegado en otra pantalla.
     const destino = e.target as HTMLElement | null;
     // Pegar texto en un campo de la revisión sigue siendo pegar texto.
     if (destino?.closest('input, textarea, [contenteditable]')) return;
@@ -1526,6 +1789,30 @@ export class PasarAExcel implements OnDestroy {
     if (this.indice() >= n) this.indice.set(Math.max(0, n - 1));
   }
 
+  /** Quita un tique de la foto (si era el último, la foto vuelve a ser un comprobante). */
+  protected quitarTique(archivo: string): void {
+    const i = this.lecturas().findIndex((l) => l.archivo === archivo);
+    if (i < 0) return;
+    const origen = this.origenDe(archivo);
+    const otros = (this.sectores()[origen] ?? []).filter((s) => s.archivo !== archivo);
+    const mirando = this.actual()?.archivo === archivo;
+    this.quitar(i);
+    if (mirando) this.irA(otros[0]?.archivo ?? origen);
+  }
+
+  /** Quita la foto y todos sus tiques (la pestaña agrupada). */
+  protected quitarFoto(origen: string): void {
+    const fuera = new Set([origen, ...(this.sectores()[origen] ?? []).map((s) => s.archivo)]);
+    const actual = this.actual()?.archivo;
+    fuera.forEach((a) => this.originales.delete(a));
+    this.sectores.update((m) => ({ ...m, [origen]: [] }));
+    this.lecturas.update((ls) => ls.filter((l) => !fuera.has(l.archivo)));
+    this.liberarVista(origen);
+    const n = this.lecturas().length;
+    const sigue = this.lecturas().findIndex((l) => l.archivo === actual);
+    this.indice.set(sigue >= 0 ? sigue : Math.min(this.indice(), Math.max(0, n - 1)));
+  }
+
   /** La vista de la foto se suelta cuando ya no queda ni la foto ni ninguno de sus sectores. */
   private liberarVista(origen: string): void {
     if (this.lecturas().some((x) => x.archivo === origen) || (this.sectores()[origen] ?? []).length) return;
@@ -1579,7 +1866,9 @@ export class PasarAExcel implements OnDestroy {
     try {
       const { lecturas } = await this.api.leerAExcel([{ nombre, contenido: await base64De(archivo) }]);
       if (!lecturas[0]) return;
-      const nueva = aplicarContrapartes({ ...lecturas[0], archivo: nombre });
+      // Un CUIT mal leído en este tique sale de los otros del mismo proveedor (ver cuitDeOtrasLecturas).
+      this.olvidarAMano([nombre]);
+      const nueva = cuitDeOtrasLecturas(aplicarContrapartes({ ...lecturas[0], archivo: nombre }), this.lecturas());
       this.originales.set(nombre, archivo);
       this.olvidarXubio(nombre);
       this.extrasPorArchivo.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== nombre)));
@@ -1597,10 +1886,12 @@ export class PasarAExcel implements OnDestroy {
         this.recuadros.update((m) => ({ ...m, [origen]: recuadroInicial(1, 1, zona) }));
       }
       this.indice.set(pos);
+      this.avisarSiEstaFuera(!nueva.error, nueva.error || nombre);
       const h = this.historial.deLectura(nueva);
       if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudo leer el recuadro.'));
+      this.avisarSiEstaFuera(false, this.error() ?? '');
     } finally {
       this.leyendo.set(false);
     }
@@ -1655,18 +1946,28 @@ export class PasarAExcel implements OnDestroy {
       this.recuadros.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !validos.some((a) => a.name === k))));
       // Los nuevos reemplazan a los del mismo nombre; el primero nuevo queda a la vista.
       const nombres = new Set(lecturas.map((l) => l.archivo));
+      this.olvidarAMano(nombres);
       const resto = this.lecturas().filter((l) => !nombres.has(l.archivo));
       // Lo que se leyó de nuevo arranca sin lo elegido antes para ese archivo.
       this.extrasPorArchivo.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !nombres.has(k))));
       // El proveedor o cliente corregido a mano otra vez queda como se corrigió.
-      this.lecturas.set([...resto, ...lecturas.map(aplicarContrapartes)]);
+      // Y un CUIT mal leído sale de otra lectura del mismo proveedor (ver cuitDeOtrasLecturas).
+      const nuevas = lecturas.map(aplicarContrapartes);
+      const todas = [...resto, ...nuevas];
+      this.lecturas.set([...resto, ...nuevas.map((l) => cuitDeOtrasLecturas(l, todas))]);
       this.indice.set(resto.length);
+      const fallidas = lecturas.filter((l) => l.error);
+      this.avisarSiEstaFuera(
+        fallidas.length < lecturas.length,
+        lecturas.length === 1 ? lecturas[0].error || lecturas[0].archivo : `${lecturas.length - fallidas.length} de ${lecturas.length} archivos leídos.`,
+      );
       for (const l of lecturas) {
         const h = this.historial.deLectura(l);
         if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
       }
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudieron leer los archivos.'));
+      this.avisarSiEstaFuera(false, this.error() ?? '');
     } finally {
       this.leyendo.set(false);
     }
@@ -1674,7 +1975,53 @@ export class PasarAExcel implements OnDestroy {
 
   // --- Corregir -----------------------------------------------------------------------
 
+  /**
+   * archivo → los campos que la persona cambió a mano. Lo que corrige manda: esos campos
+   * dejan de figurar en rojo o naranja (aunque la verificación no esté de acuerdo) y
+   * muestran «corregido». Se olvidan al volver a leer el archivo.
+   */
+  private readonly aManoPorArchivo = signal<Record<string, string[]>>({});
+  private readonly aManoActual = computed(() => new Set(this.aManoPorArchivo()[this.actual()?.archivo ?? ''] ?? []));
+  protected aMano(campo: string): boolean {
+    return this.aManoActual().has(campo);
+  }
+
+  private marcarAMano(campo: string): void {
+    const archivo = this.actual()?.archivo;
+    if (!archivo || this.aManoActual().has(campo)) return;
+    this.aManoPorArchivo.update((m) => ({ ...m, [archivo]: [...(m[archivo] ?? []), campo] }));
+  }
+
+  /** Se sacó la fila i (ítem, tributo o alícuota): las marcas de las de abajo suben una. */
+  private correrAMano(prefijo: string, i: number): void {
+    const archivo = this.actual()?.archivo;
+    if (!archivo) return;
+    const re = new RegExp(`^${prefijo}_(\\d+)$`);
+    this.aManoPorArchivo.update((m) => ({
+      ...m,
+      [archivo]: (m[archivo] ?? []).flatMap((c) => {
+        const k = c.match(re);
+        if (!k) return [c];
+        const n = Number(k[1]);
+        return n === i ? [] : [n > i ? `${prefijo}_${n - 1}` : c];
+      }),
+    }));
+  }
+
+  private olvidarAMano(archivos: Iterable<string>): void {
+    const fuera = new Set(archivos);
+    this.aManoPorArchivo.update((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !fuera.has(k))));
+  }
+
+  /** Sin los avisos y errores de lo que se corrigió a mano. */
+  private conPrioridad(l: LecturaExcel): LecturaExcel {
+    const marcados = new Set(this.aManoPorArchivo()[l.archivo] ?? []);
+    if (!marcados.size) return l;
+    return { ...l, verificaciones: l.verificaciones.filter((v) => v.nivel === 'ok' || !marcados.has(v.campo)) };
+  }
+
   private reemplazar(nueva: LecturaExcel): void {
+    nueva = this.conPrioridad(nueva);
     this.olvidarXubio(nueva.archivo);
     this.lecturas.update((ls) => ls.map((l) => (l.archivo === nueva.archivo ? nueva : l)));
     this.reverificar(nueva.archivo);
@@ -1694,7 +2041,7 @@ export class PasarAExcel implements OnDestroy {
         // Los avisos son para lo leído de una foto o captura; un PDF con texto o una planilla vienen tal cual.
         const verificaciones = deImagen(l) ? todas : todas.filter((v) => v.nivel === 'ok');
         // Si mientras tanto cambió otra vez, se espera a la próxima verificación.
-        this.lecturas.update((ls) => ls.map((x) => (x === l ? { ...x, verificaciones } : x)));
+        this.lecturas.update((ls) => ls.map((x) => (x === l ? this.conPrioridad({ ...x, verificaciones }) : x)));
       } catch (err) {
         this.toast.error('No se pudo verificar', mensajeDeError(err, ''));
       } finally {
@@ -1706,12 +2053,15 @@ export class PasarAExcel implements OnDestroy {
   protected usar(v: Verificacion): void {
     const l = this.actual();
     // El aviso usado se va enseguida (sin esperar a que el backend vuelva a verificar).
-    if (l) this.reemplazar(sinAviso(usarSugerencia(l, v), v.campo));
+    if (!l) return;
+    this.marcarAMano(v.campo);
+    this.reemplazar(sinAviso(usarSugerencia(l, v), v.campo));
   }
 
   protected cambiarEncabezado(campo: string, valor: string): void {
     const l = this.actual();
     if (!l) return;
+    this.marcarAMano(campo);
     // Proveedor o cliente corregido a mano: se recuerda para las próximas facturas.
     const lado = campo.replace(/_cuit$/, '');
     if (lado === 'emisor' || lado === 'receptor') {
@@ -1734,6 +2084,7 @@ export class PasarAExcel implements OnDestroy {
   protected cambiarTotal(campo: string, valor: string): void {
     const l = this.actual();
     if (!l) return;
+    this.marcarAMano(campo);
     const n = aNumero(valor);
     // En una nota de crédito el total se ve en negativo pero se guarda en positivo.
     this.reemplazar(conTotal(l, campo, typeof n === 'number' && this.esNotaCredito() ? Math.abs(n) : n));
@@ -1742,6 +2093,7 @@ export class PasarAExcel implements OnDestroy {
   protected cambiarItem(i: number, campo: keyof ItemLeido, valor: string): void {
     const l = this.actual();
     if (!l) return;
+    this.marcarAMano(`item_${i}`);
     const nuevo = campo === 'codigo' || campo === 'descripcion' || campo === 'producto' ? valor : aNumero(valor);
     // Si corrige la descripción a mano, deja de figurar como autocorregida.
     const extra = campo === 'descripcion' ? { leido: '' } : campo === 'importe' ? { importe_leido: null } : {};
@@ -1754,12 +2106,14 @@ export class PasarAExcel implements OnDestroy {
   }
 
   protected cambiarAlicuota(i: number, valor: string): void {
+    this.marcarAMano(`iva_${i}`);
     const alicuota = valor === '' ? null : Number(valor);
     this.cambiarDesglose((filas) => filas.map((f, j) => (j === i ? { ...f, alicuota } : f)));
   }
 
   /** Con la base nueva y el IVA vacío, el IVA sale de la cuenta (base × alícuota). */
   protected cambiarFilaIva(i: number, campo: 'base' | 'importe', valor: string): void {
+    this.marcarAMano(`iva_${i}`);
     const n = aNumero(valor);
     this.cambiarDesglose((filas) =>
       filas.map((f, j) => {
@@ -1779,6 +2133,7 @@ export class PasarAExcel implements OnDestroy {
   }
 
   protected cambiarTributo(i: number, campo: keyof TributoLeido, valor: string): void {
+    this.marcarAMano(`tributo_${i}`);
     const nuevo = campo === 'codigo' || campo === 'descripcion' ? valor.trim() : aNumero(valor);
     this.cambiarTributos((filas) => filas.map((f, j) => (j === i ? { ...f, [campo]: nuevo } : f)));
   }
@@ -1837,6 +2192,7 @@ export class PasarAExcel implements OnDestroy {
   }
 
   protected sacarTributo(i: number): void {
+    this.correrAMano('tributo', i);
     this.cambiarTributos((filas) => filas.filter((_, j) => j !== i));
   }
 
@@ -1845,6 +2201,7 @@ export class PasarAExcel implements OnDestroy {
   }
 
   protected sacarAlicuota(i: number): void {
+    this.correrAMano('iva', i);
     this.cambiarDesglose((filas) => filas.filter((_, j) => j !== i));
   }
 
@@ -1854,6 +2211,7 @@ export class PasarAExcel implements OnDestroy {
   }
 
   protected sacarItem(i: number): void {
+    this.correrAMano('item', i);
     const l = this.actual();
     if (l) this.reemplazar({ ...l, items: l.items.filter((_, j) => j !== i) });
   }
@@ -1881,6 +2239,22 @@ export class PasarAExcel implements OnDestroy {
       this.generando.set(false);
     }
   }
+}
+
+/** Un tique de una foto, con lo que hace falta para mandarlo a Xubio junto con los otros. */
+interface TiqueParaExportar {
+  l: LecturaExcel;
+  n: number;
+  f: FacturaDelEstudio | null;
+  extras: unknown;
+  tributosMalos: number;
+  errores: number;
+  sinProducto: number;
+}
+interface Lote {
+  tiques: TiqueParaExportar[];
+  f: FacturaDelEstudio;
+  avisos: string[];
 }
 
 /** Lo leído de una foto, captura o PDF escaneado (IA u OCR): solo ahí hay avisos. */

@@ -45,3 +45,25 @@ def test_compras_sale_de_la_plantilla():
     assert streams[2] == originales[2]  # \x05SummaryInformation del archivo de Xubio
     hoja = xlrd.open_workbook(file_contents=salida).sheet_by_index(0)
     assert hoja.cell_value(1, 1) == "YPF S.A." and hoja.cell_value(2, 10) == "COMBUSTIBLE"
+
+
+def test_varios_comprobantes_van_como_facturas_separadas():
+    """Una foto con varios tiques: un solo .xls, pero cada tique con su NUMERODECONTROL
+    (Xubio arma una factura por número, no una sola con todo)."""
+    from backend.app.extraccion.conversor.exportar import excel_importacion_varios
+
+    def tique(numero: str, importe: float) -> Lectura:
+        return Lectura(tipo="comprobante", archivo=f"tiques · {numero}.jpg",
+                       encabezado={"emisor": "LUEY GAS S.A.", "tipo": "081 - Tique Factura A", "numero": f"00005-{numero}", "fecha": "25/11/2026"},
+                       items=[Item(descripcion="INFINIA DIESEL", cantidad=1, precio=importe, importe=importe, alicuota=21.0, producto="COMBUSTIBLE")])
+
+    salida = excel_importacion_varios([(tique("00441734", 100.0), None, ""), (tique("00441735", 200.0), None, ""), (tique("00441736", 300.0), None, "")], "Compras")
+    hoja = xlrd.open_workbook(file_contents=salida).sheet_by_index(0)
+    control = [v for v in hoja.col_values(0)[1:] if v != ""]
+    assert sorted(set(control)) == [1, 2, 3]
+    # Cada número con su cabecera (proveedor y número) y su propio importe.
+    cabeceras = [r for r in range(1, hoja.nrows) if hoja.cell_value(r, 1)]
+    assert [hoja.cell_value(r, 0) for r in cabeceras] == [1, 2, 3]
+    assert [hoja.cell_value(r, 3)[-8:] for r in cabeceras] == ["00441734", "00441735", "00441736"]
+    importes = {hoja.cell_value(r, 0): hoja.cell_value(r, 15) for r in range(1, hoja.nrows) if hoja.cell_value(r, 15) != ""}
+    assert importes == {1: 100.0, 2: 200.0, 3: 300.0}

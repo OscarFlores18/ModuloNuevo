@@ -28,8 +28,10 @@ export interface LibroPropioSubido {
   id: string;
   nombre: string;
   filas: number;
-  /** Lo que dice el nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026»). */
+  /** Del nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026») o de la numeración de los comprobantes. */
   operacion?: 'Ventas' | 'Compras';
+  /** Por qué no se sabe la operación (el nombre dice una y los comprobantes otra). */
+  duda?: string;
   /** dd/mm/aaaa */
   desde?: string;
   hasta?: string;
@@ -494,6 +496,8 @@ export interface LecturaExcel {
   motor?: string;
   /** Cuánto tardó la lectura de la imagen. */
   duracion_ms?: number | null;
+  /** Cuántos comprobantes se ven en la foto (lo cuenta Gemini); null: no se sabe. Con más de uno se muestra el recuadro. */
+  comprobantes_en_imagen?: number | null;
   encabezado: Record<string, string>;
   items: ItemLeido[];
   totales: Record<string, number | null>;

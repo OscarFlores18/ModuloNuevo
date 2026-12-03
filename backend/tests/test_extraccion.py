@@ -1,4 +1,4 @@
-"""Comprobantes desde planillas, CSV, PDF e imágenes, hasta el .zip de Xubio."""
+"""Comprobantes desde planillas, CSV y PDF, hasta el .zip de Xubio."""
 
 from __future__ import annotations
 
@@ -87,14 +87,6 @@ def _png_qr(texto: str) -> bytes:
     buffer = io.BytesIO()
     lienzo.save(buffer, "PNG")
     return buffer.getvalue()
-
-
-@pytest.fixture
-def sin_tesseract(monkeypatch):
-    def falla(_imagen):
-        raise ocr.OCRNoDisponible("Tesseract no está instalado: de las imágenes solo se lee el QR de ARCA.")
-
-    monkeypatch.setattr(documentos, "texto_de_imagen", falla)
 
 
 # --- Normalización ---------------------------------------------------------------
@@ -213,35 +205,18 @@ def test_pdf_digital():
     assert c.importes["Imp. Total"] == 1210
 
 
-def test_pdf_escaneado_va_por_ocr(monkeypatch):
-    monkeypatch.setattr(documentos, "texto_de_imagen", lambda _img: TEXTO_FACTURA)
-    comps, _ = documentos.extraer_pdf("escaneo.pdf", _pdf([]))
-    [c] = comps
-    assert c.metodo == "ocr" and c.numero == 1234 and c.receptor.nombre == "ACME SRL"
+def test_pdf_escaneado_no_se_lee():
+    with pytest.raises(ValueError, match="Conversor de facturas"):
+        documentos.extraer_pdf("escaneo.pdf", _pdf([]))
 
 
-def test_foto_con_qr_sin_tesseract(sin_tesseract):
-    png = _png_qr(URL_QR)
+def test_el_qr_manda_y_el_texto_completa():
     from PIL import Image
 
-    assert leer_qrs(Image.open(io.BytesIO(png)))
-    comps, avisos = documentos.extraer_imagen("foto.png", png)
-    [c] = comps
-    assert c.metodo == "qr" and c.numero == 1234 and c.importes["Imp. Total"] == 1210
-    assert any("Tesseract" in a for a in avisos)
-
-
-def test_foto_con_qr_y_ocr_combina(monkeypatch):
-    # El OCR leyó mal el número: manda el QR, y del texto se toman razón social e IVA.
-    monkeypatch.setattr(documentos, "texto_de_imagen", lambda _img: TEXTO_FACTURA.replace("00001234", "00001284"))
-    comps, _ = documentos.extraer_imagen("foto.png", _png_qr(URL_QR))
-    [c] = comps
+    # El texto trae mal el número: manda el QR, y del texto se toman razón social e IVA.
+    imagen = Image.open(io.BytesIO(_png_qr(URL_QR)))
+    [c] = documentos._de_pagina(imagen, TEXTO_FACTURA.replace("00001234", "00001284"), "f.pdf", 1)
     assert c.numero == 1234 and c.emisor.nombre == "MEGATOM S. A." and c.importes["IVA 21%"] == 210
-
-
-def test_imagen_invalida():
-    with pytest.raises(ValueError):
-        documentos.extraer_imagen("x.png", b"no es imagen")
 
 
 # --- Endpoints -----------------------------------------------------------------------
@@ -251,26 +226,26 @@ def _b64(datos: bytes) -> str:
     return base64.b64encode(datos).decode()
 
 
-def test_endpoints_extraer_y_preparar(cliente_demo, sin_tesseract):
-    # Acme es el cliente con CUIT 20222222223: la factura del QR es una compra suya.
+def test_endpoints_extraer_y_preparar(cliente_demo):
+    # Acme es el cliente con CUIT 20222222223: la factura es una compra suya.
     r = cliente_demo.post("/api/comprobantes/extraer", json={"archivos": [
-        {"nombre": "foto.png", "contenido": _b64(_png_qr(URL_QR))},
-        {"nombre": "nada.pdf", "contenido": _b64(_pdf(["hola"]))},
+        {"nombre": "factura.pdf", "contenido": _b64(_pdf(TEXTO_FACTURA.splitlines()))},
+        {"nombre": "nada.pdf", "contenido": _b64(_pdf(["Una carta cualquiera, con texto pero sin ningún comprobante."]))},
         {"nombre": "roto.pdf", "contenido": _b64(b"%PDF roto")},
     ]})
     assert r.status_code == 200, r.text
     datos = r.json()
     tipos = {a["nombre"]: a["tipo"] for a in datos["archivos"]}
-    assert tipos == {"foto.png": "comprobantes", "nada.pdf": "comprobantes", "roto.pdf": "error"}
-    foto = next(c for c in datos["comprobantes"] if c["archivo"] == "foto.png")
-    assert foto["operacion"] == "Compras" and foto["cliente"] == "Acme"
+    assert tipos == {"factura.pdf": "comprobantes", "nada.pdf": "comprobantes", "roto.pdf": "error"}
+    factura = next(c for c in datos["comprobantes"] if c["archivo"] == "factura.pdf")
+    assert factura["operacion"] == "Compras" and factura["cliente"] == "Acme"
     vacio = next(c for c in datos["comprobantes"] if c["archivo"] == "nada.pdf")
     assert vacio["metodo"] == "manual" and vacio["avisos"]
 
     # La persona completa el proveedor y saca el vacío.
-    foto["emisor"]["nombre"] = "MEGATOM S. A."
+    factura["emisor"]["nombre"] = "MEGATOM S. A."
     vacio["incluir"] = False
-    r = cliente_demo.post("/api/comprobantes/preparar", json={"comprobantes": [foto, vacio]})
+    r = cliente_demo.post("/api/comprobantes/preparar", json={"comprobantes": [factura, vacio]})
     assert r.status_code == 200, r.text
     [res] = r.json()["resultados"]
     assert res["cliente"] == "Acme" and res["error"] is None and res["partidas"] == {"Compras": 1}
@@ -296,6 +271,9 @@ def test_endpoint_extraer_marca_los_aux_y_rechaza_formatos(cliente_demo, tmp_pat
 
     r = cliente_demo.post("/api/comprobantes/extraer", json={"archivos": [{"nombre": "a.docx", "contenido": _b64(b"x")}]})
     assert r.status_code == 422
+    # Las fotos y capturas no se leen acá: van por el Conversor.
+    r = cliente_demo.post("/api/comprobantes/extraer", json={"archivos": [{"nombre": "foto.png", "contenido": _b64(_png_qr(URL_QR))}]})
+    assert r.status_code == 422 and "Conversor de facturas" in r.json()["detail"]["mensaje"]
 
 
 def test_cliente_por_el_nombre_del_archivo():

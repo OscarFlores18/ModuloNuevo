@@ -338,20 +338,43 @@ export class NuevoControl {
   protected readonly propios = computed(() => this.elegidos().filter((c) => c.libro_propio));
   /** Xubio hace falta si hay algún cliente que lo use (o ninguno elegido todavía). */
   protected readonly necesitaXubio = computed(() => !this.elegidos().length || this.elegidos().some((c) => !c.libro_propio));
-  protected readonly opsElegidas = computed(() => {
-    const o = this.valor().operaciones;
-    return (['Ventas', 'Compras'] as const).filter((op) => (op === 'Ventas' ? o?.ventas : o?.compras));
-  });
   /** Por cliente y operación, el Libro IVA ya cargado en el servidor. */
   protected readonly libros = signal<Record<string, Partial<Record<'Ventas' | 'Compras', LibroPropioSubido>>>>({});
   protected readonly subiendoLibro = signal<string | null>(null);
-  protected readonly librosFaltantes = computed(() =>
-    this.propios().flatMap((c) =>
-      this.opsDe(c.nombre).length
-        ? this.opsDe(c.nombre).filter((op) => !this.libros()[c.nombre]?.[op]).map((op) => `${c.nombre} · ${op}`)
-        : [c.nombre],
-    ),
-  );
+  /** Los que todavía no tienen ninguno: con uno (Compras o Ventas) ya se puede ejecutar. */
+  protected readonly librosFaltantes = computed(() => this.propios().filter((c) => !this.librosDe(c.nombre).length).map((c) => c.nombre));
+
+  protected librosDe(nombre: string): { op: 'Ventas' | 'Compras'; libro: LibroPropioSubido }[] {
+    const l = this.libros()[nombre];
+    return (['Compras', 'Ventas'] as const).flatMap((op) => (l?.[op] ? [{ op, libro: l[op] }] : []));
+  }
+
+  /** Qué se controla de un cliente sin Xubio: lo que tiene Libro IVA cargado (no se elige). */
+  private operacionesDeLibros(nombres: string[]): FotoPeriodo['operaciones'] {
+    const ops = nombres.flatMap((n) => this.librosDe(n).map((x) => x.op));
+    return { ventas: ops.includes('Ventas'), compras: ops.includes('Compras') };
+  }
+
+  /** Con solo clientes sin Xubio, las operaciones de todos salen también de los libros. */
+  private sincronizarOperaciones(): void {
+    if (!this.soloPropios()) return;
+    const ops = this.operacionesDeLibros(this.propios().map((c) => c.nombre));
+    const distintas = (o: FotoPeriodo['operaciones']) => o.ventas !== ops.ventas || o.compras !== ops.compras;
+    if (distintas(this.form.controls.operaciones.getRawValue())) this.form.controls.operaciones.setValue(ops);
+    const general = this.general();
+    if (general && distintas(general.operaciones)) this.general.set({ ...general, operaciones: ops });
+  }
+
+  /** El panel muestra solo clientes sin Xubio: ahí la operación no se elige. */
+  protected readonly operacionesAutomaticas = computed(() => {
+    const activo = this.clienteActivo();
+    return this.soloPropios() || (activo !== null && this.propios().some((c) => c.nombre === activo));
+  });
+  protected readonly textoOperaciones = computed(() => {
+    const activo = this.clienteActivo();
+    const o = this.operacionesDeLibros(activo !== null ? [activo] : this.propios().map((c) => c.nombre));
+    return o.ventas && o.compras ? 'Compras y Ventas' : o.ventas ? 'Ventas' : o.compras ? 'Compras' : null;
+  });
 
   // --- Período y operaciones de cada cliente -----------------------------------------
   // «Período y operaciones» edita lo de todos o, si se toca un cliente en «A procesar»,
@@ -387,8 +410,8 @@ export class NuevoControl {
   /** Lo de ese cliente: lo que está en el panel, lo suyo guardado o lo de todos. */
   private fotoDe(nombre: string): FotoPeriodo {
     this.valor();
-    if (this.clienteActivo() === nombre) return this.foto();
-    return this.porCliente()[nombre] ?? this.fotoGeneral();
+    const f = this.clienteActivo() === nombre ? this.foto() : (this.porCliente()[nombre] ?? this.fotoGeneral());
+    return this.propios().some((c) => c.nombre === nombre) ? { ...f, operaciones: this.operacionesDeLibros([nombre]) } : f;
   }
 
   /** Tiene período u operaciones distintos de los de todos. */
@@ -469,7 +492,8 @@ export class NuevoControl {
       const r = rangoDeFoto(f);
       if (!r) errores.push(`${nombre}: completá su período.`);
       else if (dmyAIso(r.hasta) < dmyAIso(r.desde)) errores.push(`${nombre}: «Hasta» es anterior a «Desde».`);
-      if (!f.operaciones.ventas && !f.operaciones.compras) errores.push(`${nombre}: elegí Ventas, Compras o las dos.`);
+      const automaticas = this.propios().some((c) => c.nombre === nombre);
+      if (!automaticas && !f.operaciones.ventas && !f.operaciones.compras) errores.push(`${nombre}: elegí Ventas, Compras o las dos.`);
     }
     return errores;
   });
@@ -478,7 +502,8 @@ export class NuevoControl {
   private pedidoPorCliente(clientes: string[]): NonNullable<PedidoEjecucion['por_cliente']> {
     const salida: NonNullable<PedidoEjecucion['por_cliente']> = {};
     for (const nombre of clientes) {
-      if (!this.porCliente()[nombre]) continue;
+      // Un cliente sin Xubio puede diferir solo en las operaciones (las de sus libros).
+      if (!this.porCliente()[nombre] && !this.tienePropio(nombre)) continue;
       salida[nombre] = this.efectivo(nombre);
     }
     return salida;
@@ -488,63 +513,100 @@ export class NuevoControl {
   protected readonly soloPropios = computed(() => this.elegidos().length > 0 && !this.necesitaXubio());
   /** Lo que se tomó del nombre del Libro IVA («Período tomado del Libro IVA: …»). */
   protected readonly periodoDelLibro = signal<string | null>(null);
+  /** Los dos libros cargados no cubren las mismas fechas (va en naranja). */
+  protected readonly avisoFechasLibros = signal<string | null>(null);
 
-  /**
-   * `op` es la fila donde se cargó; si es null (todavía sin operación elegida) o el
-   * nombre del archivo dice otra, manda lo que dice el archivo.
-   */
-  protected async cargarLibro(cliente: string, op: 'Ventas' | 'Compras' | null, evento: Event): Promise<void> {
+  protected async cargarLibro(cliente: string, evento: Event): Promise<void> {
     const input = evento.target as HTMLInputElement;
-    const archivo = input.files?.[0];
+    const archivos = Array.from(input.files ?? []);
     input.value = '';
-    if (!archivo) return;
-    this.subiendoLibro.set(`${cliente}/${op ?? '*'}`);
+    await this.subirLibros(cliente, archivos);
+  }
+
+  /** El cliente sobre el que se está arrastrando un archivo. */
+  protected readonly libroEncima = signal<string | null>(null);
+
+  protected sobreLibro(ev: DragEvent, cliente: string): void {
+    ev.preventDefault();
+    if (!this.subiendoLibro() && ev.dataTransfer?.types.includes('Files')) this.libroEncima.set(cliente);
+  }
+
+  protected salirDeLibro(ev: DragEvent): void {
+    // Pasar por encima del texto o del botón del mismo cliente no es salir.
+    if (!(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node | null)) this.libroEncima.set(null);
+  }
+
+  protected async soltarLibro(cliente: string, ev: DragEvent): Promise<void> {
+    ev.preventDefault();
+    this.libroEncima.set(null);
+    await this.subirLibros(cliente, Array.from(ev.dataTransfer?.files ?? []));
+  }
+
+  /** Uno o los dos Libros IVA, en cualquier orden: cada uno se reconoce solo. */
+  private async subirLibros(cliente: string, archivos: File[]): Promise<void> {
+    if (!archivos.length || this.subiendoLibro()) return;
+    const validos = archivos.filter((a) => /\.(xlsx|xls|csv)$/i.test(a.name));
+    if (validos.length < archivos.length) {
+      const otros = archivos.filter((a) => !validos.includes(a)).map((a) => `«${a.name}»`).join(', ');
+      await this.alertas.mostrarErrorHumano('Esto no es un Libro IVA', '', `${otros}: el Libro IVA tiene que ser un Excel (.xlsx o .xls) o un .csv.`);
+    }
+    for (const a of validos) await this.subirLibro(cliente, a);
+  }
+
+  private async subirLibro(cliente: string, archivo: File): Promise<void> {
+    this.subiendoLibro.set(cliente);
     try {
       const subido = await this.api.subirLibroPropio(archivo.name, await base64De(archivo));
-      const destino = subido.operacion ?? op;
-      if (!destino) {
-        this.toast.aviso(
-          'No se sabe si es de Compras o de Ventas',
-          `El nombre «${archivo.name}» no dice COMPRAS ni VENTAS: elegí la operación y cargalo en su fila.`,
-        );
-        return;
-      }
-      if (op && subido.operacion && subido.operacion !== op) {
-        this.toast.aviso(`Es el Libro IVA de ${subido.operacion}`, `Lo dice el nombre del archivo: quedó cargado en ${subido.operacion}.`);
-      }
-      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [destino]: subido } }));
-      this.usarDatosDelLibro(cliente, subido);
-      this.toast.ok('Libro IVA cargado', `${cliente} · ${destino}: ${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`);
+      const op = subido.operacion ?? (await this.preguntarOperacion(subido));
+      if (!op) return;
+      const anterior = this.libros()[cliente]?.[op];
+      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [op]: subido } }));
+      this.usarDatosDelLibro(cliente);
+      const n = `${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`;
+      this.toast.ok(`Libro IVA ${op} cargado`, `${cliente}: ${n}${anterior ? `. Reemplaza a «${anterior.nombre}»` : ''}`);
     } catch (e) {
-      void this.alertas.mostrarErrorHumano('No se pudo cargar el Libro IVA', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
+      this.subiendoLibro.set(null);
+      // 422: el servidor leyó el archivo y no es un Libro IVA (lo que había cargado queda).
+      const noEsLibro = e instanceof ErrorApi && e.estado === 422;
+      await this.alertas.mostrarErrorHumano(
+        noEsLibro ? 'Esto no es un Libro IVA' : 'No se pudo cargar el Libro IVA',
+        e instanceof ErrorApi && !noEsLibro ? e.tecnico : '',
+        mensajeDeError(e),
+      );
     } finally {
       this.subiendoLibro.set(null);
     }
   }
 
+  /** Solo si ni el nombre ni los comprobantes alcanzan para saberlo. */
+  private async preguntarOperacion(subido: LibroPropioSubido): Promise<'Ventas' | 'Compras' | null> {
+    const r = await this.alertas.elegir(
+      '¿Este Libro IVA es de Compras o de Ventas?',
+      `«${subido.nombre}»: ${subido.duda ?? 'no se pudo saber por el nombre ni por los comprobantes.'}`,
+      'Compras',
+      'Ventas',
+    );
+    return r === 'recomendada' ? 'Compras' : r === 'otra' ? 'Ventas' : null;
+  }
+
   /**
-   * El período y la operación salen del nombre del Libro IVA: «…-202611-al 24112026»
-   * es del 01/11/2026 al 24/11/2026. Si cubre el mes entero, queda «Mes completo».
+   * El período sale del nombre de los Libros IVA: «…-202611-al 24112026» es del
+   * 01/11/2026 al 24/11/2026. Si cubre el mes entero, queda «Mes completo». Con los dos
+   * cargados y cortes distintos, va hasta el más nuevo (un cliente tiene un solo período).
    */
-  private usarDatosDelLibro(cliente: string, subido: LibroPropioSubido): void {
+  private usarDatosDelLibro(cliente: string): void {
     const { periodo, operaciones } = this.form.controls;
-    // Las operaciones: las que tienen Libro IVA cargado para este cliente.
-    const cargados = this.libros()[cliente] ?? {};
-    const ventas = !!cargados.Ventas || subido.operacion === 'Ventas';
-    const compras = !!cargados.Compras || subido.operacion === 'Compras';
-    // El período y las operaciones del libro son de ESTE cliente: quedan como suyos
-    // y no cambian los de los demás. Si es el único elegido, también van al general.
-    // Con otros clientes elegidos, el período y las operaciones del libro son solo de
-    // este cliente: el panel pasa a mostrarlo y los demás siguen con lo de todos.
+    // Con otros clientes elegidos, el período del libro es solo de este cliente: el
+    // panel pasa a mostrarlo y los demás siguen con lo de todos. Si es el único
+    // elegido, va al general.
     if (this.seleccion().some((n) => n !== cliente)) this.verPeriodoDe(cliente);
-    if (ventas || compras) {
-      operaciones.setValue({ ventas, compras });
-      operaciones.markAsDirty();
-    }
-    if (!subido.desde || !subido.hasta) return;
-    const desde = dmyAIso(subido.desde);
-    const hasta = dmyAIso(subido.hasta);
-    if (!desde || !hasta) return;
+    operaciones.setValue(this.operacionesDeLibros([cliente]));
+    const rangos = this.librosDe(cliente)
+      .map(({ op, libro }) => ({ op, desde: dmyAIso(libro.desde ?? ''), hasta: dmyAIso(libro.hasta ?? '') }))
+      .filter((r) => r.desde && r.hasta)
+      .sort((a, b) => b.hasta.localeCompare(a.hasta));
+    if (!rangos.length) return;
+    const [{ desde, hasta }, otro] = rangos;
     const finDeMes = aIso(new Date(Number(hasta.slice(0, 4)), Number(hasta.slice(5, 7)), 0));
     if (desde.endsWith('-01') && desde.slice(0, 7) === hasta.slice(0, 7) && hasta === finDeMes) {
       periodo.controls.modo.setValue('mes');
@@ -555,7 +617,12 @@ export class NuevoControl {
       periodo.controls.hasta.setValue(hasta > this.hoyIso ? this.hoyIso : hasta);
     }
     periodo.markAsDirty();
-    this.periodoDelLibro.set(`Tomado del Libro IVA de ${cliente}: del ${subido.desde} al ${subido.hasta}.`);
+    this.periodoDelLibro.set(`Tomado del Libro IVA de ${cliente}: del ${isoADmy(desde)} al ${isoADmy(hasta)}.`);
+    this.avisoFechasLibros.set(
+      otro && (otro.desde !== desde || otro.hasta !== hasta)
+        ? `Ojo: el de ${otro.op} es del ${isoADmy(otro.desde)} al ${isoADmy(otro.hasta)}; lo que ARCA tenga fuera de esas fechas va a figurar como faltante en ${otro.op}.`
+        : null,
+    );
   }
 
   protected quitarLibro(cliente: string, op: 'Ventas' | 'Compras'): void {
@@ -564,6 +631,10 @@ export class NuevoControl {
       delete resto[op];
       return { ...l, [cliente]: resto };
     });
+    // El período vuelve a salir del que queda.
+    this.periodoDelLibro.set(null);
+    this.avisoFechasLibros.set(null);
+    if (this.librosDe(cliente).length) this.usarDatosDelLibro(cliente);
   }
 
   /** Lo que falta para poder ejecutar, en pocas palabras (panel de «Ejecutar»). */
@@ -574,7 +645,7 @@ export class NuevoControl {
     const p: { texto: string; seccion: string }[] = [];
     if (f.clientes.invalid) p.push({ texto: 'Elegir clientes', seccion: 't-clientes' });
     if (f.periodo.invalid || !this.periodo()) p.push({ texto: 'Completar el período', seccion: 't-parametros' });
-    if (f.operaciones.invalid) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
+    if (f.operaciones.invalid && !this.operacionesAutomaticas()) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
     this.libros();
     if (this.librosFaltantes().length) p.push({ texto: 'Libro IVA del sistema', seccion: 't-libros' });
     if (this.erroresPropios().length) p.push({ texto: 'Revisar el período de un cliente', seccion: 't-clientes' });
@@ -662,6 +733,14 @@ export class NuevoControl {
           this.controles.set({});
         } else void this.cargarControles(clientes, desde);
       });
+    });
+
+    effect(() => {
+      this.soloPropios();
+      this.propios();
+      this.libros();
+      this.valor();
+      untracked(() => this.sincronizarOperaciones());
     });
 
     void this.clientes.cargar(true);
@@ -901,6 +980,7 @@ export class NuevoControl {
     this.intentado.set(true);
     // Lo del cliente que está a la vista se guarda y el panel vuelve a lo de todos.
     this.verPeriodoDe(null);
+    this.sincronizarOperaciones();
     const periodo = this.periodo();
     const f = this.form.controls;
     const incompleto =

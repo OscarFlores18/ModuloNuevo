@@ -35,6 +35,8 @@ export const routes: Routes = [
   },
   {
     path: 'pasar-a-excel',
+    // Sigue leyendo (y conserva lo leído) al ir a otra pantalla.
+    data: { mantener: true },
     title: 'Conversor de facturas · Control de Facturas',
     loadComponent: () => import('./features/a-excel/a-excel').then((m) => m.PasarAExcel),
   },

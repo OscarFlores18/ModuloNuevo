@@ -50,7 +50,6 @@ describe('Revisión de comprobantes leídos', () => {
 
   it('etiqueta los archivos elegidos por tipo', () => {
     expect(etiquetaDe('factura.PDF')).toBe('PDF');
-    expect(etiquetaDe('foto.jpeg')).toBe('Imagen');
     expect(etiquetaDe('mis comprobantes.csv')).toBe('CSV');
     expect(etiquetaDe('compras octubre.xlsx')).toBe('Compras');
     expect(etiquetaDe('planilla.xls')).toBe('Excel');

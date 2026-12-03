@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from openpyxl import Workbook
 
 from backend.app.auditor.cruce_fo import procesar_cruce
@@ -317,3 +318,66 @@ def test_el_excel_de_materiales_va_sin_aux_y_se_reconoce_igual(tmp_path):
     assert _aux_activos([nombre, "IVA COMPRAS - MATERIALES.xlsx"]) == {"Compras": nombre}
     tipos = {a["nombre"]: a["tipo"] for a in ejecuciones_srv.listar_archivos(tmp_path)}
     assert tipos[nombre] == "auditoria"
+
+
+def _excel(*filas) -> bytes:
+    wb = Workbook()
+    for f in filas:
+        wb.active.append(list(f))
+    salida = io.BytesIO()
+    wb.save(salida)
+    return salida.getvalue()
+
+
+_FILA_LIBRO = [datetime(2026, 11, 3), "FC", "A0003-00000010", "PROVEEDOR UNO SA", "RI", "30-11111111-8",
+               1000, 0, 210, 0, 0, 0, 0, 0, 0, 0, 0, 1210]
+
+
+@pytest.mark.parametrize("nombre, contenido, dice", [
+    # El control de la app trae el Libro IVA con columnas de más: por el nombre o, renombrado, por los títulos.
+    ("AUX - Control de facturas Compras con AFIP - 11-26 - X - 8vo control.xlsx", _excel(TITULOS_LIBRO, _FILA_LIBRO), "control que arma la app"),
+    ("Libro IVA COMPRAS.xlsx", _excel([*TITULOS_LIBRO, "ESTADO CONCILIACION"], [*_FILA_LIBRO, "OK"]), "control que arma la app"),
+    ("Libro IVA COMPRAS.xlsx", _excel(["Mis Comprobantes Recibidos"], TITULOS_ARCA,
+                                      _fila_arca("03/11/2026", "1 - Factura A", 3, 10, 30111111118, "UNO SA", 1000, 210, 1210)), "Mis Comprobantes"),
+    ("pagos.xlsx", _excel(["Fecha", "Numero", "Proveedor", "Total"], [datetime(2026, 11, 3), "0003-00000010", "UNO SA", 1210]), "neto ni de IVA"),
+    ("Libro IVA COMPRAS.xlsx", _excel(["Producto", "Stock"], ["Cemento", 10]), "No se encontró"),
+    ("Libro IVA COMPRAS.xlsx", b"%PDF-1.7 esto no es un Excel", "no se puede abrir"),
+    ("Libro IVA COMPRAS.pdf", b"%PDF-1.7", "no es un Excel"),
+])
+def test_lo_que_no_es_un_libro_iva_no_se_carga(entorno, nombre, contenido, dice):
+    client, _ = entorno
+    r = client.post("/api/libros-propios", json={"nombre": nombre, "contenido": base64.b64encode(contenido).decode()})
+    assert r.status_code == 422, r.text
+    assert dice in r.json()["detail"]["mensaje"]
+
+
+def test_un_libro_iva_con_otro_nombre_se_acepta(entorno):
+    client, _ = entorno
+    r = client.post("/api/libros-propios", json={
+        "nombre": "noviembre.xlsx", "contenido": base64.b64encode(_excel(TITULOS_LIBRO, _FILA_LIBRO)).decode(),
+    })
+    assert r.status_code == 200 and r.json()["filas"] == 1, r.text
+
+
+def _subir_numerados(client, nombre, comprobantes):
+    filas = [[datetime(2026, 11, 3), "FC", comp, f"EMPRESA {i}", "RI", "30-11111111-8", 1000, 0, 210, *[0] * 8, 1210]
+             for i, comp in enumerate(comprobantes)]
+    r = client.post("/api/libros-propios", json={
+        "nombre": nombre, "contenido": base64.b64encode(_excel(TITULOS_LIBRO, *filas)).decode(),
+    })
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_compras_o_ventas_sale_del_contenido_si_el_nombre_no_lo_dice(entorno):
+    client, _ = entorno
+    emitidos = [f"A0017-{n:08d}" for n in range(500, 512)]
+    recibidos = [f"A{pv:04d}-{pv * 731:08d}" for pv in range(1, 13)]
+    assert _subir_numerados(client, "noviembre.xlsx", emitidos)["operacion"] == "Ventas"
+    assert _subir_numerados(client, "noviembre.xlsx", recibidos)["operacion"] == "Compras"
+    # Con pocos comprobantes no se adivina: lo contesta la persona.
+    pocos = _subir_numerados(client, "noviembre.xlsx", recibidos[:2])
+    assert "operacion" not in pocos and "duda" not in pocos
+    # El nombre dice una cosa y los comprobantes otra.
+    cruzado = _subir_numerados(client, "Libro IVA COMPRAS-msf-202611.xlsx", emitidos)
+    assert "operacion" not in cruzado and "parece de Ventas" in cruzado["duda"]

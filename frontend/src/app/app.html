@@ -31,7 +31,16 @@
           }
         </a>
         <a routerLink="/convertir-aux" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Subir a Xubio</a>
-        <a routerLink="/pasar-a-excel" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Conversor de facturas</a>
+        <a routerLink="/pasar-a-excel" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
+          Conversor de facturas
+          @if (lectura.leyendo()) {
+            <span class="cf-tab-badge" title="Está leyendo: podés seguir en otra pantalla"><span class="mf-punto mf-latido" aria-hidden="true"></span>Leyendo…</span>
+          } @else if (lectura.resultado() === 'listo') {
+            <span class="cf-tab-badge !bg-emerald-600" title="Terminó de leer: entrá para revisarlo">✓ Listo</span>
+          } @else if (lectura.resultado() === 'error') {
+            <span class="cf-tab-badge !bg-red-600" title="No se pudo leer: entrá para ver por qué">No se leyó</span>
+          }
+        </a>
         <a routerLink="/clientes" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
           Clientes
           @if (clientes.lista().length) {
