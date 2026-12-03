@@ -5,6 +5,9 @@ el importe o la CUIT distintos. Si el usuario lo pide, se corrigen con el dato
 de ARCA que se elijan («Aplicar cambios»): acá se reescriben esas celdas en el Libro
 IVA de la carpeta del control. Con ese libro se vuelve a correr el cruce sobre el mismo AUX:
 lo corregido deja de ser un error (y de estar en rojo). En Xubio no se toca nada.
+
+También sirve para el Libro IVA de los clientes sin Xubio (MATERIALES), que se guarda
+con los títulos de `libro_iva_flexible`: se corrige esa copia, no su sistema.
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import openpyxl
 
 from ..core.archivos_excel import guardar_excel
 from .cruce_fo import _clase_comprobante
+from .libro_iva_flexible import IMPORTES, TITULOS_GUARDADO
 
 CAMPOS = ("letra", "tipo", "importe", "cuit")
 
@@ -68,15 +72,26 @@ def _cabecera(ws) -> tuple[int, dict[str, int]]:
             str(ws.cell(fila, c).value or "").strip().lower(): c
             for c in range(1, ws.max_column + 1)
         }
-        if "comprobante" in titulos and "fecha" in titulos:
+        propio = TITULOS_GUARDADO["comprobante"].lower()
+        if "fecha" in titulos and ("comprobante" in titulos or propio in titulos):
             col = {
                 "tipo": titulos.get("tipo", 2),
-                "comprobante": titulos["comprobante"],
+                "comprobante": titulos.get("comprobante") or titulos[propio],
                 "cuit": titulos.get("cuit", 5),
                 "total": titulos.get("total", 22),
             }
             return fila, col
     raise LibroIlegible("No se encontró la fila de títulos del Libro IVA (Fecha, Comprobante…).")
+
+
+def _signo_de_nota(ws, fila: int, fila_tit: int, es_nc: bool) -> None:
+    """En el Libro IVA propio las notas de crédito van en negativo: si cambia el tipo,
+    cambia el signo de todos los importes de la fila (si no, la factura restaría)."""
+    titulos = {TITULOS_GUARDADO[c].lower() for c in IMPORTES}
+    for c in range(1, ws.max_column + 1):
+        celda = ws.cell(fila, c)
+        if str(ws.cell(fila_tit, c).value or "").strip().lower() in titulos and isinstance(celda.value, (int, float)):
+            celda.value = (-abs(celda.value) if es_nc else abs(celda.value)) or 0
 
 
 def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict]) -> dict:
@@ -92,6 +107,8 @@ def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict])
     wb = openpyxl.load_workbook(origen)
     ws = wb.active
     fila_tit, col = _cabecera(ws)
+    # «Nro comprobante»: el Libro IVA de un cliente sin Xubio (escribe FC, NC, ND).
+    propio = str(ws.cell(fila_tit, col["comprobante"]).value).strip() == TITULOS_GUARDADO["comprobante"]
 
     filas: list[tuple[int, str, tuple[str, int, int]]] = []
     tipos_por_clase: dict[str, Counter] = {}
@@ -142,7 +159,11 @@ def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict])
             usados = tipos_por_clase.get(clase)
             celda = ws.cell(r, col["tipo"])
             antes = celda.value
-            celda.value = usados.most_common(1)[0][0] if usados else _TIPO_XUBIO[clase]
+            if propio:
+                celda.value = clase
+                _signo_de_nota(ws, r, fila_tit, clase == "NC")
+            else:
+                celda.value = usados.most_common(1)[0][0] if usados else _TIPO_XUBIO[clase]
         elif campo == "importe":
             nuevo = _numero(valor)
             celda = ws.cell(r, col["total"])

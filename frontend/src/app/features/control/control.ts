@@ -23,15 +23,9 @@ import { Ayuda } from '../../core/ui/ayuda';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ToastService } from '../../core/ui/toast';
+import { BorradorControl, BorradorControlService, FotoPeriodo, ModoPeriodo } from './borrador-control.service';
 
-type ModoPeriodo = 'mes' | 'anio' | 'rango';
 type Operacion = 'ventas' | 'compras' | 'ambas';
-
-/** Lo que muestra «Período y operaciones»: el de todos o el de un cliente. */
-interface FotoPeriodo {
-  periodo: { modo: ModoPeriodo; mes: string; anio: string; desde: string; hasta: string };
-  operaciones: { ventas: boolean; compras: boolean };
-}
 
 /** El período de una foto en DD/MM/AAAA, o null si falta algo. */
 function rangoDeFoto(f: FotoPeriodo): { desde: string; hasta: string } | null {
@@ -338,9 +332,10 @@ export class NuevoControl {
   protected readonly propios = computed(() => this.elegidos().filter((c) => c.libro_propio));
   /** Xubio hace falta si hay algún cliente que lo use (o ninguno elegido todavía). */
   protected readonly necesitaXubio = computed(() => !this.elegidos().length || this.elegidos().some((c) => !c.libro_propio));
-  /** Por cliente y operación, el Libro IVA ya cargado en el servidor. */
-  protected readonly libros = signal<Record<string, Partial<Record<'Ventas' | 'Compras', LibroPropioSubido>>>>({});
-  protected readonly subiendoLibro = signal<string | null>(null);
+  // Los libros (y lo que se estaba armando) quedan en el servicio: no se pierden al cambiar de pantalla.
+  private readonly guardado = inject(BorradorControlService);
+  protected readonly libros = this.guardado.libros;
+  protected readonly subiendoLibro = this.guardado.subiendoLibro;
   /** Los que todavía no tienen ninguno: con uno (Compras o Ventas) ya se puede ejecutar. */
   protected readonly librosFaltantes = computed(() => this.propios().filter((c) => !this.librosDe(c.nombre).length).map((c) => c.nombre));
 
@@ -553,6 +548,9 @@ export class NuevoControl {
     for (const a of validos) await this.subirLibro(cliente, a);
   }
 
+  /** Se fue a otra pantalla (una subida puede terminar después). */
+  private cerrada = false;
+
   private async subirLibro(cliente: string, archivo: File): Promise<void> {
     this.subiendoLibro.set(cliente);
     try {
@@ -561,7 +559,8 @@ export class NuevoControl {
       if (!op) return;
       const anterior = this.libros()[cliente]?.[op];
       this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [op]: subido } }));
-      this.usarDatosDelLibro(cliente);
+      if (this.cerrada) this.guardado.porAplicar.set(cliente);
+      else this.usarDatosDelLibro(cliente);
       const n = `${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`;
       this.toast.ok(`Libro IVA ${op} cargado`, `${cliente}: ${n}${anterior ? `. Reemplaza a «${anterior.nombre}»` : ''}`);
     } catch (e) {
@@ -750,7 +749,22 @@ export class NuevoControl {
     // Viene de «Reintentar los que fallaron» (Ejecuciones).
     const reintento = leerReintento(typeof history !== 'undefined' ? history.state : null);
     if (reintento) this.aplicarReintento(reintento);
+    else if (this.guardado.borrador) this.aplicarBorrador(this.guardado.borrador);
     else this.aplicarUltimo();
+    this.destroyRef.onDestroy(() => {
+      this.cerrada = true;
+      this.guardarBorrador();
+    });
+
+    // Un Libro IVA que terminó de subirse mientras se miraba otra pantalla.
+    effect(() => {
+      const cliente = this.guardado.porAplicar();
+      if (!cliente) return;
+      untracked(() => {
+        this.guardado.porAplicar.set(null);
+        if (this.seleccion().includes(cliente)) this.usarDatosDelLibro(cliente);
+      });
+    });
 
     // Errores de conexión de la lista de clientes: toast, no un cartel en el layout.
     // Solo depende del error: el toast se dispara fuera del seguimiento del effect.
@@ -812,6 +826,31 @@ export class NuevoControl {
   /** «Se cargó lo del último control»: con «Empezar de cero». */
   protected readonly avisoUltimo = signal<string | null>(null);
 
+  private guardarBorrador(): void {
+    this.guardado.borrador = {
+      clientes: [...this.form.controls.clientes.value],
+      panel: this.foto(),
+      clienteActivo: this.clienteActivo(),
+      general: this.general(),
+      porCliente: this.porCliente(),
+      periodoDelLibro: this.periodoDelLibro(),
+      avisoFechasLibros: this.avisoFechasLibros(),
+      avisoUltimo: this.avisoUltimo(),
+    };
+  }
+
+  /** Se vuelve de otra pantalla: queda como se había dejado. */
+  private aplicarBorrador(b: BorradorControl): void {
+    this.clienteActivo.set(b.clienteActivo);
+    this.general.set(b.general);
+    this.porCliente.set(b.porCliente);
+    this.mostrar(b.panel);
+    this.form.controls.clientes.setValue([...b.clientes]);
+    this.periodoDelLibro.set(b.periodoDelLibro);
+    this.avisoFechasLibros.set(b.avisoFechasLibros);
+    this.avisoUltimo.set(b.avisoUltimo);
+  }
+
   /** Carga clientes, período y operaciones del último control ejecutado desde acá. */
   private aplicarUltimo(): void {
     const u = leerUltimo();
@@ -830,6 +869,10 @@ export class NuevoControl {
     }
     if (u.ventas || u.compras) operaciones.setValue({ ventas: !!u.ventas, compras: !!u.compras });
     clientes.setValue([...u.clientes]);
+    this.avisarUltimo(u);
+  }
+
+  private avisarUltimo(u: UltimoControl): void {
     const cuando = new Date(u.fecha);
     const fecha = isNaN(cuando.getTime()) ? '' : ` (${cuando.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })})`;
     const n = u.clientes.length;
@@ -839,6 +882,11 @@ export class NuevoControl {
   /** «Empezar de cero»: el formulario como la primera vez (el mes en curso, sin clientes). */
   protected empezarDeCero(): void {
     const { periodo, operaciones, clientes } = this.form.controls;
+    this.verPeriodoDe(null, false);
+    this.porCliente.set({});
+    this.libros.set({});
+    this.periodoDelLibro.set(null);
+    this.avisoFechasLibros.set(null);
     periodo.controls.modo.setValue('mes');
     periodo.controls.mes.setValue(this.mesActualIso);
     operaciones.setValue({ ventas: false, compras: false });
@@ -884,6 +932,12 @@ export class NuevoControl {
     }
     operaciones.setValue({ ventas: !!r.ventas, compras: !!r.compras });
     clientes.setValue([...r.clientes]);
+    // De los Libros IVA ya cargados solo sirven los del período que se reintenta.
+    this.libros.update((l) =>
+      Object.fromEntries(
+        Object.entries(l).map(([c, ops]) => [c, Object.fromEntries(Object.entries(ops).filter(([, x]) => x.desde === r.desde && x.hasta === r.hasta))]),
+      ),
+    );
     const n = r.clientes.length;
     const cuando = new Date(r.creada);
     const fecha = isNaN(cuando.getTime()) ? '' : ` del ${cuando.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}`;
@@ -1038,7 +1092,7 @@ export class NuevoControl {
       });
       this.form.controls.xubio.controls.clave.reset('');
       const p = v.periodo;
-      guardarUltimo({
+      const ultimo: UltimoControl = {
         clientes: v.clientes,
         modo: p.modo,
         mes: p.mes,
@@ -1048,7 +1102,10 @@ export class NuevoControl {
         ventas: v.operaciones.ventas,
         compras: v.operaciones.compras,
         fecha: new Date().toISOString(),
-      });
+      };
+      guardarUltimo(ultimo);
+      // Al volver queda lo mismo cargado, con «Empezar de cero».
+      this.avisarUltimo(ultimo);
       this.toast.ok('Control iniciado', `${v.clientes.length} cliente(s) · ${this.resumen()}`);
       void this.router.navigate(['/ejecuciones', ej.id]);
     } catch (e) {

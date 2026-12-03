@@ -1520,12 +1520,6 @@ def aplicar_cambios(ej: Ejecucion, cambios: list[dict]) -> dict:
 
 def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict]) -> dict:
     cli = ej.clientes[indice]
-    if cli.nombre in ej.parametros.get("libro_propio", []):
-        raise ErrorEjecucion(
-            f"{cli.nombre} no usa Xubio: corregí el Libro IVA en su sistema, exportalo de nuevo "
-            "y corré otro control cargándolo.",
-            422,
-        )
     if not cli.carpeta or not Path(cli.carpeta).is_dir():
         raise ErrorEjecucion(f"No está la carpeta del control de {cli.nombre}.", 404)
     carpeta = Path(cli.carpeta)
