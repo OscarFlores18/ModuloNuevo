@@ -10,8 +10,8 @@ import pandas as pd
 from backend.app.auditor import procesar_cruce
 from backend.app.services import ejecuciones as srv
 
-from .test_letra_distinta import _arca, _xubio
 from .test_auditor import COLUMNAS_ARCA
+from .test_letra_distinta import _arca, _xubio
 
 
 def _errores(tmp_path: Path, arca_filas, xubio_filas, arca_vacio=False) -> dict[str, dict]:
@@ -149,6 +149,7 @@ def test_mismo_numero_de_dos_proveedores_concilia_cada_uno_con_su_fila(tmp_path:
     """Gazzo y Fernández tienen C-00002-00000006: cada fila del Libro IVA tiene
     que apuntar a SU fila de ARCA, no al primero que aparezca."""
     import re
+
     import openpyxl
 
     arca, xubio = tmp_path / "arca.xlsx", tmp_path / "xubio.xlsx"

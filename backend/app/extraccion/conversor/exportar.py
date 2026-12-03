@@ -3,24 +3,31 @@ modelo de importación de Xubio; si no, un .xlsx con lo leído.
 """
 
 from __future__ import annotations
-import difflib
+
 import io
-import itertools
 import logging
 import re
-import time
-from collections import Counter
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import Literal
-from pydantic import BaseModel, Field, field_validator
-from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
-from ..texto_factura import _tipo as tipo_del_texto
-from ..texto_factura import cuits as cuits_del_texto
-from .datos import ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, Hoja, Item, Lectura, TOTALES
-from .normalizar import _alicuota_de, _cantidad, _fmt_alicuota, agrupar_items, grupo_tributo, totales_efectivos
+
+from pydantic import BaseModel, Field
+
+from .datos import ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, TOTALES, Hoja, Item, Lectura
+from .normalizar import (
+    _alicuota_de,
+    _cantidad,
+    _fmt_alicuota,
+    agrupar_items,
+    totales_efectivos,
+)
+from .percepciones import (
+    IMPUESTOS_INTERNOS,
+    es_iibb,
+    es_internos,
+    provincia,
+    resolver_tributo_xubio,
+)
 from .tipos_xubio import DESPACHO, NOTA_CREDITO, SIN_IVA_SI_NO_DISCRIMINA, tipo_xubio
-from .percepciones import IMPUESTOS_INTERNOS, es_iibb, es_internos, provincia, resolver_tributo_xubio
 from .validar import verificar
 
 logger = logging.getLogger(__name__)

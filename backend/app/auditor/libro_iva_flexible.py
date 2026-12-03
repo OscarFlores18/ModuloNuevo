@@ -273,9 +273,7 @@ def tipo_y_letra(texto: str) -> tuple[str, str]:
     sigla = re.sub(r"[\s/.]", "", plano)
     # «FC», «NC», «N/C» solos no traen letra (la C es de «factura» o «crédito»).
     if sigla not in {"FC", "NC", "ND", "FAC"}:
-        if m := re.search(r"(?:^|[\s\-_(])([ABCEM])(?:$|[\s\-_)])", plano):
-            letra = m.group(1)
-        elif m := re.fullmatch(r"(?:FC|FAC|NC|ND|F)-?([ABCEM])", sigla):
+        if (m := re.search(r"(?:^|[\s\-_(])([ABCEM])(?:$|[\s\-_)])", plano)) or (m := re.fullmatch(r"(?:FC|FAC|NC|ND|F)-?([ABCEM])", sigla)):
             letra = m.group(1)
     # «Factura de Crédito electrónica MiPyMEs (FCE)» es una factura.
     if "FACTURA" in plano and "NOTA" not in plano:

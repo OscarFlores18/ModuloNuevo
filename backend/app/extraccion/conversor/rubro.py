@@ -44,9 +44,9 @@ Actividad fiscal a clasificar:
 """
 
 # «Actividad: Venta al por menor…», «Actividad principal: 474010 - …», «Act.: …».
-_RENGLON = re.compile(r"^\s*act(?:ividad(?:es)?(?:\s+principal)?|\.)\s*[:\-]\s*(?P<v>.+?)\s*$", re.I | re.M)
+_RENGLON = re.compile(r"^\s*act(?:ividad(?:es)?(?:\s+principal)?|\.)\s*[:\-]\s*(?P<v>.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 # «474010 - Venta al por menor de …» suelto (no «Inicio de actividades: 01/01/2020»).
-_CODIGO = re.compile(r"^\s*(?P<v>\d{6}\s*[-–:]\s*[A-Za-zÁÉÍÓÚÑáéíóúñ].{8,}?)\s*$", re.M)
+_CODIGO = re.compile(r"^\s*(?P<v>\d{6}\s*[-–:]\s*[A-Za-zÁÉÍÓÚÑáéíóúñ].{8,}?)\s*$", re.MULTILINE)
 
 
 def actividad_del_texto(texto: str) -> str:
@@ -63,7 +63,7 @@ def actividad_del_texto(texto: str) -> str:
 def _limpiar(respuesta: str) -> str:
     """La primera línea, sin comillas, viñetas, «Salida:» ni punto final."""
     linea = next((l for l in (respuesta or "").splitlines() if l.strip()), "")
-    linea = re.sub(r"^\s*(?:[-*•]\s*)?(?:salida\s*:\s*)?", "", linea, flags=re.I)
+    linea = re.sub(r"^\s*(?:[-*•]\s*)?(?:salida\s*:\s*)?", "", linea, flags=re.IGNORECASE)
     return linea.strip().strip("\"'«»“”`").rstrip(".").strip()[:200]
 
 

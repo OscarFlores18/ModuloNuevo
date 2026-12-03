@@ -9,7 +9,11 @@ from backend.app.extraccion import gemini
 from backend.app.imputacion import almacen
 from backend.app.imputacion import clasificador_xubio as clasificador
 from backend.app.imputacion.clasificador_xubio import LineaCompra, RespuestaGemini
-from backend.app.imputacion.xubio_catalog_parser import CatalogoInvalido, inferir_alicuota, parsear_catalogo
+from backend.app.imputacion.xubio_catalog_parser import (
+    CatalogoInvalido,
+    inferir_alicuota,
+    parsear_catalogo,
+)
 
 XML = (
     '<root><fields><field fieldID="PRODUCTOID">PRODUCTOID</field><field fieldID="NOMBRE">NOMBRE</field>'

@@ -17,12 +17,12 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .api.router import api_router
 from .core import acceso_clientes, config
-from .version import VERSION
 from .core.errors import BotError
 from .core.logging import configure_logging, get_logger
 from .core.storage import ClientesRepository, CredencialesXubioRepository
 from .services.credenciales import ServicioCredenciales
 from .services.jobs import JobManager
+from .version import VERSION
 
 
 def _servir_front(app: FastAPI, carpeta: Path) -> None:

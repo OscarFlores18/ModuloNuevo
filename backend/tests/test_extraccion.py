@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import io
 import json
-import zipfile
 
 import pandas as pd
 import pytest
@@ -14,7 +13,7 @@ from backend.app.auditor.csv_arca import COLUMNAS_CSV
 from backend.app.extraccion import documentos, ocr, servicio
 from backend.app.extraccion.modelo import Comprobante, Parte, completar, fecha, validar
 from backend.app.extraccion.planillas import campo, extraer_planilla
-from backend.app.extraccion.qr_afip import comprobante_del_qr, datos_del_qr, leer_qrs
+from backend.app.extraccion.qr_afip import comprobante_del_qr, datos_del_qr
 from backend.app.extraccion.texto_factura import comprobante_del_texto
 from backend.app.services.importacion_xubio import csv_de_operacion
 

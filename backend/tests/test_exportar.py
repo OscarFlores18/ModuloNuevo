@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import time
-
-import io
 import zipfile
 
 import pytest

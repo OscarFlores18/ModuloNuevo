@@ -3,25 +3,31 @@ Fotos y capturas: QR de ARCA y Gemini (el OCR local, solo sin clave de Gemini).
 """
 
 from __future__ import annotations
-import difflib
+
 import io
-import itertools
 import logging
-import re
 import time
-from collections import Counter
-from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
-from pydantic import BaseModel, Field, field_validator
-from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
-from ..texto_factura import _tipo as tipo_del_texto
-from ..texto_factura import cuits as cuits_del_texto
+
 from ..texto_pdf import paginas_del_original, texto_de_pagina
-from .datos import Hoja, IMAGENES, Lectura, MAX_FILAS, MAX_PAGINAS, PLANILLAS, TOTALES
-from .normalizar import MOTORES, Modo, _aplicar_qr, _celda, _desde_json, _desde_texto, completar_desglose, completar_tributos, normalizar_tributos, corregir_descripciones, corregir_importes_items, limpiar_nombres, sugerir_productos
+from .datos import IMAGENES, MAX_FILAS, MAX_PAGINAS, PLANILLAS, TOTALES, Hoja, Lectura
+from .normalizar import (
+    MOTORES,
+    Modo,
+    _aplicar_qr,
+    _celda,
+    _desde_json,
+    _desde_texto,
+    completar_desglose,
+    completar_tributos,
+    corregir_descripciones,
+    corregir_importes_items,
+    limpiar_nombres,
+    normalizar_tributos,
+    sugerir_productos,
+)
 from .rubro import completar_rubro
-from .validar import _cierra_bien, verificar
+from .validar import verificar
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +66,7 @@ def modo_ocr(pedido: str | None = None) -> Modo:
 def es_captura_limpia(imagen, contenido: bytes = b"") -> bool:
     """Una captura de pantalla (fondo blanco puro, pocos grises), no una foto: ahí
     el OCR local lee bien en menos de un segundo y no hace falta el modelo de visión."""
-    exif = getattr(imagen, "getexif", lambda: {})()
+    exif = getattr(imagen, "getexif", dict)()
     if exif and (exif.get(0x010F) or exif.get(0x0110)):  # marca / modelo de cámara
         return False
     chica = imagen.convert("L")

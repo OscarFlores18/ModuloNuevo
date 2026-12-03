@@ -15,9 +15,26 @@ from pathlib import Path
 import pandas as pd
 
 from .modelo import (
-    EXENTO, IVAS, NETO_TOTAL, NETOS, NO_GRAVADO, OTROS, TOTAL, TOTAL_IVA,
-    Comprobante, Parte, codigo_documento, codigo_tipo, completar, digitos, entero, fecha,
-    importe, moneda, norm, vacio,
+    EXENTO,
+    IVAS,
+    NETO_TOTAL,
+    NETOS,
+    NO_GRAVADO,
+    OTROS,
+    TOTAL,
+    TOTAL_IVA,
+    Comprobante,
+    Parte,
+    codigo_documento,
+    codigo_tipo,
+    completar,
+    digitos,
+    entero,
+    fecha,
+    importe,
+    moneda,
+    norm,
+    vacio,
 )
 
 _ALICUOTA = re.compile(r"(?<![\d,])(10,5|2,5|27|21|5|0)(?![\d,])")

@@ -5,6 +5,7 @@
 Necesita Pillow (pip install pillow); solo para regenerar el ícono, no para correr la app.
 """
 import sys
+
 from PIL import Image, ImageDraw
 
 S = 1024

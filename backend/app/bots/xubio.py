@@ -14,7 +14,7 @@ solo se cambia de empresa antes de bajar cada libro.
 import os
 import re
 import time
-from typing import Callable
+from collections.abc import Callable
 from urllib.parse import urljoin
 
 from playwright.sync_api import Page, sync_playwright
@@ -23,7 +23,12 @@ from ..core import config
 from ..core.errors import TimeoutDescarga
 from ..core.models import BotResult
 from .navegador import como_fuente, lanzar, nuevo_contexto
-from .xubio_common import cambiar_empresa, crear_matar_popup, enlace_empresa, login_xubio
+from .xubio_common import (
+    cambiar_empresa,
+    crear_matar_popup,
+    enlace_empresa,
+    login_xubio,
+)
 
 
 def procesar_informe_individual(
@@ -216,14 +221,14 @@ def preparar_importacion_arca(
     except Exception:
         pass
     page.locator("a:visible", has_text=re.compile(rf"^\s*{menu}\s*$")).first.click(timeout=10000)
-    page.locator("a:visible", has_text=re.compile(rf"^\s*{listado}\s*$", re.I)).first.click(timeout=10000)
+    page.locator("a:visible", has_text=re.compile(rf"^\s*{listado}\s*$", re.IGNORECASE)).first.click(timeout=10000)
     page.mouse.move(0, 0)
 
     acciones = page.locator("button:visible, a:visible", has_text=re.compile(r"^\s*Acciones\s*$"))
     acciones.first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
     acciones.first.click()
     page.locator("a:visible", has_text=re.compile(r"^\s*Importar\s*$")).first.click(timeout=10000)
-    page.locator("li:visible", has_text=re.compile(r"Desde Mis Comprobantes", re.I)).first.click(timeout=10000)
+    page.locator("li:visible", has_text=re.compile(r"Desde Mis Comprobantes", re.IGNORECASE)).first.click(timeout=10000)
 
     # El formulario vive en un iframe de app.xubio.com.
     page.wait_for_selector("iframe[src*='importacion-csv-afip']", timeout=config.PLAYWRIGHT_ESPERA_MS)
@@ -256,13 +261,13 @@ def preparar_importacion_arca(
 # Lo que dice Xubio después de «Importar». Nunca se vio la pantalla de resultado
 # (no se puede probar sin importar de verdad), así que se reconoce por palabras.
 _RESULTADO_OK = re.compile(
-    r"import(?:aron|ó|ado|ados|ada|adas)\b|correctamente|con [ée]xito|exitosa|se (?:generaron|crearon|registraron)", re.I
+    r"import(?:aron|ó|ado|ados|ada|adas)\b|correctamente|con [ée]xito|exitosa|se (?:generaron|crearon|registraron)", re.IGNORECASE
 )
 _RESULTADO_MAL = re.compile(
-    r"\berror|no se pudo|no se pudieron|inv[aá]lid|rechaz|fall[oó]|ya (?:existe|fue|est[aá])|duplicad", re.I
+    r"\berror|no se pudo|no se pudieron|inv[aá]lid|rechaz|fall[oó]|ya (?:existe|fue|est[aá])|duplicad", re.IGNORECASE
 )
 # Si Xubio pide confirmar («¿Desea importar…?»), estos botones siguen adelante.
-_CONFIRMAR = re.compile(r"^\s*(Aceptar|Confirmar|S[ií]|Continuar|Importar)\s*$", re.I)
+_CONFIRMAR = re.compile(r"^\s*(Aceptar|Confirmar|S[ií]|Continuar|Importar)\s*$", re.IGNORECASE)
 ESPERA_RESULTADO_MS = 120_000
 
 _JS_TEXTO_VISIBLE = r"""() => {
@@ -428,7 +433,7 @@ def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Call
     acciones.first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
     acciones.first.click()
     page.locator("a:visible", has_text=re.compile(r"^\s*Importar\s*$")).first.click(timeout=10000)
-    page.locator("li:visible", has_text=re.compile(r"Desde Excel", re.I)).first.click(timeout=10000)
+    page.locator("li:visible", has_text=re.compile(r"Desde Excel", re.IGNORECASE)).first.click(timeout=10000)
     entrada = page.locator("input[name='FILE_importar_xlsFile']").first
     entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
     entrada.set_input_files(ruta_xls)
@@ -493,7 +498,7 @@ def leer_productos(xml: str) -> list[dict]:
     «id,nombre,código,barras;…» con las comas y los % escapados (%2C, %25)."""
     from urllib.parse import unquote
 
-    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", xml, re.S)
+    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", xml, re.DOTALL)
     productos: list[dict] = []
     vistos: set[str] = set()
     for fila in (m.group(1).split(";") if m else []):
@@ -539,7 +544,7 @@ def _filas_selector(page: Page, widget: str, alias: str) -> list[list[str]]:
                                   headers={"Content-Type": "text/xml; charset=UTF-8"}, timeout=30000)
     if not respuesta.ok:
         return []
-    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", respuesta.text(), re.S)
+    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", respuesta.text(), re.DOTALL)
     return [[unquote(p).strip() for p in fila.split(",")] for fila in (m.group(1).split(";") if m else []) if fila]
 
 

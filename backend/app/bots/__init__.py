@@ -7,9 +7,9 @@ from .xubio import SesionXubio
 from .xubio import ejecutar_extraccion as extraer_xubio
 
 __all__ = [
+    "GestorSesiones",
     "SesionArca",
     "SesionXubio",
-    "GestorSesiones",
     "extraer_arca",
     "extraer_xubio",
 ]

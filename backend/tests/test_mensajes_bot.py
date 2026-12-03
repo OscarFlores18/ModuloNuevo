@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from backend.app.core.mensajes_bot import mensaje_legible, portal_de_paso
-from backend.app.services.ejecuciones import Ejecucion, _acciones_de_paso, Paso
+from backend.app.services.ejecuciones import Ejecucion, Paso, _acciones_de_paso
 
 
 @pytest.mark.parametrize(

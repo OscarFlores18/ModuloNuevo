@@ -6,7 +6,7 @@ El contrato es el mismo que usa la app de escritorio para leer/escribir
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Literal
 
@@ -117,7 +117,7 @@ class JobRequest(BaseModel):
         return _validar_fecha(valor)
 
     @model_validator(mode="after")
-    def _coherente(self) -> "JobRequest":
+    def _coherente(self) -> JobRequest:
         desde = datetime.strptime(self.fecha_desde, FECHA_FMT)
         hasta = datetime.strptime(self.fecha_hasta, FECHA_FMT)
         if desde > hasta:
@@ -166,7 +166,7 @@ class Job(BaseModel):
     id: str
     status: JobStatus = JobStatus.QUEUED
     request: JobRequest
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     finished_at: datetime | None = None
     progress: JobProgress = Field(default_factory=JobProgress)

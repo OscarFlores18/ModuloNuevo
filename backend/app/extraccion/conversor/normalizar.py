@@ -3,23 +3,39 @@ limpia: encabezado, ítems, totales, alícuotas y tributos, con las correcciones
 """
 
 from __future__ import annotations
+
 import difflib
-import io
 import itertools
 import logging
 import re
-import time
 from collections import Counter
 from datetime import date, datetime
-from pathlib import Path
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
-from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
+
+from ..modelo import TIPOS, cuit_valido, importe, nombre_tipo, norm
+from ..modelo import fecha as fecha_iso
 from ..texto_factura import _tipo as tipo_del_texto
 from ..texto_factura import cuits as cuits_del_texto
 from ..texto_pdf import datos_del_codigo_de_barras
-from .percepciones import PERCEPCION_BUENOS_AIRES, es_iibb, provincia, resolver_tributo_xubio
-from .datos import ALICUOTAS, AlicuotaIva, ETIQUETAS_ENCABEZADO, ETIQUETAS_TOTALES, Hoja, Item, Lectura, MAX_FILAS, TOLERANCIA, TOTALES, Tributo
+from .datos import (
+    ALICUOTAS,
+    ETIQUETAS_ENCABEZADO,
+    ETIQUETAS_TOTALES,
+    MAX_FILAS,
+    TOLERANCIA,
+    TOTALES,
+    AlicuotaIva,
+    Hoja,
+    Item,
+    Lectura,
+    Tributo,
+)
+from .percepciones import (
+    PERCEPCION_BUENOS_AIRES,
+    es_iibb,
+    provincia,
+    resolver_tributo_xubio,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1099,20 +1115,7 @@ def _aplicar_qr(lectura: Lectura, qr: dict) -> Lectura:
 
 # Palabras de comercios (comida, bebidas, combustible, limpieza, servicios) para corregir
 # lo que el OCR lee mal («NWINERAL» -> «MINERAL», «VATER» -> «WATER»).
-_VOCABULARIO = set("""
-agua mineral gasificada saborizada water smart sprite fanta pepsi coca cola schweppes tonica soda gaseosa levite villavicencio
-cerveza quilmes stella artois corona heineken patagonia brahma vino tinto blanco rosado malbec cabernet syrah chardonnay espumante
-jugo naranja limon pomelo manzana durazno licuado limonada cafe cortado lagrima capuchino americano expreso te leche chocolate
-medialuna medialunas tostado tostados sandwich sandwiches jamon queso crudo cocido pollo carne vacio entrana bife chorizo morcilla
-asado matambre milanesa napolitana suprema salmon merluza pescado langostinos rabas papas papa fritas pure boniato batata calabaza
-zapallo ensalada mixta verde rucula tomate lechuga cebolla huevo huevos hamburguesa hamburguesas doble triple simple cheddar bacon
-panceta pan porcion porciones guarnicion postre helado flan tiramisu brownie torta empanada empanadas pizza muzzarella fugazzeta
-coleslaw salsa criolla chimichurri provoleta parrillada menu ejecutivo almuerzo cena desayuno merienda cubierto propina
-nafta super premium infinia gasoil diesel euro lubricante aceite filtro lavado
-lavandina detergente jabon liquido polvo papel higienico rollo cocina servilletas trapo rejilla escoba esponja desinfectante limpiador
-servicio servicios honorarios abono mensual alquiler expensas mantenimiento asesoramiento contable consultoria estudio acceso
-internet telefonia hosting licencia flete envio
-""".split())
+_VOCABULARIO = set(["agua", "mineral", "gasificada", "saborizada", "water", "smart", "sprite", "fanta", "pepsi", "coca", "cola", "schweppes", "tonica", "soda", "gaseosa", "levite", "villavicencio", "cerveza", "quilmes", "stella", "artois", "corona", "heineken", "patagonia", "brahma", "vino", "tinto", "blanco", "rosado", "malbec", "cabernet", "syrah", "chardonnay", "espumante", "jugo", "naranja", "limon", "pomelo", "manzana", "durazno", "licuado", "limonada", "cafe", "cortado", "lagrima", "capuchino", "americano", "expreso", "te", "leche", "chocolate", "medialuna", "medialunas", "tostado", "tostados", "sandwich", "sandwiches", "jamon", "queso", "crudo", "cocido", "pollo", "carne", "vacio", "entrana", "bife", "chorizo", "morcilla", "asado", "matambre", "milanesa", "napolitana", "suprema", "salmon", "merluza", "pescado", "langostinos", "rabas", "papas", "papa", "fritas", "pure", "boniato", "batata", "calabaza", "zapallo", "ensalada", "mixta", "verde", "rucula", "tomate", "lechuga", "cebolla", "huevo", "huevos", "hamburguesa", "hamburguesas", "doble", "triple", "simple", "cheddar", "bacon", "panceta", "pan", "porcion", "porciones", "guarnicion", "postre", "helado", "flan", "tiramisu", "brownie", "torta", "empanada", "empanadas", "pizza", "muzzarella", "fugazzeta", "coleslaw", "salsa", "criolla", "chimichurri", "provoleta", "parrillada", "menu", "ejecutivo", "almuerzo", "cena", "desayuno", "merienda", "cubierto", "propina", "nafta", "super", "premium", "infinia", "gasoil", "diesel", "euro", "lubricante", "aceite", "filtro", "lavado", "lavandina", "detergente", "jabon", "liquido", "polvo", "papel", "higienico", "rollo", "cocina", "servilletas", "trapo", "rejilla", "escoba", "esponja", "desinfectante", "limpiador", "servicio", "servicios", "honorarios", "abono", "mensual", "alquiler", "expensas", "mantenimiento", "asesoramiento", "contable", "consultoria", "estudio", "acceso", "internet", "telefonia", "hosting", "licencia", "flete", "envio"])
 
 
 _CONFUSIONES_LETRAS = (("NW", "M"), ("RN", "M"), ("VV", "W"), ("V", "W"), ("W", "V"), ("0", "O"), ("1", "I"), ("5", "S"), ("8", "B"))
@@ -1295,8 +1298,8 @@ def _fmt_alicuota(a: float | None) -> str:
 # --- Autocorrecciones que se avisan (quedan en «corregidos») ---------------------------
 
 _BASURA_NOMBRE = re.compile(r"[$#@*|~^_=+<>{}\[\]\/%!?¡¿;:]")
-_SOCIEDAD = re.compile(r"\b(S\.?\s?A\.?(\s?U\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?|S\.?\s?C\.?\s?A\.?|S\.?\s?H\.?)\s*$", re.I)
-_MENCIONA_IIBB = re.compile(r"\b(?:iibb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos|arba)\b", re.I)
+_SOCIEDAD = re.compile(r"\b(S\.?\s?A\.?(\s?U\.?)?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?\s?S\.?|S\.?\s?C\.?\s?A\.?|S\.?\s?H\.?)\s*$", re.IGNORECASE)
+_MENCIONA_IIBB = re.compile(r"\b(?:iibb|ii\.?\s*bb|ing(?:resos)?\.?\s*brutos|arba)\b", re.IGNORECASE)
 
 
 def _esqueleto(nombre: str) -> str:
@@ -1328,7 +1331,7 @@ def completar_tributos(lectura: Lectura) -> None:
     antes = {k: t.get(k) for k in ("percepcion_iibb", "otros_tributos")}
     iibb, otros = t.get("percepcion_iibb") or 0, t.get("otros_tributos") or 0
     if otros and not iibb and _MENCIONA_IIBB.search(lectura.texto or "") \
-            and not re.search(r"\b(caba|agip|ciudad\s+aut)", lectura.texto or "", re.I):
+            and not re.search(r"\b(caba|agip|ciudad\s+aut)", lectura.texto or "", re.IGNORECASE):
         t["percepcion_iibb"], t["otros_tributos"] = otros, 0.0
         iibb, otros = otros, 0
     if t.get("total") is not None and not _cierra(t) and bool(iibb) != bool(otros):

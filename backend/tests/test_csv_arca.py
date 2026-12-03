@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from backend.app.auditor.csv_arca import COLUMNAS_CSV, convertir_auxiliares, fila_csv, escribir_csv, nombre_csv
+from backend.app.auditor.csv_arca import (
+    COLUMNAS_CSV,
+    convertir_auxiliares,
+    escribir_csv,
+    fila_csv,
+    nombre_csv,
+)
 
 NAN = math.nan
 

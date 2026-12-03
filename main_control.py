@@ -14,14 +14,15 @@ openpyxl, pandas y numpy.
 Comparte el formato de config.json con DRLiqui (los datos de liquidacion que ya
 tenga un cliente se conservan al editarlo desde aca).
 """
-import os
-import sys
 import json
+import os
 import re
-import tkinter as tk
-from tkinter import filedialog, messagebox
-from datetime import datetime
+import sys
 import threading
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox
+
 import customtkinter as ctk
 
 from backend.app.auditor import cruce_fo as auditor_fo
@@ -609,7 +610,7 @@ class CentralAutomatizacionApp:
         us_xubio = self.entry_xubio_user.get()
         pw_xubio = self.entry_xubio_pass.get()
 
-        self.log(f"[INICIO] CONTROL DE FACTURAS")
+        self.log("[INICIO] CONTROL DE FACTURAS")
         self.log("=========================================\n")
 
         for index, cli in enumerate(self.clientes_seleccionados, 1):
@@ -627,22 +628,22 @@ class CentralAutomatizacionApp:
             if self.var_paso_arca.get() == 1:
                 if hacer_ventas:
                     try: bot_arca.ejecutar_extraccion(cuit_login, clave_arca, cuit_repres, fecha_desde, fecha_hasta, "Emitidos", cli, carpeta_final, bajar_excel=True, bajar_csv=False)
-                    except Exception as e: self.log(f" [ERROR] ARCA (Ventas): {str(e)}")
+                    except Exception as e: self.log(f" [ERROR] ARCA (Ventas): {e!s}")
                 if hacer_compras:
                     try: bot_arca.ejecutar_extraccion(cuit_login, clave_arca, cuit_repres, fecha_desde, fecha_hasta, "Recibidos", cli, carpeta_final, bajar_excel=True, bajar_csv=False)
-                    except Exception as e: self.log(f" [ERROR] ARCA (Compras): {str(e)}")
+                    except Exception as e: self.log(f" [ERROR] ARCA (Compras): {e!s}")
 
             if self.var_paso_xubio.get() == 1:
                 try: bot_xubio.ejecutar_extraccion(us_xubio, pw_xubio, cli, url_xubio, fecha_desde, fecha_hasta, hacer_ventas, hacer_compras, carpeta_final)
-                except Exception as e: self.log(f" [ERROR] XUBIO: {str(e)}")
+                except Exception as e: self.log(f" [ERROR] XUBIO: {e!s}")
 
             if self.var_paso_cruce.get() == 1:
                 if hacer_ventas:
                     try: auditor_fo.procesar_cruce(cli, "Ventas", fecha_desde, fecha_hasta, carpeta_final)
-                    except Exception as e: self.log(f" [ERROR] CRUCE (Ventas): {str(e)}")
+                    except Exception as e: self.log(f" [ERROR] CRUCE (Ventas): {e!s}")
                 if hacer_compras:
                     try: auditor_fo.procesar_cruce(cli, "Compras", fecha_desde, fecha_hasta, carpeta_final)
-                    except Exception as e: self.log(f" [ERROR] CRUCE (Compras): {str(e)}")
+                    except Exception as e: self.log(f" [ERROR] CRUCE (Compras): {e!s}")
             
             self.log("-----------------------------------------")
             

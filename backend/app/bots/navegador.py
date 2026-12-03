@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
 from ..core import config
@@ -245,7 +245,7 @@ def capturas_permitidas() -> bool:
 # --- Credenciales -----------------------------------------------------------------------
 
 
-def como_fuente(valor: "str | Secreto | FuenteSecreto | None") -> tuple[FuenteSecreto, bool]:
+def como_fuente(valor: str | Secreto | FuenteSecreto | None) -> tuple[FuenteSecreto, bool]:
     """(fuente, es_jit).
 
     - Si ``valor`` es invocable (una ``FuenteCredencial``), cada llamada trae un

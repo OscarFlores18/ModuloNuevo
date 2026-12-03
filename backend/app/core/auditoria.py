@@ -26,7 +26,7 @@ import os
 import stat
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +90,7 @@ def registrar(
         ahora_ns = time.time_ns()
         cuerpo = {
             "seq": seq + 1,
-            "ts": datetime.fromtimestamp(ahora_ns / 1e9, timezone.utc).isoformat(
+            "ts": datetime.fromtimestamp(ahora_ns / 1e9, UTC).isoformat(
                 timespec="milliseconds"
             ),
             "ts_ns": ahora_ns,

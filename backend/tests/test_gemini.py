@@ -192,7 +192,7 @@ def test_gemini_con_plazo_vencido_no_espera():
     from google.genai import errors, types
 
     class Cliente:
-        class models:  # noqa: N801
+        class models:
             @staticmethod
             def generate_content(**kw):
                 raise AssertionError("no debería pedir nada")

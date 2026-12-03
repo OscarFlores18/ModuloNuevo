@@ -9,7 +9,12 @@ import zipfile
 import pytest
 
 from backend.app.auditor.csv_arca import leer_faltantes_de_control
-from backend.app.auditor.csv_original import CsvArcaIlegible, claves_de_faltantes, filtrar_csv_arca, unir_partes
+from backend.app.auditor.csv_original import (
+    CsvArcaIlegible,
+    claves_de_faltantes,
+    filtrar_csv_arca,
+    unir_partes,
+)
 from backend.app.services import ejecuciones as srv
 
 from .test_csv_arca import _aux

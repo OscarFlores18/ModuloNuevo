@@ -284,7 +284,7 @@ def _generar(cliente, types, errors, m: str, jpeg: bytes, extra: dict):
     try:
         return pedir(True)
     except errors.APIError as exc:
-        if exc.code != 400 or re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.I):
+        if exc.code != 400 or re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.IGNORECASE):
             raise
         logger.info("Gemini %s no acepta «sin pensar»: se pide sin esa opción.", m)
         _sin_presupuesto_cero.add(m)
@@ -325,7 +325,7 @@ def _pedir_una_vuelta(cliente, types, errors, jpeg: bytes, plazo_s: float | None
                         ultimo = exc
                     logger.info("Gemini %s sin cupo (429%s).", m, ", del día" if _es_por_dia(exc) else "")
                     break
-                if exc.code == 400 and not re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.I):
+                if exc.code == 400 and not re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.IGNORECASE):
                     # Algo que este modelo no acepta: al siguiente (la clave mala sí corta).
                     ultimo = ultimo or exc
                     logger.info("Gemini %s rechazó el pedido (400): %s", m, exc.message)
@@ -392,7 +392,7 @@ def leer_imagen(imagen, plazo_s: float | None = None) -> dict:
             raise GeminiNoDisponible("Gemini: se llegó al límite gratuito por minuto. Esperá un minuto y volvé a subir la imagen.") from exc
         if exc.code == 404:
             raise GeminiNoDisponible(f"Gemini: el modelo «{modelo()}» ya no está disponible. Poné otro en GEMINI_MODELO (por ejemplo gemini-3.8-flash).") from exc
-        if exc.code in (400, 401, 403) and re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.I):
+        if exc.code in (400, 401, 403) and re.search(r"api.?key|permission|unauth", str(exc.message or ""), re.IGNORECASE):
             raise GeminiNoDisponible("Gemini: la clave (GEMINI_API_KEY) no es válida o no tiene permiso.") from exc
         raise GeminiNoDisponible(f"Gemini no pudo leer la imagen (error {exc.code}).") from exc
     except GeminiNoDisponible:

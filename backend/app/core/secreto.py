@@ -23,8 +23,8 @@ import hmac
 import os
 import secrets
 import sys
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 # Clave efímera del proceso para la huella: permite comparar secretos (p. ej.
 # reutilizar una sesión del bot) sin guardar un hash crackeable offline.
@@ -56,9 +56,9 @@ def _direccion(buffer: bytearray) -> tuple[int, int]:
 class Secreto:
     """Un secreto en un ``bytearray`` bloqueado en RAM y borrable."""
 
-    __slots__ = ("_datos", "_bloqueado", "__weakref__")
+    __slots__ = ("__weakref__", "_bloqueado", "_datos")
 
-    def __init__(self, valor: str | bytes | bytearray | "Secreto" | None = None):
+    def __init__(self, valor: str | bytes | bytearray | Secreto | None = None):
         if isinstance(valor, Secreto):
             datos = bytearray(valor._datos)
         elif isinstance(valor, (bytes, bytearray)):
@@ -70,7 +70,7 @@ class Secreto:
         self._bloquear()
 
     @classmethod
-    def de(cls, valor: "str | bytes | bytearray | Secreto | None") -> "Secreto":
+    def de(cls, valor: str | bytes | bytearray | Secreto | None) -> Secreto:
         return valor if isinstance(valor, Secreto) else cls(valor)
 
     # -- memoria ------------------------------------------------------------
@@ -117,7 +117,7 @@ class Secreto:
         finally:
             del texto
 
-    def copia(self) -> "Secreto":
+    def copia(self) -> Secreto:
         return Secreto(self)
 
     def huella(self) -> str:

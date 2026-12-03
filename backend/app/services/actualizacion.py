@@ -60,7 +60,7 @@ def _pedir(url: str, tiempo: float = TIEMPO_S):
     pedido = urllib.request.Request(
         url, headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlFCT-actualizador"}
     )
-    return urllib.request.urlopen(pedido, timeout=tiempo)  # noqa: S310 - solo https de GitHub
+    return urllib.request.urlopen(pedido, timeout=tiempo)
 
 
 def _url_valida(url: str) -> bool:
@@ -154,7 +154,7 @@ def _bajar_e_instalar(url: str, salir) -> None:
         return
     _poner(estado="instalando", porcentaje=100, mensaje="Instalando: la app se cierra y se vuelve a abrir sola.")
     try:
-        subprocess.Popen(  # noqa: S603 - el instalador recién bajado del release propio
+        subprocess.Popen(
             [str(destino), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             close_fds=True,

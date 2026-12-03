@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Callable, Literal
+from collections.abc import Callable
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
