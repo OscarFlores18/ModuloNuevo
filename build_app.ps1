@@ -91,6 +91,9 @@ $argumentos = @(
     '--name', 'ControlFCT',
     # El build de Angular queda en <_MEIPASS>\frontend (ver backend/app/core/config.py).
     '--add-data', "$front;frontend",
+    # La plantilla .xls de Xubio para Compras: se lee junto a plantilla_xls.py
+    # (Path(__file__).with_name("plantillas")); sin esto, el Excel de Compras da 500.
+    '--add-data', "$(Join-Path $raiz 'backend\app\extraccion\conversor\plantillas');backend\app\extraccion\conversor\plantillas",
     # Rutas y servicios del backend que se importan por nombre.
     '--collect-submodules', 'backend',
     '--collect-submodules', 'uvicorn',

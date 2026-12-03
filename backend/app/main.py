@@ -146,6 +146,13 @@ def create_app() -> FastAPI:
     async def _bot_error(_: Request, exc: BotError) -> JSONResponse:
         return JSONResponse(status_code=400, content=exc.to_dict())
 
+    @app.exception_handler(Exception)
+    async def _error_no_previsto(request: Request, exc: Exception) -> Response:
+        # En la app instalada uvicorn escribe a nul (--noconsole): sin esto, un 500
+        # no deja rastro. Se anota con el traceback en backend.log.
+        get_logger().exception("Error no previsto en %s %s", request.method, request.url.path)
+        return Response("Internal Server Error", status_code=500, media_type="text/plain")
+
     _proteger(app)
     app.include_router(api_router)
     _servir_front(app, config.FRONT_DIST)
