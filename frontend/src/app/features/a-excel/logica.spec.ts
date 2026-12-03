@@ -1,10 +1,33 @@
 import { LecturaExcel } from '../../core/models';
-import { aNumero, aTexto, aplicarContrapartes, conDesglose, conTotal, conTributos, recordarContraparte, ivaDeItems, nivelDe, productoMasParecido, productosSugeridos, revisarDesglose, sumaItems, usarSugerencia } from './logica';
+import { aNumero, aTexto, aplicarContrapartes, cuitDeOtrasLecturas, conDesglose, conTotal, conTributos, recordarContraparte, ivaDeItems, nivelDe, productoMasParecido, productosSugeridos, revisarDesglose, sumaItems, usarSugerencia } from './logica';
 
 const base: LecturaExcel = {
   archivo: 'tique.jpg', tipo: 'comprobante', metodo: 'ocr', encabezado: { emisor_cuit: '33714077769' },
   items: [], totales: { neto_gravado: 63974.75, total: 106417.98 }, iva_alicuotas: [], tributos: [], hojas: [], texto: '', dudas: {}, avisos: [], verificaciones: [],
 };
+
+describe('CUIT mal leído en un tique de una foto con varios', () => {
+  const tique = (archivo: string, cuit: string, emisor = 'LUEY GAS S.A.'): LecturaExcel => ({
+    ...base, archivo, encabezado: { emisor, emisor_cuit: cuit },
+    verificaciones: [{ campo: 'emisor_cuit', nivel: 'error', mensaje: 'no es válido', sugerencia: null }],
+  });
+
+  it('usa el CUIT válido de los otros tiques del mismo proveedor', () => {
+    const otras = [tique('s1', '30693525825'), tique('s2', '30693525825')];
+    const l = cuitDeOtrasLecturas(tique('s4', '30693525625'), otras);
+    expect(l.encabezado['emisor_cuit']).toBe('30693525825');
+    expect(l.corregidos?.['emisor_cuit']).toBe('30693525625');
+    expect(l.verificaciones.find((v) => v.campo === 'emisor_cuit')?.nivel).toBe('aviso');
+  });
+
+  it('no toca un CUIT válido, ni usa el de otro proveedor o uno muy distinto', () => {
+    const bien = tique('s4', '30693525825');
+    expect(cuitDeOtrasLecturas(bien, [tique('s1', '20162756606')])).toBe(bien);
+    const mal = tique('s4', '30693525625');
+    expect(cuitDeOtrasLecturas(mal, [tique('s1', '30693525825', 'OTRA EMPRESA SRL')])).toBe(mal);
+    expect(cuitDeOtrasLecturas(mal, [tique('s1', '20162756606')])).toBe(mal);
+  });
+});
 
 describe('Pasar a Excel', () => {
   it('lee importes escritos de cualquier forma', () => {

@@ -398,6 +398,42 @@ def excel_importacion(lectura: Lectura, operacion: str, extras: Extras | None = 
     return _xls(hojas)
 
 
+def excel_importacion_varios(comprobantes: list[tuple[Lectura, Extras | None, str]], operacion: str,
+                             conceptos: list[str] | None = None) -> bytes:
+    """Varios comprobantes en un solo .xls de importación de Xubio: cada uno con su
+    NUMERODECONTROL (1, 2, 3...), así Xubio arma una factura por cada uno y no una sola.
+    `comprobantes`: (lectura, extras, proveedor en Xubio). Una foto con varios tiques se
+    sube de una vez (una sola corrida del bot)."""
+    def numerar(filas: list[list], n: int) -> list[list]:
+        return [[n, *f[1:]] for f in filas]
+
+    if operacion == "Compras":
+        from .plantilla_xls import PLANTILLA_COMPRAS, rellenar
+
+        filas = [COLUMNAS_COMPRAS]
+        for n, (lectura, extras, proveedor) in enumerate(comprobantes, start=1):
+            filas += numerar(filas_compras(en_positivo(lectura), extras, proveedor, conceptos), n)
+        return rellenar(PLANTILLA_COMPRAS, filas, {4, 5, 8})
+    filas, impuestos = [COLUMNAS_IMPORTACION], []
+    for n, (lectura, extras, _) in enumerate(comprobantes, start=1):
+        lectura = en_positivo(lectura)
+        filas += numerar(filas_importacion(lectura, operacion, extras), n)
+        # La hoja de impuestos (informativa) dice de qué comprobante es cada fila.
+        numero = _numero_xubio(lectura)
+        for concepto, item, detalle, importe in _hoja_impuestos(lectura, conceptos)[1:]:
+            impuestos.append([concepto, item, f"Comprobante {n} ({numero})" + (f": {detalle}" if detalle else ""), importe])
+    hojas = [("Sheet0", filas, {4, 5}, {14, 15, 16})]
+    if impuestos:
+        hojas.append(("Impuestos y percepciones", [["CONCEPTO", "ITEM", "DETALLE", "IMPORTE"], *impuestos], set(), {3}))
+    return _xls(hojas)
+
+
+def nombre_excel_varios(lecturas: list[Lectura], operacion: str, empresa: str) -> str:
+    """«Conversor de facturas Compras con AFIP - 11-26 - Cliente - 5 comprobantes.xls»."""
+    base = nombre_excel(lecturas[0], operacion, empresa)
+    return re.sub(r"\.xls$", f" - {len(lecturas)} comprobantes.xls", base) if len(lecturas) > 1 else base
+
+
 def generar(lectura: Lectura, operacion: str | None = None, extras: Extras | None = None, proveedor: str = "",
             conceptos: list[str] | None = None) -> bytes:
     """Una factura con el estudio elegido sale con el modelo de importación de Xubio; lo

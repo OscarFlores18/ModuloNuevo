@@ -1,5 +1,5 @@
 import { Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
-import { LADO_MINIMO, SectorVista, Zona, dentroDeLaFoto, recuadroInicial } from './sectores';
+import { LADO_MINIMO, SectorVista, Zona, dentroDeLaFoto, recuadroInicial, sectorCoincidente } from './sectores';
 
 const ZOOM_MAX = 4;
 const PASO = 1.25;
@@ -31,7 +31,7 @@ function dentro(centro: number, foto: number, marco: number): number {
   selector: 'app-visor-imagen',
   styles: `
     :host { display: block; position: relative; height: 100%; background: #f1f5f9; }
-    .vi-marco { position: relative; height: 100%; overflow: hidden; touch-action: none; cursor: grab; outline: none; }
+    .vi-marco { position: relative; height: 100%; overflow: hidden; touch-action: none; cursor: grab; outline: none; user-select: none; -webkit-user-select: none; }
     .vi-marco:focus-visible { box-shadow: inset 0 0 0 2px #1d4ed8; }
     .vi-marco.arrastrando { cursor: grabbing; }
     .vi-lienzo { position: relative; transform-origin: center center; will-change: transform; }
@@ -44,13 +44,31 @@ function dentro(centro: number, foto: number, marco: number): number {
     .aviso > .vi-num { background: #d97706; }
     .error > .vi-num { background: #dc2626; }
     .activo > .vi-num { background: #1d4ed8; }
-    .vi-recuadro { position: absolute; box-sizing: border-box; border: calc(2px / var(--z)) dashed #1d4ed8; background: rgba(29, 78, 216, .07); box-shadow: 0 0 0 calc(1px / var(--z)) rgba(255, 255, 255, .9); cursor: move; outline: none; touch-action: none; }
-    .vi-recuadro:focus-visible { border-style: solid; }
-    .vi-asa { position: absolute; width: calc(14px / var(--z)); height: calc(14px / var(--z)); background: #1d4ed8; border: calc(2px / var(--z)) solid #fff; border-radius: calc(3px / var(--z)); box-sizing: border-box; cursor: crosshair; }
-    .vi-asa.nw { left: calc(-7px / var(--z)); top: calc(-7px / var(--z)); }
-    .vi-asa.ne { right: calc(-7px / var(--z)); top: calc(-7px / var(--z)); }
-    .vi-asa.sw { left: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); }
-    .vi-asa.se { right: calc(-7px / var(--z)); bottom: calc(-7px / var(--z)); }
+    /* El recuadro para leer: un «foco» sobre la foto (lo de afuera, apenas oscurecido), con
+       borde limpio, esquinas en L para agrandarlo, su etiqueta arriba y «Leer» abajo. Los
+       tamaños van divididos por el zoom para verse siempre iguales. */
+    .vi-recuadro { --u: calc(1px / var(--z)); position: absolute; box-sizing: border-box; border: calc(2 * var(--u)) solid #fff; border-radius: calc(6 * var(--u));
+      box-shadow: 0 0 0 calc(1.5 * var(--u)) #2563eb, 0 0 0 calc(200vmax * var(--u)) rgba(15, 23, 42, .32); cursor: move; outline: none; touch-action: none; transition: box-shadow .15s; }
+    .vi-recuadro:hover, .vi-recuadro:focus-visible, .vi-recuadro.tomado { box-shadow: 0 0 0 calc(2.5 * var(--u)) #2563eb, 0 0 0 calc(200vmax * var(--u)) rgba(15, 23, 42, .4); }
+    .vi-asa { position: absolute; width: calc(22 * var(--u)); height: calc(22 * var(--u)); box-sizing: border-box; border: calc(4 * var(--u)) solid #2563eb; filter: drop-shadow(0 0 calc(1 * var(--u)) rgba(255, 255, 255, .95)); }
+    .vi-asa::after { content: ''; position: absolute; inset: calc(-10 * var(--u)); }
+    .vi-asa.nw { left: calc(-6 * var(--u)); top: calc(-6 * var(--u)); border-right: 0; border-bottom: 0; border-top-left-radius: calc(8 * var(--u)); cursor: nwse-resize; }
+    .vi-asa.ne { right: calc(-6 * var(--u)); top: calc(-6 * var(--u)); border-left: 0; border-bottom: 0; border-top-right-radius: calc(8 * var(--u)); cursor: nesw-resize; }
+    .vi-asa.sw { left: calc(-6 * var(--u)); bottom: calc(-6 * var(--u)); border-right: 0; border-top: 0; border-bottom-left-radius: calc(8 * var(--u)); cursor: nesw-resize; }
+    .vi-asa.se { right: calc(-6 * var(--u)); bottom: calc(-6 * var(--u)); border-left: 0; border-top: 0; border-bottom-right-radius: calc(8 * var(--u)); cursor: nwse-resize; }
+    .vi-etiqueta { position: absolute; left: calc(-2 * var(--u)); bottom: calc(100% + 8 * var(--u)); display: inline-flex; align-items: center; gap: calc(6 * var(--u)); padding: calc(4 * var(--u)) calc(10 * var(--u));
+      border-radius: 999px; background: #2563eb; color: #fff; font: 600 calc(12 * var(--u)) / 1.2 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 calc(2 * var(--u)) calc(8 * var(--u)) rgba(15, 23, 42, .3); pointer-events: none; }
+    .vi-etiqueta .n { display: inline-grid; place-items: center; min-width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 999px; background: #fff; color: #2563eb; font-size: calc(11 * var(--u)); }
+    .vi-leer { position: absolute; left: 50%; top: calc(100% + 10 * var(--u)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: calc(6 * var(--u)); padding: calc(7 * var(--u)) calc(14 * var(--u));
+      border: 0; border-radius: 999px; background: #2563eb; color: #fff; font: 600 calc(13 * var(--u)) / 1 system-ui, sans-serif; white-space: nowrap; cursor: pointer; box-shadow: 0 calc(4 * var(--u)) calc(14 * var(--u)) rgba(15, 23, 42, .35); }
+    .vi-leer:hover { background: #1d4ed8; }
+    /* Pegado al borde de la foto: la etiqueta y el botón van por dentro del recuadro. */
+    .vi-recuadro.arriba .vi-etiqueta { bottom: auto; top: calc(8 * var(--u)); left: calc(8 * var(--u)); }
+    .vi-recuadro.abajo .vi-leer { top: auto; bottom: calc(12 * var(--u)); }
+    .vi-leer:disabled { opacity: .75; cursor: wait; }
+    .vi-leer svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+    .vi-leer .giro { animation: vi-giro .8s linear infinite; }
+    @keyframes vi-giro { to { transform: rotate(360deg); } }
   `,
   template: `
     <div
@@ -66,6 +84,7 @@ function dentro(centro: number, foto: number, marco: number): number {
       (pointerup)="soltar($event)"
       (pointercancel)="soltar($event)"
       (keydown)="tecla($event)"
+      (dragstart)="$event.preventDefault()"
       (dblclick)="restablecer()"
     >
       <div class="vi-lienzo" [style.transform]="transformacion()" [style.--z]="zoom()">
@@ -78,11 +97,22 @@ function dentro(centro: number, foto: number, marco: number): number {
           </div>
         }
         @if (recuadro(); as r) {
-          <div class="vi-recuadro" [style.left.%]="r.x * 100" [style.top.%]="r.y * 100" [style.width.%]="r.w * 100" [style.height.%]="r.h * 100"
+          <div class="vi-recuadro" [class.tomado]="!!tomado" [class.arriba]="r.y < 0.06" [class.abajo]="r.y + r.h > 0.92" [style.left.%]="r.x * 100" [style.top.%]="r.y * 100" [style.width.%]="r.w * 100" [style.height.%]="r.h * 100"
             tabindex="0" role="group" aria-label="Recuadro para leer: arrastralo o movelo con las flechas; las esquinas (o Alt y las flechas) lo agrandan"
             (pointerdown)="tomar($event, 'mover')" (pointermove)="arrastrarRecuadro($event)" (pointerup)="largar($event)" (pointercancel)="largar($event)"
             (keydown)="teclaRecuadro($event)" (dblclick)="$event.stopPropagation()">
             @for (a of asas; track a) { <span class="vi-asa" [class]="'vi-asa ' + a" (pointerdown)="tomar($event, a)"></span> }
+            @let p = proximo();
+            <span class="vi-etiqueta" aria-hidden="true"><span class="n">{{ p.n }}</span>{{ p.releer ? 'Volver a leer el tique' : 'Tique nuevo' }}</span>
+            <button type="button" class="vi-leer" [disabled]="leyendo()" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="leer.emit()"
+              [attr.aria-label]="p.releer ? 'Volver a leer el tique ' + p.n : 'Leer el recuadro como tique ' + p.n">
+              @if (leyendo()) {
+                <svg class="giro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6" /></svg> Leyendo…
+              } @else {
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 12h8" /></svg>
+                {{ p.releer ? 'Releer' : 'Leer este tique' }}
+              }
+            </button>
           </div>
         }
       </div>
@@ -98,8 +128,19 @@ export class VisorImagen {
   readonly recuadro = model<Zona | null>(null);
   /** Clic en un sector: su archivo (la lectura). */
   readonly elegir = output<string>();
+  /** Se está leyendo un recuadro (el botón «Leer» del recuadro espera). */
+  readonly leyendo = input(false);
+  /** El botón «Leer este tique» del recuadro. */
+  readonly leer = output<void>();
+  /** Qué tique va a ser lo del recuadro: uno nuevo (el siguiente número) o uno ya leído que se relee. */
+  protected readonly proximo = computed(() => {
+    const r = this.recuadro();
+    const sectores = this.sectores();
+    const mismo = r ? sectorCoincidente(r, sectores) : null;
+    return mismo ? { n: mismo.n, releer: true } : { n: Math.max(0, ...sectores.map((s) => s.n)) + 1, releer: false };
+  });
   protected readonly asas = ['nw', 'ne', 'sw', 'se'] as const;
-  private tomado: { modo: 'mover' | 'nw' | 'ne' | 'sw' | 'se'; px: number; py: number; z: Zona; id: number } | null = null;
+  protected tomado: { modo: 'mover' | 'nw' | 'ne' | 'sw' | 'se'; px: number; py: number; z: Zona; id: number } | null = null;
   /** El arrastre de la foto se movió: el clic que lo termina no elige un sector. */
   private movido = false;
 
@@ -287,9 +328,16 @@ export class VisorImagen {
 
   protected empezar(e: PointerEvent): void {
     if (e.button !== 0) return;
+    // Sin esto el navegador selecciona o arrastra la foto como archivo (sale una copia
+    // transparente que se lleva fuera del cuadro). Al cancelarlo no enfoca solo: el foco
+    // se pone a mano para que sigan andando el teclado (+, −, flechas).
+    e.preventDefault();
+    const marco = this.marco().nativeElement;
+    marco.focus({ preventScroll: true });
+    window.getSelection()?.removeAllRanges();
     this.inicio = { px: e.clientX, py: e.clientY, x: this.x(), y: this.y(), id: e.pointerId };
     this.movido = false;
-    this.marco().nativeElement.setPointerCapture(e.pointerId);
+    marco.setPointerCapture(e.pointerId);
     this.arrastrando.set(true);
   }
 

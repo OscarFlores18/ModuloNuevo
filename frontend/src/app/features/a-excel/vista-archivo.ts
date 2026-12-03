@@ -61,7 +61,8 @@ import { VisorImagen } from './visor-imagen';
         <button type="button" (click)="grande.set(!grande())" [attr.aria-pressed]="grande()">{{ grande() ? 'Cerrar' : 'Pantalla completa' }}</button>
       </div>
       @if (tipo() === 'imagen') {
-        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" [sectores]="sectores()" [(recuadro)]="recuadro" (elegir)="elegirSector.emit($event)" />
+        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" [sectores]="sectores()" [(recuadro)]="recuadro" (elegir)="elegirSector.emit($event)"
+          [leyendo]="leyendo() || recortando()" (leer)="leerRecuadro()" />
       } @else {
         <iframe [src]="pdf()" [title]="nombre()"></iframe>
       }

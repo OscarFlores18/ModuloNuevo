@@ -380,15 +380,46 @@ def _verificar_items_sin_correccion(items: list[Item], t: dict[str, float | None
     return v
 
 
-def _verificar_fecha(valor: str) -> Verificacion | None:
+def _anio_probable(d: date, texto: str = "", hoy: date | None = None) -> date | None:
+    """El mismo día y mes con el año bien: el que figura en el texto con ese día y mes
+    («25/11/26»), o si no, el más reciente que no quede en el futuro."""
+    hoy = hoy or date.today()
+    candidatos = []
+    for m in re.finditer(r"(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)", texto or ""):
+        dia, mes, anio = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        anio = anio + 2000 if anio < 100 else anio
+        if (dia, mes) == (d.day, d.month) and anio != d.year:
+            candidatos.append(anio)
+    candidatos += [hoy.year, hoy.year - 1]
+    for anio in candidatos:
+        try:
+            c = d.replace(year=anio)
+        except ValueError:  # 29/02
+            continue
+        if c <= hoy and (hoy - c).days <= 366:
+            return c
+    return None
+
+
+def _verificar_fecha(valor: str, texto: str = "", hoy: date | None = None) -> Verificacion | None:
+    hoy = hoy or date.today()
     if not valor:
         return Verificacion(campo="fecha", nivel="aviso", mensaje="No se encontró la fecha.", titulo="Falta la fecha")
     try:
         d = datetime.strptime(valor, "%d/%m/%Y").date()
     except ValueError:
         return Verificacion(campo="fecha", nivel="error", mensaje=f"La fecha «{valor}» no es válida (tiene que ser DD/MM/AAAA).", titulo="Fecha inválida", datos=[valor])
-    if d > date.today():
+    if d > hoy:
         return Verificacion(campo="fecha", nivel="aviso", mensaje=f"La fecha {valor} es posterior a hoy.", titulo="Fecha futura", datos=[valor])
+    # Más de un año atrás: casi siempre es el año mal leído (2026 leído 2020: el 6 de la
+    # ticketeadora parece un 0). Se marca y se sugiere el año probable.
+    if (hoy - d).days > 366:
+        bien = _anio_probable(d, texto, hoy)
+        sugerencia = bien.strftime("%d/%m/%Y") if bien else None
+        mensaje = f"La fecha {valor} tiene más de un año: seguro el año está mal leído."
+        if sugerencia:
+            mensaje += f" Lo más probable es {sugerencia}: compará con la imagen."
+        return Verificacion(campo="fecha", nivel="error", mensaje=mensaje, titulo="Año de la fecha mal leído", datos=[valor], sugerencia=sugerencia)
     return Verificacion(campo="fecha", nivel="ok", mensaje=f"Fecha {valor}.", titulo=f"Fecha {valor}")
 
 
@@ -417,7 +448,7 @@ def verificar(lectura: Lectura) -> list[Verificacion]:
         v.append(Verificacion(campo="numero", nivel="aviso", mensaje="No se encontró el número de comprobante.", titulo="Falta el número"))
     if not e.get("tipo"):
         v.append(Verificacion(campo="tipo", nivel="aviso", mensaje="No se reconoció el tipo de comprobante.", titulo="Falta el tipo"))
-    if (x := _verificar_fecha(e.get("fecha", ""))) is not None:
+    if (x := _verificar_fecha(e.get("fecha", ""), lectura.texto)) is not None:
         v.append(x)
     v += _verificar_totales(t, round(sum(x.importe or 0 for x in lectura.items), 2) if lectura.items else None, len(lectura.iva_alicuotas) > 1)
     v += _verificar_desglose(lectura, t)

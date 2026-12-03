@@ -484,6 +484,39 @@ def generar_a_excel(body: GenerarAExcelRequest, clientes: ClientesRepository = D
     }
 
 
+class ComprobanteParaXubio(BaseModel):
+    lectura: a_excel.Lectura
+    extras: a_excel.Extras | None = None
+
+
+class GenerarVariosRequest(BaseModel):
+    comprobantes: list[ComprobanteParaXubio] = Field(min_length=1, max_length=50)
+    operacion: Literal["Compras", "Ventas"]
+    empresa: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/a-excel/generar-varios")
+def generar_varios_a_excel(body: GenerarVariosRequest, clientes: ClientesRepository = Depends(get_clientes)) -> dict:
+    """Los comprobantes de una foto con varios tiques en un solo .xls de Xubio: una
+    factura por cada uno (NUMERODECONTROL 1, 2, 3...), para subirlos de una vez."""
+    from ...extraccion.conversor.revision_xubio import catalogo_de, proveedor_de_xubio
+    from ...services import productos_xubio as productos_srv
+
+    maestro = productos_srv.guardados(body.empresa, clientes)
+    conceptos = catalogo_de(maestro)
+    comprobantes = []
+    for c in body.comprobantes:
+        if c.lectura.tipo != "comprobante":
+            raise HTTPException(status_code=422, detail={"mensaje": f"«{c.lectura.archivo}» no es un comprobante."})
+        proveedor = proveedor_de_xubio(c.lectura, maestro) if body.operacion == "Compras" else ""
+        comprobantes.append((c.lectura, c.extras, proveedor))
+    contenido = a_excel.excel_importacion_varios(comprobantes, body.operacion, conceptos)
+    return {
+        "nombre": a_excel.nombre_excel_varios([c.lectura for c in body.comprobantes], body.operacion, body.empresa),
+        "contenido": base64.b64encode(contenido).decode("ascii"),
+    }
+
+
 class RevisarXubioRequest(LecturaRequest):
     operacion: Literal["Compras", "Ventas"]
     empresa: str = Field(min_length=1, max_length=200)

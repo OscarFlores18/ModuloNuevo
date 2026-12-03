@@ -4,6 +4,7 @@
  * backend/app/extraccion/a_excel.py → `verificar`.
  */
 import { AlicuotaIva, ItemLeido, TributoLeido, LecturaExcel, NivelVerificacion, Verificacion } from '../../core/models';
+import { cuitValido } from '../convertir/comprobantes';
 
 /** Lo que se acepta subir (lo mismo que `FORMATOS` en a_excel.py). */
 export const FORMATOS_A_EXCEL = /\.(xlsx|xlsm|xls|csv|txt|pdf|jpe?g|png|webp|bmp|tiff?)$/i;
@@ -452,6 +453,8 @@ export function recordarContraparte(leidoNombre: string, leidoCuit: string, nomb
 
 /** Aplica lo recordado al emisor y al receptor; lo cambiado queda como autocorregido (naranja y aviso). */
 export function aplicarContrapartes(l: LecturaExcel): LecturaExcel {
+  // Un archivo que no se pudo leer llega sin encabezado (solo el error).
+  if (!l.encabezado) return l;
   const m = contrapartes();
   let e = l.encabezado;
   const corregidos = { ...l.corregidos };
@@ -473,6 +476,45 @@ export function aplicarContrapartes(l: LecturaExcel): LecturaExcel {
   if (!avisos.length) return l;
   const campos = new Set(avisos.map((v) => v.campo));
   return { ...l, encabezado: e, corregidos, verificaciones: [...avisos, ...l.verificaciones.filter((v) => !campos.has(v.campo) || v.nivel === 'ok')] };
+}
+
+/**
+ * Un CUIT que no pasa el dígito verificador, arreglado con el de otra lectura del mismo
+ * proveedor (o cliente): en una foto con varios tiques de LUEY GAS, si en uno se leyó
+ * 30693525625 (un 8 como 6) y en los otros 30693525825, que sí es válido, se usa ese.
+ * Solo si difiere en 1 o 2 dígitos y no hay dos candidatos distintos. Queda como
+ * autocorregido (naranja, con lo leído), igual que lo recordado a mano.
+ */
+export function cuitDeOtrasLecturas(l: LecturaExcel, otras: LecturaExcel[]): LecturaExcel {
+  if (!l.encabezado) return l;
+  otras = otras.filter((o) => !!o.encabezado);
+  let e = l.encabezado;
+  const corregidos = { ...l.corregidos };
+  const avisos: Verificacion[] = [];
+  for (const lado of ['emisor', 'receptor']) {
+    const campo = `${lado}_cuit`;
+    const nombre = e[lado] ?? '';
+    const leido = soloDigitos(e[campo]);
+    if (!nombre || leido.length !== 11 || cuitValido(leido)) continue;
+    const candidatos = new Set(
+      otras
+        .filter((o) => o.archivo !== l.archivo && mismoNombre(o.encabezado[lado] ?? '', nombre))
+        .map((o) => soloDigitos(o.encabezado[campo]))
+        .filter((c) => cuitValido(c) && digitosDistintos(c, leido) <= 2),
+    );
+    if (candidatos.size !== 1) continue;
+    const [bueno] = candidatos;
+    e = { ...e, [campo]: bueno };
+    corregidos[campo] = leido;
+    avisos.push({
+      campo, nivel: 'aviso', sugerencia: null, titulo: `Autocorregí el CUIT del ${lado}`,
+      mensaje: `Se leyó ${leido}, que no pasa el dígito verificador; dejé ${bueno}, el de ${nombre} en las otras lecturas. Compará con la imagen.`,
+      datos: [`Leído ${leido}`, `Ahora ${bueno}`],
+    });
+  }
+  if (!avisos.length) return l;
+  const campos = new Set(avisos.map((v) => v.campo));
+  return { ...l, encabezado: e, corregidos, verificaciones: [...avisos, ...l.verificaciones.filter((v) => !campos.has(v.campo))] };
 }
 
 /** La factura desde el lado de la empresa: en una compra la contraparte es el emisor; en una venta, el receptor. */

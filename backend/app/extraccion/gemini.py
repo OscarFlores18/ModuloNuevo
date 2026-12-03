@@ -159,6 +159,8 @@ Reglas:
 10. Impuestos internos y percepción de IIBB de Buenos Aires: además de ir en "desglose_tributos", poné su total en "impuestos_internos" y "percepcion_iibb" (ARBA) de "importes"; en cada ítem, "impuestos_internos" si figura. "otros_tributos" sigue siendo la suma de todo "desglose_tributos".
 11. "emisor_actividad": solo si el comprobante imprime la actividad del emisor (p. ej. «Actividad: 474010 - Venta al por menor de…»). No la deduzcas de los ítems: si no figura, null.
 12. "descripcion" de cada ítem tal como figura pero sin errores de lectura (p. ej. «AGUA MINERAL SMART WATER 591ML»).
+15. Fecha: los tiques imprimen el año con 2 dígitos («25/11/26» es 2026). En la ticketeadora el 6, el 0 y el 8 se parecen: el comprobante es reciente (de este año o del anterior), así que un año viejo como 2020 casi seguro es un 6 o un 8 mal leído.
+14. Tiques de combustible (YPF, Shell, Axion…): el ítem es el renglón «1,0000 x 969519,7500 INFINIA DIESEL» (cantidad 1, precio unitario e importe 969519.75). Los renglones de abajo («BI x 1Un 1895,463», «511,495x189 (21,00)[99,76]») son litros y precios por litro informativos: no los uses como cantidad ni precio. «CONCEPTOS NO GRAVADOS» (el impuesto a los combustibles) va en "no_gravado", NUNCA en "desglose_tributos" ni en "otros_tributos". «NO INSCR. 0,00 %» no es un tributo.
 13. Agregá al JSON "comprobantes_en_la_imagen": cuántos comprobantes distintos se ven en la imagen (1 si es uno solo). Si hay más de uno (p. ej. varios tiques uno al lado del otro), devolvé igual UN solo objeto, con los datos del primero (el de más a la izquierda o más arriba), sin mezclar datos de los otros.
 """
 

@@ -148,3 +148,89 @@ def test_sin_desglose_se_arma_con_el_iva_leido():
     l = _lectura_del_tique()
     a_excel.completar_desglose(l)
     assert len(l.iva_alicuotas) == 1 and l.iva_alicuotas[0].importe == 17634.71
+
+
+def test_generar_varios_arma_un_xls_con_una_factura_por_tique(entorno, cliente_demo):
+    """Los tiques de una foto: un solo .xls de Xubio, con NUMERODECONTROL 1, 2... (no una factura gigante)."""
+    import xlrd
+
+    client, _ = entorno
+
+    def tique(numero: str, importe: float) -> dict:
+        return {"archivo": f"tiques · {numero}.jpg", "tipo": "comprobante",
+                "encabezado": {"emisor": "LUEY GAS S.A.", "tipo": "81 - Tique Factura A", "numero": f"00005-{numero}", "fecha": "25/11/2026"},
+                "items": [{"descripcion": "INFINIA DIESEL", "cantidad": 1, "precio": importe, "importe": importe, "alicuota": 21.0, "producto": "COMBUSTIBLE"}]}
+
+    r = client.post("/api/a-excel/generar-varios", json={
+        "comprobantes": [{"lectura": tique("00441734", 100.0)}, {"lectura": tique("00441735", 200.0)}],
+        "operacion": "Compras", "empresa": "Acme",
+    })
+    assert r.status_code == 200, r.text
+    datos = r.json()
+    assert datos["nombre"].endswith(" - 2 comprobantes.xls")
+    hoja = xlrd.open_workbook(file_contents=base64.b64decode(datos["contenido"])).sheet_by_index(0)
+    cabeceras = [f for f in range(1, hoja.nrows) if hoja.cell_value(f, 1)]
+    assert [hoja.cell_value(f, 0) for f in cabeceras] == [1, 2]
+
+
+TIQUE_COMBUSTIBLE = """ESTACION DE SERVICIO LUEY GAS
+TIQUE FACTURA A Nro. 0005-00441734
+1,0000 x 969519,7500 INFINIA DIESEL
+BI x 1Un 1895,463
+511,495x189 (21,00)[99,76]   969519,75
+TOT. NETO SIN IVA   969519,75
+IVA 21,00 %   203599,15
+NO INSCR. 0,00 %   0,00
+CONCEPTOS NO GRAVADOS   2296,61
+TOTAL   1175415,51"""
+
+
+def _tique_combustible(importes: dict, items: list[dict]) -> Lectura:
+    from backend.app.extraccion.conversor.normalizar import _desde_json
+
+    datos = {"tipo": "comprobante", "texto": TIQUE_COMBUSTIBLE,
+             "encabezado": {"emisor_razon_social": "LUEY GAS S.A.", "emisor_cuit": "30693525825", "tipo_comprobante": "81 - Tique Factura A",
+                            "punto_venta": "00005", "numero_comprobante": "00441734", "fecha": "25/11/2026"},
+             "importes": importes, "items": items}
+    return _desde_json(Lectura(archivo="tique · 1.jpg"), datos, "ia")
+
+
+def test_combustible_los_conceptos_no_gravados_van_a_no_gravado():
+    """La IA puso «CONCEPTOS NO GRAVADOS» como tributo (terminaba como «Percepción IIBB»)."""
+    l = _tique_combustible(
+        {"neto_gravado": 969519.75, "desglose_iva": [{"alicuota": 21, "base_imponible": 969519.75, "importe_iva": 203599.15}],
+         "desglose_tributos": [{"descripcion": "Conceptos no gravados", "importe": 2296.61}], "otros_tributos": 2296.61, "total": 1175415.51},
+        [{"descripcion": "INFINIA DIESEL", "cantidad": 1, "precio_unitario": 969519.75, "alicuota_iva": 21, "importe": 969519.75}],
+    )
+    assert l.totales["no_gravado"] == 2296.61
+    assert not l.totales.get("otros_tributos") and l.tributos == []
+    # Sin renglón, solo en el total de otros tributos: también se mueve (lo dice el pie del texto).
+    l = _tique_combustible({"neto_gravado": 969519.75, "otros_tributos": 2296.61, "total": 1175415.51}, [])
+    assert l.totales["no_gravado"] == 2296.61 and not l.totales.get("otros_tributos")
+
+
+def test_combustible_el_item_es_1_por_el_importe():
+    """La IA tomó litros × precio por litro (no da el importe): el tique dice «1,0000 x 969519,7500»."""
+    l = _tique_combustible({"neto_gravado": 969519.75, "no_gravado": 2296.61, "total": 1175415.51},
+                           [{"descripcion": "INFINIA DIESEL", "cantidad": 500.551, "precio_unitario": 1895.46, "alicuota_iva": 21, "importe": 969519.75}])
+    assert (l.items[0].cantidad, l.items[0].precio, l.items[0].importe) == (1.0, 969519.75, 969519.75)
+    # Si cantidad × precio da el importe, no se toca.
+    l = _tique_combustible({"total": 10.0}, [{"descripcion": "X", "cantidad": 2, "precio_unitario": 5, "importe": 10}])
+    assert (l.items[0].cantidad, l.items[0].precio) == (2, 5)
+
+
+def test_fecha_con_el_anio_mal_leido_no_pasa_como_correcta():
+    """2026 leído como 2020 (el 6 de la ticketeadora parece un 0): antes daba «ok»."""
+    from datetime import date
+
+    from backend.app.extraccion.conversor.validar import _verificar_fecha
+
+    hoy = date(2026, 12, 3)
+    v = _verificar_fecha("25/11/2020", "TIQUE FACTURA A Nro. 0005-00441734 Fecha 25/11/26 Hora 08:40:31", hoy)
+    assert v.nivel == "error" and v.sugerencia == "25/11/2026"
+    # Sin el año en el texto: el más reciente que no quede en el futuro.
+    assert _verificar_fecha("25/11/2020", "", hoy).sugerencia == "25/11/2026"
+    assert _verificar_fecha("15/12/2018", "", hoy).sugerencia == "15/12/2025"
+    # Una fecha de este año (o de hace menos de un año) sigue bien.
+    assert _verificar_fecha("25/11/2026", "", hoy).nivel == "ok"
+    assert _verificar_fecha("10/01/2026", "", hoy).nivel == "ok"

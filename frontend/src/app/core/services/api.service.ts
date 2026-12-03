@@ -60,6 +60,14 @@ export class ApiService {
       this.http.post<{ nombre: string; contenido: string }>(`${this.url}/a-excel/generar`, { lectura, ...extra }).pipe(errorLegible('No se pudo armar el Excel.')),
     );
   }
+  /** Varios comprobantes (los tiques de una foto) en un solo .xls de Xubio: una factura por cada uno. */
+  generarVariosAExcel(comprobantes: { lectura: LecturaExcel; extras: unknown }[], operacion: string, empresa: string): Promise<{ nombre: string; contenido: string }> {
+    return firstValueFrom(
+      this.http
+        .post<{ nombre: string; contenido: string }>(`${this.url}/a-excel/generar-varios`, { comprobantes, operacion, empresa })
+        .pipe(errorLegible('No se pudo armar el Excel.')),
+    );
+  }
   /** El .zip para «Importar desde Mis Comprobantes (ARCA)» de Xubio (no abre Xubio). */
   prepararXubioAExcel(lectura: LecturaExcel, operacion: string, empresa: string): Promise<{ listo: boolean; avisos: string[]; zip: { nombre: string; contenido: string } | null }> {
     return firstValueFrom(

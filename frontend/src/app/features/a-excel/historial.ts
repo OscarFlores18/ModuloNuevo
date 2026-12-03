@@ -63,7 +63,7 @@ export function textoEstados(estados: EstadoHistorial[]): string {
 }
 
 export function claveDe(l: LecturaExcel): string {
-  const e = l.encabezado;
+  const e = l.encabezado ?? {}; // un archivo que no se pudo leer viene sin encabezado
   const numero = (e['numero'] ?? '').replace(/\D/g, '');
   if (!numero) return '';
   return [(e['emisor_cuit'] ?? '').replace(/\D/g, ''), tipoCorto(e['tipo']), numero].join('|');
