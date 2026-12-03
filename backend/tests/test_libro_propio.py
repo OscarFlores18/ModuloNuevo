@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from openpyxl import Workbook
 
@@ -381,3 +382,72 @@ def test_compras_o_ventas_sale_del_contenido_si_el_nombre_no_lo_dice(entorno):
     # El nombre dice una cosa y los comprobantes otra.
     cruzado = _subir_numerados(client, "Libro IVA COMPRAS-msf-202611.xlsx", emitidos)
     assert "operacion" not in cruzado and "parece de Ventas" in cruzado["duda"]
+
+
+def test_aplicar_cambios_tambien_corrige_el_libro_propio(entorno, tmp_path):
+    """Letra, tipo (con su signo), importe y CUIT: se corrige la copia del control y se vuelve a cruzar."""
+    from backend.app.auditor.libro_iva_flexible import leer
+    from backend.app.services.libros_propios import _escribir
+
+    client, _ = entorno
+    empresa = "MATERIALES SAN FERNANDO S.A."
+    nombre = "MATERIALES SAN FERNANDO S.A."
+    arca = Workbook()
+    ws = arca.active
+    ws.append(["Mis Comprobantes Recibidos - CUIT 30709250538"])
+    ws.append(TITULOS_ARCA)
+    for n in range(1, 5):
+        ws.append(_fila_arca(f"0{n}/11/2026", "1 - Factura A", 3, n, 30111111118, "PROVEEDOR UNO SA", 1000 * n, 210 * n, 1210 * n))
+    ws.append(_fila_arca("09/11/2026", "1 - Factura A", 3, 9, 30111111118, "PROVEEDOR UNO SA", 9000, 1890, 10890))
+    arca.save(tmp_path / f"Mis comprobantes - Recibidos - {nombre} - 11-26 al 11-26.xlsx")
+
+    def fila(dia, tipo, comp, cuit, n, total):
+        return [datetime(2026, 11, dia), tipo, comp, "PROVEEDOR UNO SA", "RI", cuit,
+                1000 * n, 0, 210 * n, 0, 0, 0, 0, 0, 0, 0, 0, total]
+
+    bien = "30-11111111-8"
+    crudo = pd.DataFrame([
+        TITULOS_LIBRO,
+        fila(1, "FC", "B0003-00000001", bien, 1, 1210),
+        fila(2, "NC", "A0003-00000002", bien, 2, 2420),
+        fila(3, "FC", "A0003-00000003", bien, 3, 3730),
+        fila(4, "FC", "A0003-00000004", "30-11111112-6", 4, 4840),
+        fila(9, "FC", "A0003-00000009", bien, 9, 10890),
+    ])
+    libro = tmp_path / f"IVA COMPRAS - {nombre} - 01-11-2026 al 30-11-2026.xlsx"
+    _escribir(leer(crudo).para_guardar(), libro)
+
+    errores: list[dict] = []
+    ejecuciones_srv.procesar_cruce(
+        empresa, "Compras", "01/11/2026", "30/11/2026", str(tmp_path), log=lambda _: None, avisar_errores=errores.extend,
+    )
+    tipos = {"letra_distinta", "tipo_distinto", "importe_distinto", "cuit_distinto"}
+    assert tipos <= {e["tipo"] for e in errores}
+    ej = ejecuciones_srv.Ejecucion(
+        id="msf123", usuario="test",
+        parametros={"desde": "01/11/2026", "hasta": "30/11/2026", "libro_propio": [empresa]},
+        clientes=[ejecuciones_srv.ClienteEnCurso(empresa, [], carpeta=str(tmp_path), archivos=ejecuciones_srv.listar_archivos(tmp_path))],
+        estado="finalizada",
+        advertencias=[{**e, "cliente": empresa} for e in errores],
+    )
+    with ejecuciones_srv._lock:
+        ejecuciones_srv._ejecuciones[ej.id] = ej
+
+    base = {"cliente": empresa, "operacion": "Compras", "cuit": "30111111118", "pv": 3}
+    r = client.post("/api/ejecuciones/msf123/aplicar-cambios", json={"cambios": [
+        {**base, "campo": "letra", "numero": 1, "comprobante": "B-00003-00000001", "valorArca": "A"},
+        {**base, "campo": "tipo", "numero": 2, "comprobante": "A-00003-00000002", "valorArca": "1 - Factura A"},
+        {**base, "campo": "importe", "numero": 3, "comprobante": "A-00003-00000003", "valorArca": 3630},
+        {**base, "campo": "cuit", "cuit": "30111111126", "numero": 4, "comprobante": "A-00003-00000004", "valorArca": "30111111118"},
+    ]})
+
+    assert r.status_code == 200, r.text
+    [res] = r.json()["resultados"]
+    assert res["aplicados"] == 4 and res["no_aplicados"] == []
+    quedan = r.json()["ejecucion"]["advertencias"]
+    assert not {a["tipo"] for a in quedan} & (tipos | {"faltante_en_xubio", "faltante_en_arca"})
+    assert "Xubio" not in str(quedan)
+    tabla = leer(pd.read_excel(libro, header=None)).tabla
+    assert list(tabla["Total"]) == [1210, 2420, 3630, 4840, 10890]
+    assert list(tabla["ImpNeto"]) == [1000, 2000, 3000, 4000, 9000]
+    assert set(tabla["Tipo SF"]) == {"FC"} and set(tabla["CUIT"]) == {bien}

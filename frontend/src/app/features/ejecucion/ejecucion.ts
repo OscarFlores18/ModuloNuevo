@@ -242,10 +242,7 @@ export class EjecucionPantalla {
   // --- Aplicar cambios: solo si se pide (elegir con checkbox, corregir con el botón) --
 
   /** Los pares de «Error» que se pueden corregir con el dato de ARCA. */
-  // Sin Xubio (MATERIALES) no hay «Aplicar cambios»: se corrige en el sistema del cliente.
-  protected readonly cambios = computed(() =>
-    this.activa() ? [] : cambiosDisponibles(this.ej()?.advertencias ?? []).filter((c) => !this.esPropio(c.datos.cliente)),
-  );
+  protected readonly cambios = computed(() => (this.activa() ? [] : cambiosDisponibles(this.ej()?.advertencias ?? [])));
   /** Los tildados (se guardan en este navegador, por control). */
   protected readonly seleccionados = computed(() => {
     const id = this.ej()?.id;
@@ -701,7 +698,7 @@ export class EjecucionPantalla {
   protected verErrores(): void {
     const a = this.ej()?.advertencias;
     if (a?.length || this.hojas().sinLibro.size || this.hojas().sinArca.size)
-      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.todoPropio() ? undefined : this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
+      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
   }
 
   protected readonly siguienteCliente = computed(() => {
