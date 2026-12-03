@@ -1308,6 +1308,14 @@ def procesar_cruce(
     # Al re-chequear con el Libro IVA corregido se reescribe el mismo AUX del control.
     ruta_salida = str(ruta_salida_manual) if ruta_salida_manual else str(ruta_control)
 
+    if not ruta_arca_manual and not os.path.exists(ruta_arca):
+        # ARCA no tenía comprobantes: el bot lo guarda como «… - (sin movimientos) - <período>.xlsx».
+        vacio = os.path.join(
+            directorio_guardado,
+            f"Mis comprobantes - {tipo_arca} - {cliente_limpio_arca} - (sin movimientos) - {mes_anio_desde} al {mes_anio_hasta}.xlsx",
+        )
+        if os.path.exists(vacio):
+            ruta_arca = vacio
     if not os.path.exists(ruta_arca):
         raise ArchivoNoEncontrado(
             f"No se encontró el archivo de ARCA esperado:\n{ruta_arca}",

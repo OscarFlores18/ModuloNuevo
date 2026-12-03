@@ -1,13 +1,25 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, HostListener, computed, inject, output, signal } from '@angular/core';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { aTexto } from './logica';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, textoEstados } from './historial';
 
+/** Una foto con varios tiques: una sola tarjeta con todos. */
+export interface FotoDelHistorial {
+  grupo: string;
+  nombre: string;
+  /** Sus tiques, en el orden de la foto. */
+  tiques: RegistroHistorial[];
+}
+
+/** Una tarjeta: un comprobante suelto o una foto con sus tiques. */
+type Entrada = { foto: null; h: RegistroHistorial; id: string } | { foto: FotoDelHistorial; h: RegistroHistorial; id: string };
+
 /** Un día del historial: «Hoy · 01/12», con sus comprobantes. */
 interface GrupoHistorial {
   dia: string;
   titulo: string;
-  registros: RegistroHistorial[];
+  entradas: Entrada[];
 }
 
 /**
@@ -17,6 +29,7 @@ interface GrupoHistorial {
  */
 @Component({
   selector: 'app-historial-panel',
+  imports: [NgTemplateOutlet],
   styles: `
     :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: var(--color-ok); --h-aviso: #b45309; --h-aviso-suave: #fffbeb; }
     .fondo { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .28); animation: aparece .15s ease-out; }
@@ -58,6 +71,15 @@ interface GrupoHistorial {
     .badge.duplicado { background: var(--h-aviso-suave); color: var(--h-aviso); }
     .chevron { flex: none; width: 14px; height: 14px; color: #94a3b8; }
     .item:hover .chevron { color: var(--h-suave); }
+    /* Una foto con varios tiques: la tarjeta agrupada y, desplegados, sus tiques con sangría. */
+    li.foto .razon { display: inline-flex; align-items: center; gap: 6px; }
+    .ic-foto { color: var(--h-acento); }
+    .desplegar { flex: none; display: grid; place-items: center; width: 30px; border: 0; background: none; color: #94a3b8; cursor: pointer; }
+    .desplegar:hover { color: var(--color-texto); background: #f1f5f9; }
+    .desplegar svg { width: 15px; height: 15px; transition: transform .15s; }
+    li.hijo { background: #f8fafc; }
+    li.hijo .item { padding-left: 34px; }
+    .n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 6px; padding: 0 4px; border-radius: 999px; background: var(--h-acento-suave); color: var(--h-acento); font-size: .72rem; font-weight: 700; vertical-align: 1px; }
     .vacio { padding: 24px 16px; color: var(--h-tenue); font-size: .86rem; text-align: center; }
     :is(button, input):focus-visible { outline: 2px solid var(--h-acento); outline-offset: -2px; }
   `,
@@ -91,29 +113,39 @@ interface GrupoHistorial {
           <section [attr.aria-label]="g.titulo">
             <h3 class="dia">{{ g.titulo }}</h3>
             <ul>
-              @for (h of g.registros; track h.clave) {
-                @let xubio = h.estados.includes('xubio');
-                @let dup = duplicados().has(h.clave);
-                <li>
-                  <button type="button" class="item" (click)="reabrir.emit(h)"
-                    [attr.aria-label]="'Abrir los datos de ' + (h.razonSocial || 'sin razón social') + ', ' + h.tipo + ' ' + h.numero"
-                    [title]="'Exportado ' + hora(h.fecha) + ' · ' + estados(h.estados)">
-                    <span class="razon">{{ h.razonSocial || 'Sin razón social' }}</span>
-                    <span class="total">{{ h.total === null ? '—' : '$ ' + importe(totalConSigno(h)) }}</span>
-                    <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}@if (h.conArchivo) { · <span title="Tiene guardada la imagen o el PDF original">con archivo</span> }</span>
-                    <span class="der">
-                      @if (dup) {
-                        <span class="badge duplicado" title="Hay otro comprobante con el mismo número y el mismo total: revisá antes de subirlo a Xubio">Posible duplicado</span>
-                      }
-                      <span class="badge" [class.xubio]="xubio">{{ xubio ? 'Subido a Xubio' : 'Excel descargado' }}</span>
-                      <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-                    </span>
-                  </button>
-                  <button type="button" class="borrar" (click)="borrar(h)" title="Borrar del historial"
-                    [attr.aria-label]="'Borrar del historial ' + h.tipo + ' ' + h.numero + (h.razonSocial ? ' de ' + h.razonSocial : '')">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
-                  </button>
-                </li>
+              @for (e of g.entradas; track e.id) {
+                @if (e.foto; as f) {
+                  @let abierta = abiertas().has(f.grupo);
+                  @let xubioF = todosEn(f.tiques, 'xubio');
+                  <li class="foto">
+                    <button type="button" class="item" (click)="reabrirFoto.emit(f)"
+                      [attr.aria-label]="'Abrir la foto ' + f.nombre + ' con sus ' + f.tiques.length + ' tiques'"
+                      [title]="'Abre la foto con sus ' + f.tiques.length + ' tiques, como cuando la subiste'">
+                      <span class="razon"><span class="ic-foto" aria-hidden="true">▣</span> {{ f.tiques.length }} tiques · {{ f.nombre }}</span>
+                      <span class="total">{{ '$ ' + importe(sumaFoto(f)) }}</span>
+                      <span class="meta">{{ razonesFoto(f) }} · {{ hora(e.h.fecha) }}@if (f.tiques[0].foto?.conArchivo) { · <span title="Tiene guardada la foto entera">con archivo</span> }</span>
+                      <span class="der">
+                        <span class="badge" [class.xubio]="xubioF">{{ xubioF ? 'Subidos a Xubio' : 'Excel descargado' }}</span>
+                        <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                      </span>
+                    </button>
+                    <button type="button" class="desplegar" (click)="alternar(f.grupo)" [attr.aria-expanded]="abierta"
+                      [attr.aria-label]="(abierta ? 'Ocultar' : 'Ver') + ' los ' + f.tiques.length + ' tiques de ' + f.nombre" [title]="abierta ? 'Ocultar los tiques' : 'Ver los tiques'">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" [style.transform]="abierta ? 'rotate(180deg)' : null"><path d="m6 9 6 6 6-6" /></svg>
+                    </button>
+                    <button type="button" class="borrar" (click)="borrarFoto(f)" title="Borrar la foto y sus tiques del historial"
+                      [attr.aria-label]="'Borrar del historial la foto ' + f.nombre + ' y sus ' + f.tiques.length + ' tiques'">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
+                    </button>
+                  </li>
+                  @if (abierta) {
+                    @for (h of f.tiques; track h.clave) {
+                      <ng-container [ngTemplateOutlet]="fila" [ngTemplateOutletContext]="{ $implicit: h, hijo: true, foto: f }" />
+                    }
+                  }
+                } @else {
+                  <ng-container [ngTemplateOutlet]="fila" [ngTemplateOutletContext]="{ $implicit: e.h, hijo: false, foto: null }" />
+                }
               }
             </ul>
           </section>
@@ -122,6 +154,31 @@ interface GrupoHistorial {
         }
       </div>
     </aside>
+
+    <ng-template #fila let-h let-hijo="hijo" let-foto="foto">
+      @let xubio = h.estados.includes('xubio');
+      @let dup = duplicados().has(h.clave);
+      <li [class.hijo]="hijo">
+        <button type="button" class="item" (click)="foto ? reabrirFoto.emit(foto) : reabrir.emit(h)"
+          [attr.aria-label]="'Abrir los datos de ' + (h.razonSocial || 'sin razón social') + ', ' + h.tipo + ' ' + h.numero"
+          [title]="'Exportado ' + hora(h.fecha) + ' · ' + estados(h.estados)">
+          <span class="razon">@if (hijo) { <span class="n">{{ h.foto?.n }}</span> }{{ h.razonSocial || 'Sin razón social' }}</span>
+          <span class="total">{{ h.total === null ? '—' : '$ ' + importe(totalConSigno(h)) }}</span>
+          <span class="meta">{{ h.tipo }} · {{ h.numero }} · {{ emision(h) ? 'emitido ' + emision(h) : hora(h.fecha) }}@if (h.conArchivo && !hijo) { · <span title="Tiene guardada la imagen o el PDF original">con archivo</span> }</span>
+          <span class="der">
+            @if (dup) {
+              <span class="badge duplicado" title="Hay otro comprobante con el mismo número y el mismo total: revisá antes de subirlo a Xubio">Posible duplicado</span>
+            }
+            <span class="badge" [class.xubio]="xubio">{{ xubio ? 'Subido a Xubio' : 'Excel descargado' }}</span>
+            <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          </span>
+        </button>
+        <button type="button" class="borrar" (click)="borrar(h)" title="Borrar del historial"
+          [attr.aria-label]="'Borrar del historial ' + h.tipo + ' ' + h.numero + (h.razonSocial ? ' de ' + h.razonSocial : '')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
+        </button>
+      </li>
+    </ng-template>
   `,
 })
 export class HistorialPanel {
@@ -129,6 +186,10 @@ export class HistorialPanel {
   private readonly alertas = inject(AlertasService);
   readonly cerrar = output<void>();
   readonly reabrir = output<RegistroHistorial>();
+  /** Una foto con varios tiques: se reabre entera, con todos. */
+  readonly reabrirFoto = output<FotoDelHistorial>();
+  /** Las fotos desplegadas (sus tiques a la vista en la lista). */
+  protected readonly abiertas = signal<Set<string>>(new Set());
 
   protected readonly filtros = [
     { id: 'todos', texto: 'Todos' },
@@ -149,17 +210,64 @@ export class HistorialPanel {
     });
   });
 
+  /**
+   * Las tarjetas: los tiques de una misma foto van juntos en una sola (en el lugar del
+   * más reciente), con todos los de la foto aunque el filtro deje ver solo alguno.
+   */
+  protected readonly entradas = computed<Entrada[]>(() => {
+    const todos = this.historial.registros();
+    const vistas = new Set<string>();
+    const entradas: Entrada[] = [];
+    for (const h of this.visibles()) {
+      const g = h.foto?.grupo;
+      if (!g) {
+        entradas.push({ foto: null, h, id: h.clave });
+        continue;
+      }
+      if (vistas.has(g)) continue;
+      vistas.add(g);
+      const tiques = todos.filter((r) => r.foto?.grupo === g).sort((a, b) => a.foto!.n - b.foto!.n);
+      entradas.push(tiques.length > 1
+        ? { foto: { grupo: g, nombre: h.foto!.nombre, tiques }, h, id: 'foto|' + g }
+        : { foto: null, h, id: h.clave });
+    }
+    return entradas;
+  });
+
   /** Por el día en que se exportó: «Hoy · 01/12», «Ayer · 30/11», «Jueves · 27/11»… */
   protected readonly grupos = computed<GrupoHistorial[]>(() => {
     const grupos: GrupoHistorial[] = [];
-    for (const h of this.visibles()) {
-      const dia = diaLocal(h.fecha);
+    for (const e of this.entradas()) {
+      const dia = diaLocal(e.h.fecha);
       const ultimo = grupos[grupos.length - 1];
-      if (ultimo?.dia === dia) ultimo.registros.push(h);
-      else grupos.push({ dia, titulo: tituloDia(h.fecha), registros: [h] });
+      if (ultimo?.dia === dia) ultimo.entradas.push(e);
+      else grupos.push({ dia, titulo: tituloDia(e.h.fecha), entradas: [e] });
     }
     return grupos;
   });
+
+  protected alternar(grupo: string): void {
+    this.abiertas.update((s) => {
+      const n = new Set(s);
+      if (!n.delete(grupo)) n.add(grupo);
+      return n;
+    });
+  }
+
+  protected todosEn(tiques: RegistroHistorial[], estado: EstadoHistorial): boolean {
+    return tiques.every((t) => t.estados.includes(estado));
+  }
+
+  protected sumaFoto(f: FotoDelHistorial): number {
+    return Math.round(f.tiques.reduce((s, t) => s + this.totalConSigno(t), 0) * 100) / 100;
+  }
+
+  /** «LUEY GAS» o «LUEY GAS y 2 más». */
+  protected razonesFoto(f: FotoDelHistorial): string {
+    const nombres = [...new Set(f.tiques.map((t) => t.razonSocial).filter(Boolean))];
+    if (!nombres.length) return 'Sin razón social';
+    return nombres.length === 1 ? nombres[0] : `${nombres[0]} y ${nombres.length - 1} más`;
+  }
 
   /** Mismo número (los últimos 8 dígitos) y mismo total que otro del historial. */
   protected readonly duplicados = computed(() => {
@@ -199,6 +307,15 @@ export class HistorialPanel {
       'Sí, borrar',
     );
     if (ok) this.historial.borrar(h.clave);
+  }
+
+  protected async borrarFoto(f: FotoDelHistorial): Promise<void> {
+    const ok = await this.alertas.confirmarAccionPeligrosa(
+      'Borrar la foto del historial',
+      `${f.nombre} y sus ${f.tiques.length} tiques. Solo se sacan de esta lista: lo que ya subiste a Xubio o el Excel que bajaste no cambian.`,
+      'Sí, borrar',
+    );
+    if (ok) this.historial.borrarVarios(f.tiques.map((t) => t.clave));
   }
 
   protected async vaciar(): Promise<void> {

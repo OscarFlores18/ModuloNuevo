@@ -116,6 +116,14 @@ def formatear_mes_anio(fecha_str):
 def limpiar_nombre(texto):
     return re.sub(r'[\\/*?:"<>|]', "", texto)
 
+
+def nombre_arca_sin_comprobantes(nombre: str) -> str:
+    """«Mis comprobantes - Emitidos - X - 11-26 al 11-26.xlsx» →
+    «Mis comprobantes - Emitidos - X - (sin movimientos) - 11-26 al 11-26.xlsx»
+    (ver cruce_fo, que lo busca igual)."""
+    cabeza, _, periodo = nombre.rpartition(" - ")
+    return f"{cabeza} - (sin movimientos) - {periodo}" if cabeza else nombre
+
 def restar_un_mes(fecha_str):
     d = datetime.strptime(fecha_str, "%d/%m/%Y")
     primer_dia_mes_actual = d.replace(day=1)
@@ -144,6 +152,25 @@ def contar_comprobantes(ruta) -> int:
         )
     finally:
         wb.close()
+
+
+def consolidar_excel(partes: list[str], carpeta: str, nombre: str) -> tuple[str, int]:
+    """Une los Excel parciales de ARCA en `nombre` y devuelve (ruta, comprobantes).
+
+    Sin movimientos en el período, el nombre lo dice («… - (sin movimientos) - …»):
+    se ve en la lista de archivos sin abrirlo. Del mismo período corrido antes queda
+    solo el de ahora (con o sin comprobantes).
+    """
+    ruta = os.path.join(carpeta, nombre)
+    ruta_vacio = os.path.join(carpeta, nombre_arca_sin_comprobantes(nombre))
+    unificar_excels(partes, ruta)
+    cantidad = contar_comprobantes(ruta)
+    if cantidad:
+        if os.path.exists(ruta_vacio):
+            os.remove(ruta_vacio)
+        return ruta, cantidad
+    os.replace(ruta, ruta_vacio)
+    return ruta_vacio, 0
 
 
 def fechas_fuera_de_rango(ruta, fecha_desde: str, fecha_hasta: str) -> list[str]:
@@ -958,10 +985,9 @@ class SesionArca:
                 f"Mis comprobantes - {tipo_comprobante} - {cliente_limpio} - "
                 f"{mes_anio_desde} al {mes_anio_hasta}.xlsx"
             )
-            ruta_final = os.path.join(directorio_guardado, nombre_archivo_final)
-            unificar_excels(excels_parciales, ruta_final)
+            ruta_final, cantidad = consolidar_excel(excels_parciales, directorio_guardado, nombre_archivo_final)
+            nombre_archivo_final = os.path.basename(ruta_final)
             resultado.archivos.append(ruta_final)
-            cantidad = contar_comprobantes(ruta_final)
             if cantidad:
                 self.log(
                     f"      [OK]: Consolidado: {nombre_archivo_final} "

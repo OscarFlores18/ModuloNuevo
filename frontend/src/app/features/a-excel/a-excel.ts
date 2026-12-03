@@ -22,7 +22,7 @@ import {
 import { LecturaEnCursoService } from '../../core/services/lectura-en-curso.service';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
-import { HistorialPanel } from './historial-panel';
+import { FotoDelHistorial, HistorialPanel } from './historial-panel';
 import { ClaveGemini } from './clave-gemini';
 
 /** Lo elegido en pantalla para cada archivo que no sale de la lectura. */
@@ -783,7 +783,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
     }
 
     @if (historialAbierto()) {
-      <app-historial-panel (cerrar)="historialAbierto.set(false)" (reabrir)="reabrir($event)" />
+      <app-historial-panel (cerrar)="historialAbierto.set(false)" (reabrir)="reabrir($event)" (reabrirFoto)="reabrirFoto($event)" />
     }
   `,
 })
@@ -817,9 +817,48 @@ export class PasarAExcel implements OnDestroy {
     }
   }
 
-  /** Exportado: queda en el historial (y la pestaña muestra la marca). */
+  /**
+   * Vuelve a poner una foto con varios tiques como cuando se subió: la foto entera (si
+   * se guardó) con sus sectores y cada tique leído y corregido, en una sola pestaña.
+   */
+  protected async reabrirFoto(f: FotoDelHistorial): Promise<void> {
+    const nombre = f.nombre;
+    const tiques = f.tiques.filter((h) => h.foto);
+    if (!tiques.length) return;
+    // Si esa foto ya está abierta, se reemplaza entera (no se mezclan sus tiques).
+    if (this.lecturas().some((l) => l.archivo === nombre) || (this.sectores()[nombre] ?? []).length) this.quitarFoto(nombre);
+    const nombres = new Set(tiques.map((h) => h.lectura.archivo));
+    const resto = this.lecturas().filter((l) => !nombres.has(l.archivo));
+    // La foto entera no se vuelve a mostrar como comprobante (se ve su primer tique): va vacía.
+    const foto: LecturaExcel = {
+      archivo: nombre, tipo: 'comprobante', metodo: 'ia', encabezado: {}, items: [], totales: {}, iva_alicuotas: [],
+      tributos: [], hojas: [], texto: '', dudas: {}, avisos: [], verificaciones: [],
+    };
+    this.lecturas.set([...resto, foto, ...tiques.map((h) => h.lectura)]);
+    this.sectores.update((m) => ({ ...m, [nombre]: tiques.map((h) => ({ archivo: h.lectura.archivo, zona: h.foto!.zona, n: h.foto!.n })) }));
+    this.gruposDeFoto.set(nombre, f.grupo);
+    this.indice.set(resto.length + 1);
+    this.historialAbierto.set(false);
+    const archivo = await this.historial.fotoDe(tiques[0].foto!);
+    if (archivo) {
+      this.originales.set(nombre, archivo);
+      this.vistas.update((v) => ({ ...v, [nombre]: this.vistaDe(archivo, 'imagen') }));
+    } else {
+      this.toast.info(`Foto reabierta con sus ${tiques.length} tiques`, 'Sin la foto original: solo lo leído y corregido de cada tique.');
+    }
+  }
+
+  /** Foto → el id de su grupo en el historial (sus tiques se muestran juntos). */
+  private readonly gruposDeFoto = new Map<string, string>();
+
+  /** Exportado: queda en el historial (y la pestaña muestra la marca). Un tique de una foto, con su foto. */
   private registrarEnHistorial(l: LecturaExcel, estado: EstadoHistorial, f = this.estudio()): void {
-    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null }, this.originales.get(l.archivo));
+    const origen = this.origenDe(l.archivo);
+    const s = origen !== l.archivo ? (this.sectores()[origen] ?? []).find((x) => x.archivo === l.archivo) : undefined;
+    let grupo = this.gruposDeFoto.get(origen);
+    if (s && !grupo) this.gruposDeFoto.set(origen, (grupo = crypto.randomUUID()));
+    const foto = s && grupo ? { datos: { grupo, nombre: origen, n: s.n, zona: s.zona }, archivo: this.originales.get(origen) } : undefined;
+    this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null }, this.originales.get(l.archivo), foto);
   }
 
   protected readonly acepta = ACEPTA;
@@ -1826,6 +1865,7 @@ export class PasarAExcel implements OnDestroy {
     this.sectores.set(sectores);
     const { [origen]: _r, ...recuadros } = this.recuadros();
     this.recuadros.set(recuadros);
+    this.gruposDeFoto.delete(origen);
   }
 
   // --- Sectores: una foto con varios comprobantes -------------------------------------
@@ -1902,6 +1942,7 @@ export class PasarAExcel implements OnDestroy {
     this.vistas.set({});
     this.sectores.set({});
     this.recuadros.set({});
+    this.gruposDeFoto.clear();
     this.originales.clear();
     this.lecturas.set([]);
     this.extrasPorArchivo.set({});
