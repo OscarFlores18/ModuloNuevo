@@ -115,6 +115,33 @@ export interface ResumenEjecucion {
   /** Los clientes del control, en orden (para reconocerlo en el historial). */
   nombres?: string[];
   totales: { ok: number; con_errores: number; pendientes: number };
+  /** En qué quedó cada cliente y operación (para el historial por mes). */
+  operaciones?: EstadoOperacion[];
+}
+
+/** «Ya los subí»: cuándo y si lo importó el bot o lo dijo la persona. */
+export interface Subido {
+  fecha: string;
+  como: 'xubio' | 'manual';
+}
+
+/** Cómo quedó una operación de un cliente en un control. */
+export interface EstadoOperacion {
+  cliente: string;
+  operacion: 'Ventas' | 'Compras';
+  /** DD/MM/AAAA. */
+  desde: string;
+  hasta: string;
+  /** La auditoría llegó al final. */
+  termino: boolean;
+  /** Comprobantes: los que faltan cargar, corregir y consultar con el cliente. */
+  faltan: number;
+  corregir: number;
+  consultar: number;
+  /** Lo que deja el control sin valor (un paso que falló, ARCA o el libro vacíos). */
+  graves: number;
+  libro_propio: boolean;
+  subido: Subido | null;
 }
 
 export interface PasoEjecucion {
@@ -210,6 +237,8 @@ export interface ClienteEjecucion {
   xubio_url?: string | null;
   /** «Aplicar cambios»: por operación, el Libro IVA corregido y el control re-chequeado. */
   corregidos?: Partial<Record<'Ventas' | 'Compras', Corregido>>;
+  /** Operaciones cuyos faltantes ya se cargaron. */
+  subidos?: Partial<Record<'Ventas' | 'Compras', Subido>>;
 }
 
 /** Lo que dejó «Aplicar cambios» en una operación (corrige el mismo Libro IVA y AUX del control). */

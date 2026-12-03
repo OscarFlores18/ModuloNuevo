@@ -225,6 +225,21 @@
           }
         </fieldset>
 
+        @let hechos = yaHechos();
+        @if (hechos.length) {
+          <div class="nc-hechos" role="status">
+            <strong>{{ hechos.length === 1 ? 'Ya hay un control de ese mes' : hechos.length + ' clientes ya tienen un control de ese mes' }}</strong>
+            <ul>
+              @for (h of verTodosHechos() ? hechos : hechos.slice(0, 3); track h.cliente) {
+                <li><span class="nc-hechos-cliente">{{ h.cliente }}</span> · {{ h.texto }} <a class="mf-btn-link" [routerLink]="['/ejecuciones', h.id]" [attr.aria-label]="'Ver el control de ' + h.cliente">Ver</a></li>
+              }
+            </ul>
+            @if (hechos.length > 3) {
+              <button type="button" class="mf-btn-link" (click)="verTodosHechos.set(!verTodosHechos())">{{ verTodosHechos() ? 'Ver menos' : 'Ver los ' + hechos.length }}</button>
+            }
+          </div>
+        }
+
         <fieldset class="m-0 mt-3 border-0 p-0">
           <legend class="mf-campo-etiqueta">Operaciones<app-ayuda texto="Ventas: Mis Comprobantes Emitidos contra el Libro IVA Ventas. Compras: Recibidos contra el Libro IVA Compras." /></legend>
           @if (operacionesAutomaticas()) {

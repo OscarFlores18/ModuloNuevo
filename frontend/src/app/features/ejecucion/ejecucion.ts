@@ -1,9 +1,10 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { periodoLegible, periodoLegibleDe, tamanoLegible } from '../../core/fechas';
-import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../../core/models';
+import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, Subido, estaActiva, mensajeDeError } from '../../core/models';
 import { descargarBlob, guardarEnCarpeta, nombreCarpeta, puedeElegirCarpeta } from '../../core/descargar';
-import { reintentoDe } from '../../core/reintento';
+import { escribirTexto, leerTexto } from '../../core/almacen';
+import { Reintento, reintentoDe } from '../../core/reintento';
 import { ApiService } from '../../core/services/api.service';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
@@ -31,6 +32,7 @@ import {
 } from './ventana-errores';
 import { CorreccionElegida, elegirParaAplicar, estaIncluida, excluidasDe, guardarPrecarga, incluir, paraAplicar } from './seleccion';
 import { GRUPOS, Tarea, tareasDe } from './tareas';
+import { HistorialPorMes, normalizarBusqueda } from './historial-por-mes';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { ETIQUETA_ARCHIVO, Etapa, EstadoEtapa, INSIGNIA_CLIENTE, INSIGNIA_EJECUCION, Insignia, TEXTO_ETAPA, avanceDe, etapasDe } from './ejecucion.reglas';
 
@@ -74,6 +76,8 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
     }));
 }
 
+const CLAVE_VISTA_HISTORIAL = 'cf-historial-vista';
+
 /**
  * El monitoreo de un control: estado global, un acordeón por cliente con su
  * línea de tiempo (ARCA -> Xubio -> Auditoría).
@@ -85,7 +89,7 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, VistaArchivo],
+  imports: [RouterLink, Alerta, VistaArchivo, HistorialPorMes],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -348,6 +352,51 @@ export class EjecucionPantalla {
     void this.router.navigate(['/control'], { state: { reintento } });
   }
 
+  // --- «Ya los subí»: lo que se cargó, hasta que otro control lo confirme --------------
+
+  protected subidoDe(a: Advertencia): Subido | null {
+    const c = this.ej()?.detalle_clientes.find((x) => x.nombre === a.cliente);
+    return (a.operacion && c?.subidos?.[a.operacion]) || null;
+  }
+
+  protected textoSubido(a: Advertencia, s: Subido): string {
+    return `${this.esPropio(a.cliente) ? 'Cargado en el sistema del cliente' : 'Subido a Xubio'} el ${this.fechaCorta(s.fecha)}`;
+  }
+
+  protected readonly marcando = signal(false);
+
+  protected async marcarSubido(a: Advertencia, si: boolean): Promise<void> {
+    const e = this.ej();
+    const indice = e?.detalle_clientes.findIndex((c) => c.nombre === a.cliente) ?? -1;
+    if (!e || indice < 0 || !a.operacion || this.marcando() || !this.perspectiva.canEdit()) return;
+    this.marcando.set(true);
+    try {
+      await this.store.marcarSubido(e.id, indice, a.operacion, si ? 'manual' : null);
+    } catch (err) {
+      this.toast.error('No se pudo anotar', mensajeDeError(err));
+    } finally {
+      this.marcando.set(false);
+    }
+  }
+
+  /** Nuevo control ya armado con ese cliente, período y operación, para confirmar lo subido. */
+  protected volverAControlar(a: Advertencia): void {
+    const e = this.ej();
+    if (!e || !this.perspectiva.canEdit()) return;
+    // El período que tuvo ese cliente (puede ser propio), no el general del control.
+    const suyo = this.store.historial().find((h) => h.id === e.id)?.operaciones?.find((o) => o.cliente === a.cliente && o.operacion === a.operacion);
+    const reintento: Reintento = {
+      clientes: [a.cliente],
+      desde: suyo?.desde ?? e.parametros.desde,
+      hasta: suyo?.hasta ?? e.parametros.hasta,
+      ventas: a.operacion === 'Ventas',
+      compras: a.operacion === 'Compras',
+      creada: e.creada,
+      trasSubir: true,
+    };
+    void this.router.navigate(['/control'], { state: { reintento } });
+  }
+
   /** Se muestra «Subir a Xubio»: control terminado y está el AUX (deshabilitado si no hay partidas o es Empleado). */
   protected puedeSubir(a: Advertencia): boolean {
     const c = this.clientes().find((x) => x.nombre === a.cliente);
@@ -596,7 +645,15 @@ export class EjecucionPantalla {
     );
   });
 
-  // --- Historial: por día, con los clientes de cada control ----------------------------
+  // --- Historial: por mes y cliente, o por día con los clientes de cada control ---------
+
+  protected readonly vistaHistorial = signal<'mes' | 'dia'>(leerTexto('local', CLAVE_VISTA_HISTORIAL) === 'dia' ? 'dia' : 'mes');
+  protected readonly nombresClientes = computed(() => this.clientesStore.lista().map((c) => c.nombre));
+
+  protected verHistorial(vista: 'mes' | 'dia'): void {
+    this.vistaHistorial.set(vista);
+    escribirTexto('local', CLAVE_VISTA_HISTORIAL, vista);
+  }
 
   protected readonly busqueda = signal('');
 
@@ -904,10 +961,6 @@ export class EjecucionPantalla {
 
 const ORDEN_ARCHIVO: Record<string, number> = { auditoria: 0, arca: 1, xubio: 2, otro: 3 };
 
-/** Sin mayúsculas ni tildes: «piccinini» encuentra «PICCININI», «noviembre» a «Noviembre». */
-function normalizarBusqueda(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-}
 
 const DIA_SEMANA = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: '2-digit', month: '2-digit' });
 

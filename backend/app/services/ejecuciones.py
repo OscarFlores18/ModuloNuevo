@@ -132,6 +132,8 @@ class ClienteEnCurso:
     # «Aplicar cambios»: por operación, el Libro IVA corregido, el AUX re-chequeado
     # y los cambios aplicados hasta ahora.
     corregidos: dict = field(default_factory=dict)
+    # Por operación: cuándo se cargaron sus faltantes y cómo («xubio» el bot, «manual»).
+    subidos: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -224,6 +226,7 @@ class Ejecucion:
             "clientes": len(self.clientes),
             "nombres": [c.nombre for c in self.clientes],
             "totales": totales,
+            "operaciones": estado_operaciones(self),
         }
 
     def detalle(self, log_desde: int = 0) -> dict:
@@ -245,6 +248,7 @@ class Ejecucion:
                     "archivos": c.archivos,
                     "xubio_url": c.xubio_url,
                     "corregidos": c.corregidos,
+                    "subidos": c.subidos,
                     "pasos": [p.__dict__ for p in c.pasos],
                 }
                 for c in self.clientes
@@ -274,6 +278,7 @@ class Ejecucion:
                     "archivos": c.archivos,
                     "xubio_url": c.xubio_url,
                     "corregidos": c.corregidos,
+                    "subidos": c.subidos,
                     "pasos": [p.__dict__ for p in c.pasos],
                 }
                 for c in self.clientes
@@ -301,6 +306,7 @@ class Ejecucion:
                     archivos=list(c.get("archivos") or []),
                     xubio_url=c.get("xubio_url"),
                     corregidos=dict(c.get("corregidos") or {}),
+                    subidos=dict(c.get("subidos") or {}),
                 )
                 for c in datos.get("clientes") or []
             ],
@@ -326,6 +332,86 @@ class Ejecucion:
             ej.estado = "error"
             ej.mensaje = ej.mensaje or "Se cortó: el servidor se apagó durante el control."
         return ej
+
+
+# Hallazgos que llegan de a pares de filas (ARCA y Libro IVA) por cada comprobante.
+_DE_PARES = {"tipo_distinto", "cuit_distinto", "numero_distinto", "importe_distinto"}
+
+
+def _cuantos(a: dict) -> int:
+    """Comprobantes a tocar de un hallazgo (igual que `aCorregir` en el front)."""
+    total = int(a.get("total") or 0)
+    if a.get("tipo") in _DE_PARES:
+        return (total + 1) // 2
+    n = a.get("a_corregir")
+    return total if n is None else int(n)
+
+
+def _es_de(a: dict, op: str, otra: str) -> bool:
+    """El hallazgo toca a esa operación. Los pasos que fallaron no la traen: sale de
+    su título («ARCA · Compras: falló»; el de Xubio es de las dos)."""
+    if a.get("operacion"):
+        return a["operacion"] == op
+    paso = str(a.get("titulo") or "").rsplit(":", 1)[0]
+    return op in paso or otra not in paso
+
+
+def estado_operaciones(ej: Ejecucion) -> list[dict]:
+    """Por cliente y operación, en qué quedó el control: lo que el historial por mes
+    necesita para decir si ese mes ya se controló y si se cargaron los faltantes.
+
+    ``termino`` es True solo si la auditoría de esa operación llegó al final.
+    """
+    if not (ej.parametros.get("pasos") or {}).get("auditoria", True):
+        return []  # sin auditoría solo se bajaron archivos: no es un control
+    hechas = {(r.get("cliente"), r.get("operacion")) for r in ej.resumenes}
+    propios = ej.parametros.get("libro_propio") or []
+    filas: list[dict] = []
+    for indice, c in enumerate(ej.clientes):
+        p = parametros_de(ej.parametros, c.nombre)
+        for op, otra in (("Compras", "Ventas"), ("Ventas", "Compras")):
+            if not p.get(op.lower()):
+                continue
+            n = {"faltan": 0, "corregir": 0, "consultar": 0, "graves": 0}
+            for a in ej.advertencias:
+                if a.get("cliente") != c.nombre or a.get("gravedad") == "info" or not _es_de(a, op, otra):
+                    continue
+                tipo = a.get("tipo")
+                if tipo in ("paso_error", "arca_vacio", "xubio_vacio"):
+                    n["graves"] += 1
+                elif tipo == "faltante_en_xubio":
+                    n["faltan"] += _cuantos(a)
+                elif tipo in ("faltante_en_arca", "total_no_cierra"):
+                    n["consultar"] += _cuantos(a)
+                else:
+                    n["corregir"] += _cuantos(a)
+            filas.append({
+                "cliente": c.nombre,
+                "operacion": op,
+                "desde": p["desde"],
+                "hasta": p["hasta"],
+                "termino": (c.nombre, op) in hechas,
+                **n,
+                "libro_propio": c.nombre in propios,
+                "subido": c.subidos.get(op),
+            })
+    return filas
+
+
+def marcar_subido(ej: Ejecucion, indice: int, operacion: str, como: str | None) -> dict:
+    """Anota (o borra, con `como` vacío) que los faltantes de esa operación ya se
+    cargaron. No toca los hallazgos: que estén bien lo dice el próximo control."""
+    if ej.estado not in ESTADOS_FINALES:
+        raise ErrorEjecucion("El control todavía está corriendo.", 409)
+    if not 0 <= indice < len(ej.clientes):
+        raise ErrorEjecucion("Ese cliente no es de esta ejecución.", 404)
+    cli = ej.clientes[indice]
+    if not parametros_de(ej.parametros, cli.nombre).get(operacion.lower()):
+        raise ErrorEjecucion(f"En este control no se hicieron {operacion}.", 422)
+    otras = {k: v for k, v in cli.subidos.items() if k != operacion}
+    cli.subidos = {**otras, operacion: {"fecha": _ahora(), "como": como}} if como else otras
+    _guardar(ej)
+    return ej.resumen()
 
 
 # --- Registro de ejecuciones -------------------------------------------------

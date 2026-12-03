@@ -23,6 +23,7 @@ import { Ayuda } from '../../core/ui/ayuda';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ToastService } from '../../core/ui/toast';
+import { yaControlados } from '../ejecucion/historial-mes';
 import { BorradorControl, BorradorControlService, FotoPeriodo, ModoPeriodo } from './borrador-control.service';
 
 type Operacion = 'ventas' | 'compras' | 'ambas';
@@ -701,6 +702,19 @@ export class NuevoControl {
     return [{ texto, titulo: ops.map(detalle).join('\n'), repetido: ops.some(([, r]) => r.realizados > 0) }];
   }
 
+  /** Los elegidos que ya tienen un control terminado de ese mes: avisa, no frena. */
+  protected readonly yaHechos = computed(() => {
+    this.valor();
+    const pedido = this.elegidos().flatMap((c) => {
+      const { desde, hasta, ventas, compras } = this.efectivo(c.nombre);
+      // Sin operación elegida todavía se avisa de las dos.
+      const ninguna = !ventas && !compras;
+      return desde && hasta ? [{ cliente: c.nombre, desde, hasta, ventas: ventas || ninguna, compras: compras || ninguna }] : [];
+    });
+    return yaControlados(this.ejecucion.historial(), pedido);
+  });
+  protected readonly verTodosHechos = signal(false);
+
   private async cargarControles(clientes: string[], desde: string): Promise<void> {
     const n = ++this.pedidoControles;
     try {
@@ -743,6 +757,7 @@ export class NuevoControl {
     });
 
     void this.clientes.cargar(true);
+    void this.ejecucion.cargarHistorial();
     void this.cargarAjustes();
     this.reaccionarACambios();
 
@@ -932,6 +947,8 @@ export class NuevoControl {
     }
     operaciones.setValue({ ventas: !!r.ventas, compras: !!r.compras });
     clientes.setValue([...r.clientes]);
+    // Tras cargar los faltantes hace falta el Libro IVA nuevo: el de antes daría lo mismo.
+    if (r.trasSubir) this.libros.update((l) => Object.fromEntries(Object.entries(l).filter(([c]) => !r.clientes.includes(c))));
     // De los Libros IVA ya cargados solo sirven los del período que se reintenta.
     this.libros.update((l) =>
       Object.fromEntries(
@@ -942,7 +959,9 @@ export class NuevoControl {
     const cuando = new Date(r.creada);
     const fecha = isNaN(cuando.getTime()) ? '' : ` del ${cuando.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}`;
     this.avisoReintento.set(
-      `Reintento del control${fecha}: se ${n === 1 ? 'cargó el cliente que falló' : `cargaron los ${n} clientes que fallaron`}, con el mismo período y las mismas operaciones. Revisá y ejecutá.`,
+      r.trasSubir
+        ? `Para confirmar lo que cargaste: ${r.clientes.join(', ')}, con el período del control${fecha}; si después no falta nada, queda «Al día».`
+        : `Reintento del control${fecha}: se ${n === 1 ? 'cargó el cliente que falló' : `cargaron los ${n} clientes que fallaron`}, con el mismo período y las mismas operaciones. Revisá y ejecutá.`,
     );
     // Si se recarga la página, el formulario no se vuelve a pisar.
     try {
