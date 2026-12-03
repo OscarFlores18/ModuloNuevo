@@ -1,45 +1,27 @@
-"""Comprobantes desde PDF (digital o escaneado) e imágenes (JPG, PNG, capturas).
+"""Comprobantes desde PDF digitales, para «Subir a Xubio».
 
-Por página o imagen:
+Las fotos, capturas y PDF escaneados no se leen acá (tardan): van por el Conversor de
+facturas. Por página:
 1. El QR de ARCA, si se puede leer (datos exactos).
-2. El texto: el del PDF si es digital; si no, OCR con Tesseract.
+2. El texto del PDF.
 3. Se combinan: lo del QR manda y el texto completa razón social e IVA.
 Las páginas repetidas (ORIGINAL / DUPLICADO / TRIPLICADO) quedan una sola vez.
 """
 
 from __future__ import annotations
 
-import io
-import logging
-
 from .modelo import Comprobante, clave
-from .ocr import OCRNoDisponible, texto_de_imagen
 from .qr_afip import comprobante_del_qr, leer_qrs
 from .texto_factura import combinar, comprobante_del_texto
 
-logger = logging.getLogger(__name__)
-
 MAX_PAGINAS = 40
-# Menos de esto en una página = escaneada (o solo una imagen): va por OCR.
+# Menos de esto en una página = escaneada (o solo una imagen): no se lee.
 MIN_TEXTO_DIGITAL = 40
 
 
-def _de_pagina(imagen, texto: str | None, archivo: str, pagina: int | None, avisos: list[str]) -> list[Comprobante]:
+def _de_pagina(imagen, texto: str, archivo: str, pagina: int) -> list[Comprobante]:
     """Los comprobantes de una página: los del QR completados con el texto."""
-    metodo = "pdf"
-    if texto is None or len(texto.strip()) < MIN_TEXTO_DIGITAL:
-        metodo = "ocr"
-        try:
-            texto = texto_de_imagen(imagen)
-        except OCRNoDisponible as exc:
-            if str(exc) not in avisos:
-                avisos.append(str(exc))
-            texto = ""
-        except Exception as exc:  # Tesseract colgado o imagen rara: se sigue sin texto.
-            logger.warning("OCR falló en %s: %s", archivo, exc)
-            avisos.append(f"No se pudo leer el texto{f' de la página {pagina}' if pagina else ''}.")
-            texto = ""
-    del_texto = comprobante_del_texto(texto, archivo, pagina, metodo)
+    del_texto = comprobante_del_texto(texto, archivo, pagina, "pdf")
     qrs = leer_qrs(imagen)
     if not qrs:
         return [del_texto] if del_texto else []
@@ -70,6 +52,7 @@ def extraer_pdf(nombre: str, contenido: bytes) -> tuple[list[Comprobante], list[
     except Exception as exc:
         raise ValueError(f"«{nombre}» no es un PDF válido o tiene contraseña.") from exc
     comprobantes: list[Comprobante] = []
+    escaneadas: list[int] = []
     try:
         total = len(pdf)
         if total > MAX_PAGINAS:
@@ -80,25 +63,17 @@ def extraer_pdf(nombre: str, contenido: bytes) -> tuple[list[Comprobante], list[
                 textpage = pagina.get_textpage()
                 texto = textpage.get_text_range()
                 textpage.close()
-                digital = len(texto.strip()) >= MIN_TEXTO_DIGITAL
-                # 300 ppp para OCR; para el QR alcanza con menos.
-                imagen = pagina.render(scale=(150 if digital else 300) / 72).to_pil()
-                comprobantes += _de_pagina(imagen, texto if digital else None, nombre, i + 1, avisos)
+                if len(texto.strip()) < MIN_TEXTO_DIGITAL:
+                    escaneadas.append(i + 1)
+                    continue
+                imagen = pagina.render(scale=150 / 72).to_pil()  # para el QR
+                comprobantes += _de_pagina(imagen, texto, nombre, i + 1)
             finally:
                 pagina.close()
     finally:
         pdf.close()
+    if escaneadas and len(escaneadas) == min(total, MAX_PAGINAS):
+        raise ValueError(f"«{nombre}» es un PDF escaneado (una foto, sin texto): leelo en «Conversor de facturas».")
+    if escaneadas:
+        avisos.append(f"Sin leer, por ser escaneadas: página(s) {', '.join(map(str, escaneadas))}. Van por «Conversor de facturas».")
     return _sin_repetidos(comprobantes), avisos
-
-
-def extraer_imagen(nombre: str, contenido: bytes) -> tuple[list[Comprobante], list[str]]:
-    from PIL import Image, ImageOps, UnidentifiedImageError
-
-    try:
-        imagen = Image.open(io.BytesIO(contenido))
-        imagen.load()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError(f"«{nombre}» no es una imagen válida.") from exc
-    imagen = ImageOps.exif_transpose(imagen).convert("RGB")
-    avisos: list[str] = []
-    return _sin_repetidos(_de_pagina(imagen, None, nombre, None, avisos)), avisos

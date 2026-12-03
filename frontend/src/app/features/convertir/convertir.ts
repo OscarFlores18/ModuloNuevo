@@ -92,8 +92,8 @@ interface ArchivoElegido {
     <div class="fx-grilla">
     <section class="mf-panel" aria-labelledby="t-elegir" data-tour="elegir">
       <div class="fx-cab">
-        <h2 id="t-elegir" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">1</span>Elegí los archivos<app-ayuda texto="Los Excel «AUX - Control de facturas…» del control van directo. Las facturas en PDF, fotos, capturas, CSV o planillas propias se leen y las revisás antes de subirlas (de las fotos se lee el QR de ARCA y el texto con OCR)." /></h2>
-        <p class="mf-sub m-0 mt-1">Los Excel del control («AUX - Control de facturas…») o comprobantes sueltos: PDF, fotos (JPG, PNG), capturas, CSV o planillas. Pueden ser de varios clientes.</p>
+        <h2 id="t-elegir" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">1</span>Elegí los archivos<app-ayuda texto="Los Excel «AUX - Control de facturas…» del control van directo. Las facturas en PDF, CSV o planillas propias se leen y las revisás antes de subirlas. Las fotos, capturas y PDF escaneados van por «Conversor de facturas»." /></h2>
+        <p class="mf-sub m-0 mt-1">Los Excel del control («AUX - Control de facturas…») o comprobantes sueltos: PDF, CSV o planillas. Pueden ser de varios clientes.</p>
       </div>
 
       <div class="fx-cuerpo">
@@ -170,7 +170,7 @@ interface ArchivoElegido {
             Elegir archivos
             <input type="file" [accept]="acepta" multiple class="sr-only" (change)="elegir($event)" />
           </label>
-          <span class="mf-zona-nota">Excel del control, PDF, fotos, CSV o planillas</span>
+          <span class="mf-zona-nota">Excel del control, PDF, CSV o planillas (sin fotos ni capturas)</span>
         }
       </div>
 
@@ -359,8 +359,8 @@ export class ConvertirPantalla {
   /** «⬆ Subir a Xubio» desde un control: lo tildado ahí, ya convertido en el paso 2. */
   protected readonly precarga = signal<Precarga | null>(null);
   /** Lo que acepta el paso 1: los AUX del control y comprobantes sueltos. */
-  protected readonly acepta = '.xlsx,.xls,.csv,.pdf,.jpg,.jpeg,.png';
-  /** Comprobantes leídos de PDF, fotos, CSV y planillas, para revisar antes de prepararlos. */
+  protected readonly acepta = '.xlsx,.xls,.csv,.pdf';
+  /** Comprobantes leídos de PDF, CSV y planillas, para revisar antes de prepararlos. */
   protected readonly revision = signal<ComprobanteExtraido[]>([]);
   protected readonly informe = signal<ArchivoLeido[]>([]);
   protected readonly preparando = signal(false);
@@ -531,7 +531,16 @@ export class ConvertirPantalla {
 
   private sumar(archivos: File[]): void {
     const validos = archivos.filter((a) => FORMATOS.test(a.name));
-    if (validos.length < archivos.length) this.error.set('Se aceptan Excel, CSV, PDF y fotos o capturas (JPG, PNG).');
+    const fuera = archivos.filter((a) => !validos.includes(a));
+    const motivo = !fuera.length
+      ? null
+      : fuera.some((a) => IMAGEN.test(a.name))
+        ? 'Acá no se leen fotos ni capturas: usá «Conversor de facturas». Se aceptan Excel, CSV y PDF.'
+        : 'Se aceptan Excel, CSV y PDF.';
+    // Con lo que vino del control a la vista, el cartel lo taparía: va como aviso.
+    if (motivo && this.precarga()) this.toast.aviso('Ese archivo no va acá', motivo);
+    else this.error.set(motivo);
+    if (!validos.length) return; // Lo que ya estaba cargado queda como estaba.
     const ya = new Set(this.elegidos().map((e) => e.archivo.name));
     const nuevos = validos.filter((a) => !ya.has(a.name)).map((archivo) => {
       const m = NOMBRE_AUX.exec(archivo.name);
@@ -640,12 +649,12 @@ export class ConvertirPantalla {
   }
 }
 
-const FORMATOS = /\.(xlsx|xls|csv|pdf|jpe?g|png)$/i;
+const FORMATOS = /\.(xlsx|xls|csv|pdf)$/i;
+const IMAGEN = /\.(jpe?g|png|webp|bmp|tiff?|heic|gif)$/i;
 
 /** Solo para la etiqueta: el servidor detecta la operación por el contenido. */
 export function etiquetaDe(nombre: string): string {
   if (/\.pdf$/i.test(nombre)) return 'PDF';
-  if (/\.(jpe?g|png)$/i.test(nombre)) return 'Imagen';
   if (/\.csv$/i.test(nombre)) return 'CSV';
   const n = nombre.toLowerCase();
   const ventas = /venta|emitid/.test(n);

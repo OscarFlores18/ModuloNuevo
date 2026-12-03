@@ -43,8 +43,8 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'libros',
       titulo: 'Libro IVA del sistema',
-      texto: 'Aparece solo con clientes que no usan Xubio (como MATERIALES SAN FERNANDO). Cargá el Excel del Libro IVA que exporta su sistema.',
-      puntos: ['Del nombre del archivo se toman la operación y el período.', 'El bot baja ARCA y la auditoría lo cruza con este libro en vez de con Xubio.'],
+      texto: 'Aparece solo con clientes que no usan Xubio (como MATERIALES SAN FERNANDO). Cargá o arrastrá el Excel del Libro IVA que exporta su sistema: el de Compras, el de Ventas o los dos juntos.',
+      puntos: ['Si es de Compras o de Ventas se detecta solo, y el período sale del nombre del archivo.', 'El bot baja ARCA y la auditoría lo cruza con este libro en vez de con Xubio.'],
     },
     {
       objetivo: 'periodo',

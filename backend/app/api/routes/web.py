@@ -401,7 +401,7 @@ def extraer_comprobantes(body: ExtraerRequest, clientes: ClientesRepository = De
     archivos: list[tuple[str, bytes]] = []
     for a in body.archivos:
         if Path(a.nombre).suffix.lower() not in extraccion_srv.FORMATOS:
-            raise HTTPException(status_code=422, detail={"mensaje": f"«{a.nombre}»: formato no soportado (Excel, CSV, PDF, JPG o PNG)."})
+            raise HTTPException(status_code=422, detail={"mensaje": f"«{a.nombre}»: {extraccion_srv.NO_SOPORTADO}"})
         try:
             datos = base64.b64decode(a.contenido, validate=True)
         except (binascii.Error, ValueError) as exc:

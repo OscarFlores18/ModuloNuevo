@@ -1,7 +1,7 @@
 import { ComprobanteExtraido, ParteComprobante } from '../../core/models';
 
 /**
- * Reglas de la revisión de comprobantes leídos (PDF, fotos, CSV, planillas).
+ * Reglas de la revisión de comprobantes leídos (PDF, CSV, planillas).
  * Son las mismas que valida el backend (backend/app/extraccion/modelo.py): acá se
  * recalculan al editar, sin ir al servidor.
  */

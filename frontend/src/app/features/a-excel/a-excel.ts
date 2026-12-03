@@ -1,6 +1,7 @@
 import { Component, HostListener, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
-import { RouterLink } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { descargarBlob } from '../../core/descargar';
 import { AlicuotaIva, ItemLeido, LecturaExcel, NivelVerificacion, TributoLeido, Verificacion, mensajeDeError } from '../../core/models';
 import { ApiService, ProductosXubio } from '../../core/services/api.service';
@@ -18,6 +19,7 @@ import {
   aplicarContrapartes, cuitDeOtrasLecturas, recordarContraparte, productoMasParecido, productoRecordado, recordarProducto, recordarProductoDeItem,
   TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, esNotaCredito, tipoXubio,
 } from './logica';
+import { LecturaEnCursoService } from '../../core/services/lectura-en-curso.service';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
 import { HistorialPanel } from './historial-panel';
@@ -849,7 +851,10 @@ export class PasarAExcel implements OnDestroy {
 
   protected readonly lecturas = signal<LecturaExcel[]>([]);
   protected readonly indice = signal(0);
-  protected readonly leyendo = signal(false);
+  private readonly lectura = inject(LecturaEnCursoService);
+  protected readonly leyendo = this.lectura.leyendo;
+  /** Se está mirando otra pantalla: esta queda guardada y sigue leyendo (ver MantenerPantallas). */
+  private fuera = false;
   protected readonly verificando = signal(false);
   protected readonly generando = signal(false);
   protected readonly encima = signal(false);
@@ -1327,11 +1332,16 @@ export class PasarAExcel implements OnDestroy {
   });
 
   constructor() {
-    // Si Clientes está bloqueado, el panel avisa y se elige a mano después.
-    this.api.clientes().then(
-      (cs) => this.empresas.set(cs.map((c) => ({ nombre: c.nombre, cuits: [c.arca.cuit_representado, c.arca.cuit_login].filter(Boolean) }))),
-      () => this.empresas.set([]),
-    );
+    this.cargarEmpresas();
+    inject(Router).events.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (!(e instanceof NavigationEnd)) return;
+      const antes = this.fuera;
+      this.fuera = !e.urlAfterRedirects.startsWith('/pasar-a-excel');
+      if (this.fuera || !antes) return;
+      // Se volvió: pudo cambiar la lista de clientes mientras tanto.
+      this.lectura.resultado.set(null);
+      this.cargarEmpresas();
+    });
     // El Conversor arranca vacío: no se recuperan archivos de otra vez. Lo que
     // guardaban versiones anteriores en el navegador (PDF, fotos y lo leído) se borra.
     void borrarTodo();
@@ -1363,6 +1373,22 @@ export class PasarAExcel implements OnDestroy {
       this.listas();
       void this.alinearTributos();
     });
+  }
+
+  private cargarEmpresas(): void {
+    // Si Clientes está bloqueado, el panel avisa y se elige a mano después.
+    this.api.clientes().then(
+      (cs) => this.empresas.set(cs.map((c) => ({ nombre: c.nombre, cuits: [c.arca.cuit_representado, c.arca.cuit_login].filter(Boolean) }))),
+      () => this.empresas.set([]),
+    );
+  }
+
+  /** Terminó de leer mientras se miraba otra pantalla: se avisa ahí y queda en la pestaña. */
+  private avisarSiEstaFuera(ok: boolean, detalle: string): void {
+    if (!this.fuera) return;
+    this.lectura.resultado.set(ok ? 'listo' : 'error');
+    if (ok) this.toast.ok('Conversor: terminó de leer', detalle);
+    else this.toast.error('Conversor: no se pudo leer', detalle);
   }
 
   private vistaDe(blob: Blob, tipo: 'imagen' | 'pdf'): Vista {
@@ -1661,6 +1687,7 @@ export class PasarAExcel implements OnDestroy {
   /** Ctrl+V con una captura (o una imagen copiada) en cualquier lugar de la pantalla. */
   @HostListener('document:paste', ['$event'])
   protected pegar(e: ClipboardEvent): void {
+    if (this.fuera) return; // Pegado en otra pantalla.
     const destino = e.target as HTMLElement | null;
     // Pegar texto en un campo de la revisión sigue siendo pegar texto.
     if (destino?.closest('input, textarea, [contenteditable]')) return;
@@ -1859,10 +1886,12 @@ export class PasarAExcel implements OnDestroy {
         this.recuadros.update((m) => ({ ...m, [origen]: recuadroInicial(1, 1, zona) }));
       }
       this.indice.set(pos);
+      this.avisarSiEstaFuera(!nueva.error, nueva.error || nombre);
       const h = this.historial.deLectura(nueva);
       if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudo leer el recuadro.'));
+      this.avisarSiEstaFuera(false, this.error() ?? '');
     } finally {
       this.leyendo.set(false);
     }
@@ -1927,12 +1956,18 @@ export class PasarAExcel implements OnDestroy {
       const todas = [...resto, ...nuevas];
       this.lecturas.set([...resto, ...nuevas.map((l) => cuitDeOtrasLecturas(l, todas))]);
       this.indice.set(resto.length);
+      const fallidas = lecturas.filter((l) => l.error);
+      this.avisarSiEstaFuera(
+        fallidas.length < lecturas.length,
+        lecturas.length === 1 ? lecturas[0].error || lecturas[0].archivo : `${lecturas.length - fallidas.length} de ${lecturas.length} archivos leídos.`,
+      );
       for (const l of lecturas) {
         const h = this.historial.deLectura(l);
         if (h) this.toast.aviso(`${h.tipo} ${h.numero} ya está en el historial`, `${this.textoEstados(h.estados)} el ${this.fechaCorta(h.fecha)}: fijate antes de exportarlo de nuevo.`);
       }
     } catch (err) {
       this.error.set(mensajeDeError(err, 'No se pudieron leer los archivos.'));
+      this.avisarSiEstaFuera(false, this.error() ?? '');
     } finally {
       this.leyendo.set(false);
     }
