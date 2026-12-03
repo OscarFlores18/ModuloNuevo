@@ -82,7 +82,9 @@ def _con_gemini(nombre: str, imagen, lectura: Lectura, plazo_s: float | None) ->
             vistos = int(datos.pop("comprobantes_en_la_imagen", None) or 1)
         except (TypeError, ValueError):
             vistos = 1
-        if (n := max(datos.pop("_comprobantes", 1), vistos)) > 1:
+        n = min(50, max(1, datos.pop("_comprobantes", 1), vistos))
+        lectura.comprobantes_en_imagen = n
+        if n > 1:
             lectura.avisos.append(
                 f"La imagen tiene {n} comprobantes: se leyó el primero. Para leer cada uno, "
                 "poné el recuadro azul sobre él y tocá «Leer recuadro»."

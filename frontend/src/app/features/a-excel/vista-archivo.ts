@@ -53,15 +53,22 @@ import { VisorImagen } from './visor-imagen';
         }
         <span class="sep"></span>
         @if (foto()) {
-          <button type="button" class="va-leer" (click)="leerRecuadro()" [disabled]="leyendo() || recortando()"
-            title="Lee solo lo que está dentro del recuadro azul, como un comprobante aparte (un sector de la foto)">
-            {{ leyendo() || recortando() ? 'Leyendo…' : 'Leer recuadro' }}
-          </button>
+          @if (mostrarRecuadro()) {
+            <button type="button" class="va-leer" (click)="leerRecuadro()" [disabled]="leyendo() || recortando()"
+              title="Lee solo lo que está dentro del recuadro azul, como un comprobante aparte (un sector de la foto)">
+              {{ leyendo() || recortando() ? 'Leyendo…' : 'Leer recuadro' }}
+            </button>
+          } @else {
+            <button type="button" class="va-leer" (click)="forzado.set(true)"
+              title="En la foto se vio un solo tique. Si tiene más, mostrá el recuadro azul para leerlos de a uno">
+              Leer por partes
+            </button>
+          }
         }
         <button type="button" (click)="grande.set(!grande())" [attr.aria-pressed]="grande()">{{ grande() ? 'Cerrar' : 'Pantalla completa' }}</button>
       </div>
       @if (tipo() === 'imagen') {
-        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" [sectores]="sectores()" [(recuadro)]="recuadro" (elegir)="elegirSector.emit($event)"
+        <app-visor-imagen class="va-foto" [src]="url()" [alt]="nombre()" [sectores]="sectores()" [(recuadro)]="recuadro" [conRecuadro]="mostrarRecuadro()" (elegir)="elegirSector.emit($event)"
           [leyendo]="leyendo() || recortando()" (leer)="leerRecuadro()" />
       } @else {
         <iframe [src]="pdf()" [title]="nombre()"></iframe>
@@ -78,6 +85,11 @@ export class VistaArchivo {
   readonly sectores = input<SectorVista[]>([]);
   readonly recuadro = model<Zona | null>(null);
   readonly leyendo = input(false);
+  /** Hay más de un tique en la foto: va el recuadro azul. Con uno solo no se muestra (salvo que se pida con «Leer por partes»). */
+  readonly varios = input(true);
+  /** «Leer por partes»: el recuadro a pedido, aunque se haya visto un solo tique. */
+  protected readonly forzado = signal(false);
+  protected readonly mostrarRecuadro = computed(() => this.varios() || this.forzado());
   /** El recorte del recuadro, para leerlo aparte. */
   readonly leer = output<{ recorte: Blob; zona: Zona }>();
   readonly elegirSector = output<string>();
@@ -99,6 +111,7 @@ export class VistaArchivo {
     effect(() => {
       this.url();
       this.zoom.set(100);
+      this.forzado.set(false);
     });
   }
 

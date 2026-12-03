@@ -435,7 +435,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
               @if (v.tipo === 'imagen') {
                 <div class="cf-vista-sola">
                   <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
-                    [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                    [sectores]="sectoresVista()" [varios]="variosEnLaFoto()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
                     [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
                 </div>
               }
@@ -508,7 +508,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
             <div class="cf-grilla" [class.sin-vista]="!vista()">
               @if (vista(); as v) {
                 <app-vista-archivo [url]="v.url" [tipo]="v.tipo" [nombre]="origenActual()"
-                  [sectores]="sectoresVista()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
+                  [sectores]="sectoresVista()" [varios]="variosEnLaFoto()" [recuadro]="recuadroActual()" (recuadroChange)="ponerRecuadro($event)"
                   [leyendo]="leyendo()" (leer)="leerSector($event)" (elegirSector)="irA($event)" />
               }
               <div class="cf-form">
@@ -876,6 +876,17 @@ export class PasarAExcel implements OnDestroy {
   /** La foto de la lectura a la vista (la misma lectura, o la foto de la que salió el sector). */
   protected readonly origenActual = computed(() => this.origenDe(this.actual()?.archivo ?? ''));
   protected readonly recuadroActual = computed(() => this.recuadros()[this.origenActual()] ?? null);
+  /**
+   * Si la foto a la vista tiene más de un tique (lo cuenta Gemini al leerla): solo ahí va
+   * el recuadro azul. También si ya se leyeron sectores o si la foto entera no se pudo
+   * leer (ahí se lee por partes). Con un tique o sin saberlo, no.
+   */
+  protected readonly variosEnLaFoto = computed(() => {
+    const origen = this.origenActual();
+    if ((this.sectores()[origen] ?? []).length) return true;
+    const foto = this.lecturas().find((x) => x.archivo === origen);
+    return !foto || !!foto.error || (foto.comprobantes_en_imagen ?? 1) > 1;
+  });
   /**
    * Las pestañas de arriba: una por archivo. Una foto con tiques leídos con el recuadro
    * es una sola pestaña («5 tiques») y sus tiques van en la franja de la revisión; la

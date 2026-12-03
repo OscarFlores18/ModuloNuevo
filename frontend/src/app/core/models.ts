@@ -494,6 +494,8 @@ export interface LecturaExcel {
   motor?: string;
   /** Cuánto tardó la lectura de la imagen. */
   duracion_ms?: number | null;
+  /** Cuántos comprobantes se ven en la foto (lo cuenta Gemini); null: no se sabe. Con más de uno se muestra el recuadro. */
+  comprobantes_en_imagen?: number | null;
   encabezado: Record<string, string>;
   items: ItemLeido[];
   totales: Record<string, number | null>;

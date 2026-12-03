@@ -96,7 +96,7 @@ function dentro(centro: number, foto: number, marco: number): number {
             <span class="vi-num">{{ s.n }}</span>
           </div>
         }
-        @if (recuadro(); as r) {
+        @if (conRecuadro() && recuadro(); as r) {
           <div class="vi-recuadro" [class.tomado]="!!tomado" [class.arriba]="r.y < 0.06" [class.abajo]="r.y + r.h > 0.92" [style.left.%]="r.x * 100" [style.top.%]="r.y * 100" [style.width.%]="r.w * 100" [style.height.%]="r.h * 100"
             tabindex="0" role="group" aria-label="Recuadro para leer: arrastralo o movelo con las flechas; las esquinas (o Alt y las flechas) lo agrandan"
             (pointerdown)="tomar($event, 'mover')" (pointermove)="arrastrarRecuadro($event)" (pointerup)="largar($event)" (pointercancel)="largar($event)"
@@ -126,7 +126,8 @@ export class VisorImagen {
   readonly sectores = input<SectorVista[]>([]);
   /** El recuadro para leer (null: todavía no se puso; al cargar la foto se pone solo). */
   readonly recuadro = model<Zona | null>(null);
-  /** Clic en un sector: su archivo (la lectura). */
+  /** Si se dibuja el recuadro (solo hace falta con varios tiques en la foto). */
+  readonly conRecuadro = input(true);  /** Clic en un sector: su archivo (la lectura). */
   readonly elegir = output<string>();
   /** Se está leyendo un recuadro (el botón «Leer» del recuadro espera). */
   readonly leyendo = input(false);
