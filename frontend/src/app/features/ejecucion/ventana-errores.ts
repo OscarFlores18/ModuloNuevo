@@ -416,13 +416,44 @@ function leerHechas(ejecucionId?: string): Set<string> {
   }
 }
 
+/** De cuántos controles se recuerdan los tildes (los más viejos se borran). */
+const MAX_CONTROLES_HECHAS = 30;
+const ORDEN_HECHAS = 'cf-hallazgos-hechos-orden';
+
 function guardarHechas(ejecucionId: string | undefined, hechas: ReadonlySet<string>): void {
   if (!ejecucionId) return;
   try {
     localStorage.setItem(PREFIJO_HECHAS + ejecucionId, JSON.stringify([...hechas]));
+    recordarOrdenHechas(ejecucionId);
   } catch {
     // Sin localStorage los tildes duran hasta cerrar la ventana.
   }
+}
+
+/** Anota el control como el último usado y borra los tildes de los más viejos. */
+function recordarOrdenHechas(ejecucionId: string): void {
+  let orden: string[] = [];
+  try {
+    const crudo = JSON.parse(localStorage.getItem(ORDEN_HECHAS) ?? '[]');
+    if (Array.isArray(crudo)) orden = crudo.filter((x): x is string => typeof x === 'string');
+  } catch {
+    /* orden ilegible: se arma de nuevo */
+  }
+  // Los guardados antes de llevar el orden cuentan como los más viejos.
+  const conocidos = new Set(orden);
+  const sueltos: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const clave = localStorage.key(i);
+    if (clave?.startsWith(PREFIJO_HECHAS)) {
+      const id = clave.slice(PREFIJO_HECHAS.length);
+      if (!conocidos.has(id) && id !== ejecucionId) sueltos.push(id);
+    }
+  }
+  orden = [...sueltos, ...orden.filter((id) => id !== ejecucionId), ejecucionId];
+  while (orden.length > MAX_CONTROLES_HECHAS) {
+    localStorage.removeItem(PREFIJO_HECHAS + orden.shift());
+  }
+  localStorage.setItem(ORDEN_HECHAS, JSON.stringify(orden));
 }
 
 /** Clave estable de un comprobante dentro de un control (para el tilde de «hecho»). */

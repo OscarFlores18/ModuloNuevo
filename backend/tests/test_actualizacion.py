@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import threading
 import time
@@ -20,10 +21,14 @@ def _limpio(monkeypatch):
     monkeypatch.setattr(act, "VERSION", "1.4.1")
 
 
-def _release(monkeypatch, ultima: str = "1.5.0", descarga: str | None = URL) -> None:
+CONTENIDO = b"MZ" + b"x" * 5000
+SHA = hashlib.sha256(CONTENIDO).hexdigest()
+
+
+def _release(monkeypatch, ultima: str = "1.5.0", descarga: str | None = URL, sha256: str = SHA) -> None:
     monkeypatch.setattr(act, "_ultimo_release", lambda: {
         "ultima": ultima, "notas": "- Algo nuevo", "publicada": "2026-12-01T10:00:00Z",
-        "pagina": "https://github.com/x", "descarga": descarga, "tamano": 1234,
+        "pagina": "https://github.com/x", "descarga": descarga, "tamano": 1234, "sha256": sha256,
     })
 
 
@@ -71,10 +76,59 @@ def test_no_instala_fuera_de_la_app_ni_con_un_control_corriendo(monkeypatch):
         act.instalar(hay_control_corriendo=True)
 
 
+def _descarga_falsa(monkeypatch, contenido: bytes = CONTENIDO):
+    class _Respuesta(io.BytesIO):
+        headers = {"Content-Length": str(len(contenido))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.close()
+
+    lanzados: list = []
+    monkeypatch.setattr(act, "_pedir", lambda url, tiempo=8: _Respuesta(contenido))
+    monkeypatch.setattr(act.subprocess, "Popen", lambda args, **k: lanzados.append(args))
+    monkeypatch.setattr(act.time, "sleep", lambda s: None)
+    return lanzados
+
+
+def _esperar_fin():
+    limite = time.monotonic() + 5
+    while act.estado()["estado"] == "bajando" and time.monotonic() < limite:
+        threading.Event().wait(0.01)
+
+
+def test_lee_la_huella_que_publica_github():
+    assert act._sha256_de("sha256:" + "AB" * 32) == "ab" * 32
+    assert act._sha256_de(None) == ""
+    assert act._sha256_de("md5:abc") == ""
+    assert act._sha256_de("sha256:corto") == ""
+
+
+def test_sin_huella_no_instala(monkeypatch):
+    _release(monkeypatch, sha256="")
+    monkeypatch.setattr(act, "puede_instalar", lambda: True)
+    with pytest.raises(act.ErrorActualizacion, match="SHA-256"):
+        act.instalar(hay_control_corriendo=False)
+
+
+def test_no_ejecuta_un_instalador_que_no_coincide_con_la_huella(monkeypatch):
+    _release(monkeypatch, sha256="0" * 64)
+    monkeypatch.setattr(act, "puede_instalar", lambda: True)
+    lanzados = _descarga_falsa(monkeypatch)
+    cerrada: list = []
+    act.instalar(hay_control_corriendo=False, salir=lambda: cerrada.append(True))
+    _esperar_fin()
+    assert act.estado()["estado"] == "error"
+    assert "SHA-256" in act.estado()["mensaje"]
+    assert not lanzados and not cerrada
+
+
 def test_baja_ejecuta_el_instalador_en_silencio_y_cierra_la_app(monkeypatch):
     _release(monkeypatch)
     monkeypatch.setattr(act, "puede_instalar", lambda: True)
-    contenido = b"MZ" + b"x" * 5000
+    contenido = CONTENIDO
 
     class _Respuesta(io.BytesIO):
         headers = {"Content-Length": str(len(contenido))}

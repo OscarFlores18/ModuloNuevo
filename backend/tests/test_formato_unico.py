@@ -28,9 +28,9 @@ SOLO_PANTALLA = {"LecturaExcel": {"error"}}
 
 def _campos_ts(nombre: str) -> set[str]:
     texto = MODELS_TS.read_text(encoding="utf-8")
-    m = re.search(rf"export interface {nombre} \{{(.*?)\n\}}", texto, re.S)
+    m = re.search(rf"export interface {nombre} \{{(.*?)\n\}}", texto, re.DOTALL)
     assert m, f"No está la interfaz {nombre} en models.ts"
-    return set(re.findall(r"^\s+([a-z_]+)\??:", m.group(1), re.M))
+    return set(re.findall(r"^\s+([a-z_]+)\??:", m.group(1), re.MULTILINE))
 
 
 @pytest.mark.skipif(not MODELS_TS.exists(), reason="sin el frontend al lado")

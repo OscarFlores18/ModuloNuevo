@@ -25,19 +25,26 @@ import re
 import shutil
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
 import uuid
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
 from ..auditor import procesar_cruce
 from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from ..bots.sesiones import GestorSesiones
+from ..bots.xubio_common import es_url_de_xubio
 from ..core import config
+from ..core.controles import (
+    descartar_si_vacia,
+    nueva_carpeta_control,
+    numero_de_carpeta,
+)
 from ..core.errors import (
     ArchivoEnUso,
     ArchivoNoEncontrado,
@@ -50,15 +57,13 @@ from ..core.errors import (
     LoginError,
     SesionVencida,
 )
-from ..bots.xubio_common import es_url_de_xubio
-from ..core.controles import descartar_si_vacia, nueva_carpeta_control, numero_de_carpeta
-from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
-from ..core.mensajes_bot import mensaje_legible, portal_de_paso
 from ..core.logging import get_logger
+from ..core.mensajes_bot import mensaje_legible, portal_de_paso
+from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
 from ..core.saneo import sanear
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
-from .credenciales import ServicioCredenciales
 from . import libros_propios
+from .credenciales import ServicioCredenciales
 
 # Controles que se recuerdan (en memoria y en DATA_DIR/ejecuciones/<id>.json).
 MAX_HISTORIAL = 100
@@ -287,7 +292,7 @@ class Ejecucion:
         }
 
     @classmethod
-    def desde_guardado(cls, datos: dict) -> "Ejecucion":
+    def desde_guardado(cls, datos: dict) -> Ejecucion:
         ej = cls(
             id=str(datos["id"]),
             usuario=str(datos.get("usuario") or ""),

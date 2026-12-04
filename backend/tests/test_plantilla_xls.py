@@ -4,9 +4,16 @@ from datetime import datetime
 
 import xlrd
 
-from backend.app.extraccion.conversor.exportar import COLUMNAS_COMPRAS, excel_importacion
 from backend.app.extraccion.conversor.datos import Item, Lectura
-from backend.app.extraccion.conversor.plantilla_xls import PLANTILLA_COMPRAS, _leer_ole, rellenar
+from backend.app.extraccion.conversor.exportar import (
+    COLUMNAS_COMPRAS,
+    excel_importacion,
+)
+from backend.app.extraccion.conversor.plantilla_xls import (
+    PLANTILLA_COMPRAS,
+    _leer_ole,
+    rellenar,
+)
 
 
 def test_rellena_la_plantilla_y_conserva_el_resto():

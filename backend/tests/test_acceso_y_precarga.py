@@ -15,7 +15,6 @@ CLAVE_FISCAL = "Clave-Fiscal-Compartida-9"
 @pytest.fixture(autouse=True)
 def _limpio(monkeypatch):
     monkeypatch.delenv("MODULONUEVO_CLIENTES_CLAVE", raising=False)
-    acceso_clientes._fallos.update(cantidad=0, hasta=0.0, bloqueos=0)
 
 
 def _alta(client, headers=None):
@@ -64,30 +63,13 @@ def test_con_contrasena_editar_pide_el_token(entorno):
     assert client.delete("/api/clientes/Acme", headers={"X-Clientes-Token": token}).status_code == 401
 
 
-def test_contrasena_incorrecta_y_bloqueo_por_intentos(entorno):
+def test_contrasena_incorrecta_no_bloquea_por_intentos(entorno):
     client, _ = entorno
     client.post("/api/clientes/acceso", json={"clave": "estudio2026"})
-    for _ in range(acceso_clientes.MAX_FALLOS):
+    for _ in range(20):
         assert client.post("/api/clientes/acceso", json={"clave": "mal"}).status_code == 401
-    # Bloqueado un rato aunque ahora la clave sea la correcta.
-    assert client.post("/api/clientes/acceso", json={"clave": "estudio2026"}).status_code == 429
-
-
-def test_cada_bloqueo_seguido_duplica_la_espera(entorno, monkeypatch):
-    client, _ = entorno
-    client.post("/api/clientes/acceso", json={"clave": "estudio2026"})
-    ahora = [1000.0]
-    monkeypatch.setattr(acceso_clientes.time, "time", lambda: ahora[0])
-    esperas = []
-    for _ in range(3):
-        for _ in range(acceso_clientes.MAX_FALLOS):
-            client.post("/api/clientes/acceso", json={"clave": "mal"})
-        esperas.append(acceso_clientes._fallos["hasta"] - ahora[0])
-        ahora[0] = acceso_clientes._fallos["hasta"] + 1
-    assert esperas == [30, 60, 120]
-    # Entrar bien reinicia la espera.
+    # Equivocarse muchas veces no deja a nadie afuera: la correcta entra igual.
     assert client.post("/api/clientes/acceso", json={"clave": "estudio2026"}).status_code == 200
-    assert acceso_clientes._fallos["bloqueos"] == 0
 
 
 def test_contrasena_corta_no_se_acepta(entorno):

@@ -15,6 +15,7 @@ from backend.app.core.controles import (
 
 from .test_auditor import _crear_arca, _crear_xubio
 
+
 def _realizado(carpeta: Path) -> Path:
     """Simula un control que terminó: la carpeta con un archivo adentro."""
     carpeta.mkdir(parents=True, exist_ok=True)

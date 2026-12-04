@@ -856,7 +856,7 @@ export class PasarAExcel implements OnDestroy {
     const origen = this.origenDe(l.archivo);
     const s = origen !== l.archivo ? (this.sectores()[origen] ?? []).find((x) => x.archivo === l.archivo) : undefined;
     let grupo = this.gruposDeFoto.get(origen);
-    if (s && !grupo) this.gruposDeFoto.set(origen, (grupo = crypto.randomUUID()));
+    if (s && !grupo) this.gruposDeFoto.set(origen, (grupo = idNuevo()));
     const foto = s && grupo ? { datos: { grupo, nombre: origen, n: s.n, zona: s.zona }, archivo: this.originales.get(origen) } : undefined;
     this.historial.registrar(l, estado, { empresa: f?.empresa, operacion: f?.operacion ?? null }, this.originales.get(l.archivo), foto);
   }
@@ -2309,6 +2309,11 @@ function sinAviso(l: LecturaExcel, campo: string): LecturaExcel {
 }
 
 /** El archivo en base64 (sin el prefijo «data:…;base64,»). */
+/** Un id único. `crypto.randomUUID` solo existe en https o localhost: abierta por http desde otra PC, no está. */
+function idNuevo(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function base64De(archivo: Blob): Promise<string> {
   return new Promise((ok, mal) => {
     const lector = new FileReader();

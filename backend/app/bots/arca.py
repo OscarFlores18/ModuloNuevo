@@ -25,8 +25,8 @@ sin cerrar el navegador. Es el mismo enfoque que usa `retenciones-app`.
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Callable
 
 import openpyxl
 from playwright.sync_api import Page, sync_playwright
@@ -34,7 +34,14 @@ from playwright.sync_api import Page, sync_playwright
 from ..core import config
 from ..core.errors import BotError, LoginError, SesionVencida, TimeoutDescarga
 from ..core.models import BotResult
-from .navegador import capturas_permitidas, como_fuente, inyectar, lanzar, nuevo_contexto, oculto
+from .navegador import (
+    capturas_permitidas,
+    como_fuente,
+    inyectar,
+    lanzar,
+    nuevo_contexto,
+    oculto,
+)
 
 # Marcas con las que ARCA contesta cuando la sesión ya no vale.
 MARCAS_SESION_VENCIDA = (
@@ -134,7 +141,7 @@ def limitar_a_hoy(fecha_str: str, hoy: datetime | None = None) -> str:
     """«30/11/2026» -> la fecha de hoy si todavía no llegó; si no, igual."""
     hoy = (hoy or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)
     fecha = datetime.strptime(fecha_str, "%d/%m/%Y")
-    return (hoy if fecha > hoy else fecha).strftime("%d/%m/%Y")
+    return (min(fecha, hoy)).strftime("%d/%m/%Y")
 
 
 def sumar_un_dia(fecha_str):

@@ -31,7 +31,7 @@ import stat
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -50,7 +50,7 @@ def _b64d(texto: str) -> bytes:
 
 
 def _ahora() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ProveedorKms(Protocol):
@@ -271,7 +271,7 @@ class KmsVault:
         info = self._pedir("GET", f"keys/{self._clave}")["data"]
         creada = (info.get("keys") or {}).get(str(info["latest_version"]))
         if isinstance(creada, (int, float)):
-            momento = datetime.fromtimestamp(creada, timezone.utc)
+            momento = datetime.fromtimestamp(creada, UTC)
         elif isinstance(creada, str):
             momento = datetime.fromisoformat(creada.replace("Z", "+00:00"))
         else:

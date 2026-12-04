@@ -34,20 +34,20 @@ from ...auditor.csv_arca import (
     leer_faltantes_de_control,
     libro_sin_arca,
 )
-from ...version import COMPILADO, VERSION, instalacion
 from ...bots.navegador import chrome_disponible
 from ...core import acceso_clientes, config, dialogos, pegado
 from ...core.controles import resumen_controles
 from ...core.storage import ClientesRepository, CredencialesXubioRepository
 from ...core.usuarios import Usuario, usuario_actual, usuario_por_defecto
-from ...extraccion import servicio as extraccion_srv
 from ...extraccion import a_excel
+from ...extraccion import servicio as extraccion_srv
 from ...extraccion.modelo import Comprobante
 from ...services import actualizacion as actualizacion_srv
 from ...services import ejecuciones as ejecuciones_srv
 from ...services import importacion_xubio as importacion_srv
-from ...services import precarga as precarga_srv
 from ...services import libros_propios as libros_propios_srv
+from ...services import precarga as precarga_srv
+from ...version import COMPILADO, VERSION, instalacion
 from ..deps import exigir_acceso_clientes, get_clientes, get_credenciales_xubio
 
 router = APIRouter(tags=["web"])
@@ -470,7 +470,10 @@ def generar_a_excel(body: GenerarAExcelRequest, clientes: ClientesRepository = D
     if body.operacion and body.empresa:
         # Del maestro de Xubio del cliente: el proveedor con su nombre en Xubio (por CUIT)
         # y sus conceptos de percepción (para respetar los personalizados).
-        from ...extraccion.conversor.revision_xubio import catalogo_de, proveedor_de_xubio
+        from ...extraccion.conversor.revision_xubio import (
+            catalogo_de,
+            proveedor_de_xubio,
+        )
         from ...services import productos_xubio as productos_srv
 
         maestro = productos_srv.guardados(body.empresa, clientes)
@@ -600,7 +603,10 @@ def tributos_xubio(body: TributosXubioRequest, clientes: ClientesRepository = De
     """El catálogo de tributos de la empresa (fuente única de lo que se muestra y se
     exporta): `opciones` del desplegable y, para cada descripción leída, su concepto
     literal («» si no se reconoce y hay que elegirlo)."""
-    from ...extraccion.conversor.percepciones import opciones_tributo, resolver_tributo_xubio
+    from ...extraccion.conversor.percepciones import (
+        opciones_tributo,
+        resolver_tributo_xubio,
+    )
     from ...extraccion.conversor.revision_xubio import catalogo_de
     from ...services import productos_xubio as productos_srv
 

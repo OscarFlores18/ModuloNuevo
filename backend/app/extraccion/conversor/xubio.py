@@ -14,7 +14,20 @@ from __future__ import annotations
 
 import re
 
-from ..modelo import EXENTO, IVAS, NETO_TOTAL, NETOS, NO_GRAVADO, OTROS, TOTAL, TOTAL_IVA, Comprobante, Parte, completar, validar
+from ..modelo import (
+    EXENTO,
+    IVAS,
+    NETO_TOTAL,
+    NETOS,
+    NO_GRAVADO,
+    OTROS,
+    TOTAL,
+    TOTAL_IVA,
+    Comprobante,
+    Parte,
+    completar,
+    validar,
+)
 from .datos import Lectura
 from .normalizar import totales_efectivos
 

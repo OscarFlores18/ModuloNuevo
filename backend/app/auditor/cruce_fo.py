@@ -10,7 +10,7 @@ import os
 import re
 import unicodedata
 from collections import Counter
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -22,10 +22,11 @@ from openpyxl.utils.dataframe import dataframe_to_rows
 
 from ..core.archivos_excel import guardar_excel
 from ..core.controles import ordinal, ruta_siguiente_control, sin_prefijo_aux
-from ..core.libro_propio import usa_libro_propio
 from ..core.errors import ArchivoIlegible, ArchivoNoEncontrado
+from ..core.libro_propio import usa_libro_propio
 from . import libro_iva_flexible
 from .resumen_general import agregar_hoja_resumen
+
 
 def formatear_mes_anio(fecha_str):
     partes = fecha_str.split('/')
@@ -1372,7 +1373,7 @@ def procesar_cruce(
         try:
             num = float(v)
             return -num if is_neg else num
-        except:
+        except ValueError:
             return 0.0
 
     # 1. CARGA Y LIMPIEZA DE ARCA
@@ -1557,12 +1558,12 @@ def procesar_cruce(
         # Cuántos comprobantes de ARCA tienen su par en Xubio (los demás son los
         # de la sección «Partidas de ARCA no encontradas…»).
         a_corregir = sum(1 for e in errores_diag if e["gravedad"] in ("grave", "corregir"))
-        total_arca = int(len(df_arca_temp))
+        total_arca = len(df_arca_temp)
         avisar_resumen({
             "operacion": operacion,
             "arca": total_arca,
-            "xubio": int(len(df_xubio)),
-            "coinciden": max(total_arca - int(len(df_faltantes_arca)), 0),
+            "xubio": len(df_xubio),
+            "coinciden": max(total_arca - len(df_faltantes_arca), 0),
             "a_corregir": a_corregir,
         })
 
@@ -2135,10 +2136,10 @@ def procesar_cruce(
                             length = len(f"{cell_val:,.2f}") + 1
                         else:
                             length = len(str_val)
-                        if length > max_length: max_length = length
+                        max_length = max(max_length, length)
                 adjusted_width = max_length + 2
-                if adjusted_width < 10: adjusted_width = 10
-                if adjusted_width > 50: adjusted_width = 50
+                adjusted_width = max(adjusted_width, 10)
+                adjusted_width = min(adjusted_width, 50)
                 ws.column_dimensions[letter].width = adjusted_width
 
     # Después de los anchos: el aviso no tiene que ensanchar la columna de la fecha.

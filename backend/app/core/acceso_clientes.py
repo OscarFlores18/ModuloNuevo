@@ -13,8 +13,6 @@ claves fiscales). «Nuevo control» sigue funcionando sin pedirla.
   reinicios del servidor (se guarda solo su hash en
   ``DATA_DIR/acceso_clientes_sesiones.json``). Deja de valer con «Bloquear» o si
   cambia la contraseña.
-- Tras 5 intentos fallidos se bloquea 30 s; cada bloqueo seguido duplica la
-  espera (30 s, 1 min, 2 min...) hasta 1 h. Entrar bien lo reinicia.
 - Mientras no haya contraseña configurada, la sección queda abierta.
 """
 
@@ -35,12 +33,8 @@ from . import config
 # Sin vencimiento práctico: la contraseña se pide una vez y no se vuelve a pedir.
 DURACION_S = 10 * 365 * 24 * 3600
 MIN_LARGO = 8
-MAX_FALLOS = 5
-ESPERA_FALLOS_S = 30
-ESPERA_MAXIMA_S = 3600
 
 _lock = threading.Lock()
-_fallos = {"cantidad": 0, "hasta": 0.0, "bloqueos": 0}
 
 
 class AccesoDenegado(Exception):
@@ -154,12 +148,6 @@ def entrar(clave: str) -> tuple[str, float, bool]:
     """(token, vence, recien_creada). Crea la contraseña si todavía no hay."""
     clave = clave or ""
     with _lock:
-        ahora = time.time()
-        if _fallos["hasta"] > ahora:
-            espera = int(_fallos["hasta"] - ahora) + 1
-            raise AccesoDenegado(
-                f"Demasiados intentos. Esperá {espera} s y probá de nuevo.", 429
-            )
         if not configurada():
             if len(clave) < MIN_LARGO:
                 raise AccesoDenegado(
@@ -169,15 +157,9 @@ def entrar(clave: str) -> tuple[str, float, bool]:
             token, vence = _nuevo_token()
             return token, vence, True
         if not _verificar(clave):
-            _fallos["cantidad"] += 1
-            if _fallos["cantidad"] >= MAX_FALLOS:
-                _fallos["cantidad"] = 0
-                espera = min(ESPERA_FALLOS_S * 2 ** _fallos.get("bloqueos", 0), ESPERA_MAXIMA_S)
-                _fallos["bloqueos"] = _fallos.get("bloqueos", 0) + 1
-                _fallos["hasta"] = ahora + espera
+            # Sin bloqueo por intentos: la app corre en cada PC y equivocarse no
+            # tiene que dejar a nadie afuera.
             raise AccesoDenegado("Contraseña incorrecta.")
-        _fallos["cantidad"] = 0
-        _fallos["bloqueos"] = 0
         token, vence = _nuevo_token()
         return token, vence, False
 

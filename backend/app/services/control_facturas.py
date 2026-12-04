@@ -16,15 +16,16 @@ con el siguiente, igual que hacía la app de escritorio.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from ..auditor import procesar_cruce
 from ..bots import extraer_arca, extraer_xubio
 from ..bots.sesiones import GestorSesiones
+from ..core.controles import nueva_carpeta_control
 from ..core.errors import BotError, Cancelado, ConfigInvalida, SesionVencida
 from ..core.models import JobError, JobProgress, JobRequest, JobResult
-from ..core.controles import nueva_carpeta_control
 from ..core.paths import carpeta_cliente
 from .credenciales import ProveedorCredenciales
 

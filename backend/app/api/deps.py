@@ -9,7 +9,6 @@ from __future__ import annotations
 from fastapi import Header, HTTPException, Request
 
 from ..core import acceso_clientes
-
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from ..services.jobs import JobManager
 

@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..auditor.csv_arca import PREFIJO_CSV, detectar_faltantes, excel_de, filas_de_tabla, zip_de_operacion
+from ..auditor.csv_arca import (
+    PREFIJO_CSV,
+    detectar_faltantes,
+    excel_de,
+    filas_de_tabla,
+    zip_de_operacion,
+)
 from .documentos import extraer_pdf
 from .modelo import Comprobante, completar, fila_arca, norm, validar
 from .planillas import extraer_planilla

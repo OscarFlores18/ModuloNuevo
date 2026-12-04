@@ -11,8 +11,20 @@ from __future__ import annotations
 import re
 
 from .modelo import (
-    EXENTO, IVAS, NETO_TOTAL, NO_GRAVADO, OTROS, TIPOS, TOTAL,
-    Comprobante, Parte, codigo_tipo, cuit_valido, fecha, importe, norm,
+    EXENTO,
+    IVAS,
+    NETO_TOTAL,
+    NO_GRAVADO,
+    OTROS,
+    TIPOS,
+    TOTAL,
+    Comprobante,
+    Parte,
+    codigo_tipo,
+    cuit_valido,
+    fecha,
+    importe,
+    norm,
 )
 
 # «1.210,00», «1,210.00» o «1210,00» (en ese orden, para no cortar el número).
@@ -81,9 +93,7 @@ def comprobante_del_texto(texto: str, archivo: str, pagina: int | None, metodo: 
     c = Comprobante(archivo=archivo, pagina=pagina, metodo=metodo)
     c.tipo = _tipo(texto)
 
-    if m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s*(?:Comp(?:robante)?\.?\s*)?N(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{1,8})", texto):
-        c.punto_venta, c.numero = int(m.group(1)), int(m.group(2))
-    elif m := _buscar(r"\bN(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{4,5})\s*-\s*(\d{8})\b", texto) or _buscar(r"\b(\d{4,5})\s*-\s*(\d{8})\b", texto):
+    if (m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s*(?:Comp(?:robante)?\.?\s*)?N(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{1,8})", texto)) or (m := _buscar(r"\bN(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{4,5})\s*-\s*(\d{8})\b", texto) or _buscar(r"\b(\d{4,5})\s*-\s*(\d{8})\b", texto)):
         c.punto_venta, c.numero = int(m.group(1)), int(m.group(2))
     else:
         if m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})", texto):
@@ -91,9 +101,7 @@ def comprobante_del_texto(texto: str, archivo: str, pagina: int | None, metodo: 
         if m := _buscar(r"Comp(?:robante)?\.?\s*N(?:ro|°|º)\.?\s*:?\s*(\d{1,8})", texto):
             c.numero = int(m.group(1))
 
-    if m := _buscar(r"Fecha\s+(?:de\s+)?Emisi\S{1,3}n\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto):
-        c.fecha = fecha(m.group(1))
-    elif m := _buscar(r"Fecha\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto) or _buscar(r"\b(\d{2}/\d{2}/\d{4})\b", texto):
+    if (m := _buscar(r"Fecha\s+(?:de\s+)?Emisi\S{1,3}n\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto)) or (m := _buscar(r"Fecha\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto) or _buscar(r"\b(\d{2}/\d{2}/\d{4})\b", texto)):
         c.fecha = fecha(m.group(1))
 
     if m := _buscar(r"C\.?\s?A\.?\s?E\.?\s*(?:N[°º.*o]?)?\s*:?\s*(\d{14})\b", texto):

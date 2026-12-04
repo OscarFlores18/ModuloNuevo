@@ -4,7 +4,13 @@ import json
 
 import pytest
 
-from backend.app.services.maestros_xubio import MaestroXubio, XubioMaestrosService, como_listas, desde_bot, limpiar_cuit
+from backend.app.services.maestros_xubio import (
+    MaestroXubio,
+    XubioMaestrosService,
+    como_listas,
+    desde_bot,
+    limpiar_cuit,
+)
 
 
 class _Clientes:

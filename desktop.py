@@ -195,7 +195,7 @@ def _notificar_windows(titulo: str, texto: str) -> bool:
     aumid = sys.executable if getattr(sys, "frozen", False) else _AUMID_POWERSHELL
     codificado = base64.b64encode(_script_notificacion(titulo, texto, aumid).encode("utf-16-le")).decode("ascii")
     try:
-        subprocess.Popen(  # noqa: S603,S607 - PowerShell del sistema, script propio
+        subprocess.Popen(
             ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", codificado],
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=subprocess.DEVNULL,
@@ -215,7 +215,7 @@ class _ApiVentana:
         archivo = _descargado(ruta)
         if not archivo or os.name != "nt":
             return False
-        os.startfile(archivo)  # noqa: S606 - solo archivos que bajó la app
+        os.startfile(archivo)
         return True
 
     def mostrar_descarga(self, ruta: str = "") -> bool:
@@ -225,7 +225,7 @@ class _ApiVentana:
             return False
         import subprocess
 
-        subprocess.Popen(["explorer", f"/select,{archivo}"])  # noqa: S603,S607
+        subprocess.Popen(["explorer", f"/select,{archivo}"])
         return True
 
     def avisar(self, titulo: str = "", texto: str = "") -> bool:

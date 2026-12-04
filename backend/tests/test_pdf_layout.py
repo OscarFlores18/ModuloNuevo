@@ -9,10 +9,18 @@ import pytest
 
 from backend.app.extraccion.conversor.datos import Lectura
 from backend.app.extraccion.conversor.exportar import en_positivo
-from backend.app.extraccion.conversor.normalizar import _desde_texto, desdoblar_neto, totales_efectivos
+from backend.app.extraccion.conversor.normalizar import (
+    _desde_texto,
+    desdoblar_neto,
+    totales_efectivos,
+)
 from backend.app.extraccion.modelo import importe
 from backend.app.extraccion.texto_factura import _tipo
-from backend.app.extraccion.texto_pdf import datos_del_codigo_de_barras, paginas_del_original, renglones
+from backend.app.extraccion.texto_pdf import (
+    datos_del_codigo_de_barras,
+    paginas_del_original,
+    renglones,
+)
 
 ESTUDIO = "30710809883"
 

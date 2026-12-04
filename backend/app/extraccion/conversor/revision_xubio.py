@@ -15,13 +15,19 @@ import re
 import unicodedata
 
 from .datos import Lectura, Verificacion
+from .exportar import (
+    PUNTO_DE_VENTA_DEFECTO,
+    Extras,
+    _codigo_arca,
+    filas_compras,
+    filas_importacion,
+    letra_del_tipo,
+    partes_numero,
+    tributos_compras,
+    tributos_xubio,
+)
 from .percepciones import catalogo_cliente, es_internos, opciones_tributo
 from .tipos_xubio import DESPACHO, TIPOS_XUBIO, tipo_xubio
-from .exportar import (
-    PUNTO_DE_VENTA_DEFECTO, Extras, _codigo_arca, filas_compras, filas_importacion,
-    letra_del_tipo, partes_numero, tributos_compras, tributos_xubio,
-)
-
 
 
 def _clave(x: str) -> str:

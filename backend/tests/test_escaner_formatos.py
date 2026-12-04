@@ -107,11 +107,14 @@ def _hojas_xls(contenido: bytes) -> dict[str, list[tuple]]:
 
 
 def test_excel_con_el_modelo_de_importacion_de_xubio():
-    import io
 
-    from openpyxl import load_workbook
 
-    from backend.app.extraccion.a_excel import Extras, Lectura, excel_importacion, nombre_excel
+    from backend.app.extraccion.a_excel import (
+        Extras,
+        Lectura,
+        excel_importacion,
+        nombre_excel,
+    )
 
     e, items, t = comprobante_de_texto(XUBIO)
     e["tipo"] = "1 - Factura A"
@@ -125,11 +128,15 @@ def test_excel_con_el_modelo_de_importacion_de_xubio():
 
 
 def test_impuestos_internos_y_percepcion_iibb():
-    import io
 
-    from openpyxl import load_workbook
 
-    from backend.app.extraccion.a_excel import Item, Lectura, _totales, excel_importacion, verificar
+    from backend.app.extraccion.a_excel import (
+        Item,
+        Lectura,
+        _totales,
+        excel_importacion,
+        verificar,
+    )
 
     t = _totales(["Neto gravado: 1.000,00", "IVA 21%: 210,00", "Impuestos internos: 50,00",
                   "Percepción IIBB Bs. As.: 30,00", "Importe Otros Tributos: 80,00", "Total: 1.290,00"])
@@ -157,7 +164,13 @@ def test_producto_es_el_rubro_del_emisor():
 
 
 def test_autocorrige_descripciones_mal_leidas():
-    from backend.app.extraccion.a_excel import Item, corregir_descripcion, corregir_descripciones, verificar, Lectura
+    from backend.app.extraccion.a_excel import (
+        Item,
+        Lectura,
+        corregir_descripcion,
+        corregir_descripciones,
+        verificar,
+    )
 
     assert corregir_descripcion("AGUA NWINERAL SMART VATER 591NL") == "AGUA MINERAL SMART WATER 591ML"
     assert corregir_descripcion("SALHON ROSAI") == "SALMON ROSAI"
@@ -217,11 +230,14 @@ def _factura_referencia():
 
 
 def test_refrigerio_agrupa_la_factura_de_referencia():
-    import io
 
-    from openpyxl import load_workbook
 
-    from backend.app.extraccion.a_excel import COLUMNAS_COMPRAS, Extras, excel_importacion, verificar
+    from backend.app.extraccion.a_excel import (
+        COLUMNAS_COMPRAS,
+        Extras,
+        excel_importacion,
+        verificar,
+    )
 
     l = _factura_referencia()
     assert round(sum(i.importe for i in l.items), 2) == 83974.75

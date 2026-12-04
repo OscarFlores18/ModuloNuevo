@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Callable
+from collections.abc import Callable
 
 from openpyxl.utils import column_index_from_string
 
@@ -554,7 +554,7 @@ class Libro:
             return None
         if tipo == "ref":
             return self._rango(hoja, nodo[1])
-        ev = lambda n: self._evaluar(n, hoja)  # noqa: E731
+        ev = lambda n: self._evaluar(n, hoja)
         if tipo == "neg":
             n = _numero(ev(nodo[1]))
             return n if _es_error(n) else -n

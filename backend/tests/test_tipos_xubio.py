@@ -4,9 +4,18 @@ cambia en el .xls según el tipo."""
 import pytest
 
 from backend.app.extraccion.conversor.datos import AlicuotaIva, Item, Lectura, Tributo
-from backend.app.extraccion.conversor.exportar import _numero_xubio, en_positivo, filas_compras, filas_importacion
+from backend.app.extraccion.conversor.exportar import (
+    _numero_xubio,
+    en_positivo,
+    filas_compras,
+    filas_importacion,
+)
 from backend.app.extraccion.conversor.revision_xubio import revisar
-from backend.app.extraccion.conversor.tipos_xubio import TIPOS_XUBIO, tipo_xubio, tipo_xubio_de
+from backend.app.extraccion.conversor.tipos_xubio import (
+    TIPOS_XUBIO,
+    tipo_xubio,
+    tipo_xubio_de,
+)
 
 
 def test_las_9_opciones():

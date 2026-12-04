@@ -15,7 +15,12 @@ from pydantic import BaseModel, Field
 
 from ...core.storage import ClientesRepository
 from ...imputacion import almacen
-from ...imputacion.clasificador_xubio import Asignacion, LineaCompra, clasificar_lineas, corregir
+from ...imputacion.clasificador_xubio import (
+    Asignacion,
+    LineaCompra,
+    clasificar_lineas,
+    corregir,
+)
 from ...imputacion.xubio_catalog_parser import CatalogoInvalido, parsear_catalogo
 from ..deps import get_clientes
 

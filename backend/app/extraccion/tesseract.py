@@ -222,7 +222,12 @@ def _advertencias(e: dict, items: list, t: dict, iva: list[dict]) -> tuple[dict,
 def json_de_texto(pasadas: list[str], motor: str = MOTOR) -> dict:
     """Una o más lecturas del mismo comprobante → el JSON de gemini.PROMPT. `motor`
     va en validaciones.motor_utilizado (PaddleOCR también pasa por acá)."""
-    from .a_excel import _combinar, cuits_cambiando_0_y_8, hoja_de_texto, parece_comprobante
+    from .a_excel import (
+        _combinar,
+        cuits_cambiando_0_y_8,
+        hoja_de_texto,
+        parece_comprobante,
+    )
     from .modelo import cuit_valido
 
     texto, e, items, t, dudas = _combinar(pasadas)

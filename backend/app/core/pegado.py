@@ -19,7 +19,7 @@ import logging
 import os
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ def pegar_en_gmail() -> bool:
             return
         try:
             esperar_y_pegar()
-        except Exception:  # noqa: BLE001 - un fallo acá no debe tirar el backend
+        except Exception:
             log.exception("Pegado automático en Gmail")
         finally:
             _lock.release()

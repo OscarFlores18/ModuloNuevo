@@ -12,7 +12,7 @@ a `cerrar()` y los navegadores quedan cerrados.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from playwright.sync_api import sync_playwright
 
@@ -100,7 +100,7 @@ class GestorSesiones:
                 pass
             self._pw = None
 
-    def __enter__(self) -> "GestorSesiones":
+    def __enter__(self) -> GestorSesiones:
         return self
 
     def __exit__(self, *exc) -> None:

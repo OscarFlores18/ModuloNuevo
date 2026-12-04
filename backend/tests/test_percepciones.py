@@ -4,10 +4,26 @@ se muestra y se exporta; la exportación escribe el concepto tal cual."""
 import pytest
 
 from backend.app.extraccion.conversor.datos import Item, Lectura, Tributo
-from backend.app.extraccion.conversor.exportar import _hoja_impuestos, filas_compras, tributos_compras, tributos_xubio
-from backend.app.extraccion.conversor.normalizar import _tributo, base_del_renglon, grupo_tributo, normalizar_tributos, tributos_de_texto
+from backend.app.extraccion.conversor.exportar import (
+    _hoja_impuestos,
+    filas_compras,
+    tributos_compras,
+    tributos_xubio,
+)
+from backend.app.extraccion.conversor.normalizar import (
+    _tributo,
+    base_del_renglon,
+    grupo_tributo,
+    normalizar_tributos,
+    tributos_de_texto,
+)
 from backend.app.extraccion.conversor.percepciones import (
-    JURISDICCIONES, catalogo_cliente, opciones_tributo, provincia, resolver_percepcion_iibb, resolver_tributo_xubio,
+    JURISDICCIONES,
+    catalogo_cliente,
+    opciones_tributo,
+    provincia,
+    resolver_percepcion_iibb,
+    resolver_tributo_xubio,
 )
 
 # Lo que trae el Excel de productos de Xubio de una empresa (mezclado con productos).

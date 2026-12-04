@@ -3,20 +3,11 @@ planilla) termina en una `Lectura`; la pantalla y el Excel solo hablan con ella.
 """
 
 from __future__ import annotations
-import difflib
-import io
-import itertools
+
 import logging
-import re
-import time
-from collections import Counter
-from datetime import date, datetime
-from pathlib import Path
 from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
-from ..modelo import TIPOS, cuit_valido, fecha as fecha_iso, importe, nombre_tipo, norm
-from ..texto_factura import _tipo as tipo_del_texto
-from ..texto_factura import cuits as cuits_del_texto
 
 logger = logging.getLogger(__name__)
 
