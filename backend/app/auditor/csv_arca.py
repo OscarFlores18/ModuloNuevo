@@ -346,6 +346,31 @@ def filas_para_mostrar(fuente) -> dict[str, list[dict]]:
     return {op: filas_de_tabla(tabla, op) for op, tabla in detectar_faltantes(fuente)}
 
 
+# «IVA 21%», «IVA 10,5%»… (no «Neto Grav. IVA 21%» ni «Total IVA»).
+_COLUMNA_ALICUOTA = re.compile(r"^iva (\d+(?:[.,]\d+)?)\s*%$")
+
+
+def _desglose_iva(fila: pd.Series) -> list[dict]:
+    """Las alícuotas con importe: [{«alicuota»: «21%», «monto»: 350000.0}, …]."""
+    detalle = []
+    for col in fila.index:
+        m = _COLUMNA_ALICUOTA.match(_norm(col))
+        monto = _numero(fila[col]) if m else None
+        if monto:
+            detalle.append({"alicuota": f"{m.group(1).replace('.', ',')}%", "monto": monto})
+    return detalle
+
+
+def _iva(fila: pd.Series) -> tuple[float, list[dict]]:
+    """El IVA del comprobante (la suma de sus columnas «IVA x%» del Excel de Mis
+    comprobantes) y ese desglose. Sin alícuotas discriminadas (Factura C, exentos),
+    «Total IVA» si lo trae, o 0: nunca vacío."""
+    detalle = _desglose_iva(fila)
+    if detalle:
+        return round(sum(d["monto"] for d in detalle), 2), detalle
+    return _numero(_columna(fila, "Total IVA")) or 0.0, detalle
+
+
 def filas_de_tabla(tabla: pd.DataFrame, op: str) -> list[dict]:
     """Una tabla de faltantes como filas para la pantalla."""
     parte = "Emisor" if op == "Compras" else "Receptor"
@@ -355,12 +380,15 @@ def filas_de_tabla(tabla: pd.DataFrame, op: str) -> list[dict]:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
             fecha = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[0:4]}"
         razon = _columna(fila, f"Denominación {parte}")
+        iva, iva_detalle = _iva(fila)
         filas.append({
             "fecha": fecha,
             "tipo": "" if _vacio(_columna(fila, "Tipo")) else str(_columna(fila, "Tipo")).strip(),
             "comprobante": _comprobante(fila),
             "cuit": _entero(_columna(fila, f"Nro. Doc. {parte}")),
             "razon": "" if _vacio(razon) else str(razon).strip(),
+            "iva": iva,
+            "iva_detalle": iva_detalle,
             "total": _numero(_columna(fila, "Imp. Total", "Importe Total")),
         })
     return filas
@@ -513,7 +541,7 @@ def excel_de(tablas: dict[str, pd.DataFrame]) -> bytes:
 # devuelve un .zip por cliente y período. No se escribe nada en las carpetas.
 
 _NOMBRE_AUX = re.compile(
-    r"^AUX - Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)"
+    r"^(?:AUX - )?Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)"
     r"(?: - \d+\S* control)?\.xlsx?$",
     re.IGNORECASE,
 )

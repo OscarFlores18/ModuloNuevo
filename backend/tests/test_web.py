@@ -85,6 +85,7 @@ class _GestorFalso:
 @pytest.fixture
 def sin_pausa(monkeypatch):
     monkeypatch.setattr(config, "PAUSA_ENTRE_CLIENTES_S", 0)
+    monkeypatch.setattr(config, "ARCA_ESPERA_REINTENTO_S", 0)
     monkeypatch.setattr(ejecuciones_srv, "GestorSesiones", _GestorFalso)
     monkeypatch.setattr(
         ejecuciones_srv, "procesar_cruce", lambda *a, **k: {"ok": True}
@@ -195,7 +196,7 @@ def test_yo_usa_encabezados(entorno):
     datos = respuesta.json()
     assert datos["id"] == "7"
     assert datos["nombre"] == "Ana"
-    assert datos["roles"] == ["empleado"]
+    assert datos["roles"] == ["mira"]
 
 
 def test_arca_y_xubio_corren_en_paralelo(cliente_demo, sin_pausa, tmp_path, monkeypatch):
@@ -380,8 +381,88 @@ def test_auditoria_se_omite_si_fallo_arca_y_reabre_si_falta_el_filtro(cliente_de
     pasos = {p["id"]: p["estado"] for p in detalle["detalle_clientes"][0]["pasos"]}
     assert pasos["arca_ventas"] == "error"
     assert pasos["auditoria_ventas"] == "omitido"
-    # 2 en la pasada normal y 2 en el reintento del final (sigue fallando).
-    assert len(aperturas) == 4
+    # 2 en la pasada normal y 2 en cada una de las 2 vueltas de reintento (sigue fallando).
+    assert len(aperturas) == 6
     assert cruces == []
     errores = [a for a in detalle["advertencias"] if a["tipo"] == "paso_error"]
     assert [e["titulo"] for e in errores] == ["ARCA · Ventas: falló"]
+
+
+def test_auditoria_se_omite_si_xubio_no_bajo_ese_libro(cliente_demo, sin_pausa, tmp_path, monkeypatch):
+    """Xubio baja Ventas pero falla Compras (el bot anota el error y sigue): solo
+    se cruza Ventas; Compras no se audita contra un Libro IVA vacío."""
+    cruces: list[str] = []
+
+    class _XubioSinCompras(_SesionXubioFalsa):
+        def descargar(self, nombre_cliente, fecha_desde, fecha_hasta, ventas, compras, carpeta):
+            archivo = Path(carpeta) / "IVA VENTAS.xlsx"
+            archivo.write_bytes(b"xubio")
+            return BotResult(
+                archivos=[str(archivo)],
+                errores=[{"code": "bot_error", "mensaje": "Timeout", "paso": "xubio", "detalle": {"tipo": "Compras"}}],
+            )
+
+    class _Gestor(_GestorFalso):
+        def xubio(self, usuario, password):
+            return _XubioSinCompras()
+
+    monkeypatch.setattr(ejecuciones_srv, "GestorSesiones", _Gestor)
+    monkeypatch.setattr(ejecuciones_srv, "procesar_cruce", lambda *a, **k: cruces.append(a[1]))
+    pedido = {
+        "clientes": ["Acme"],
+        "desde": "01/03/2025",
+        "hasta": "31/03/2025",
+        "ventas": True,
+        "compras": True,
+        "pasos": {"arca": True, "xubio": True, "auditoria": True},
+        "carpeta": str(tmp_path / "salidas"),
+        "xubio": {"usuario": "operador", "clave": "clave-xubio"},
+    }
+    ejecucion_id = cliente_demo.post("/api/ejecuciones", json=pedido).json()["id"]
+    for _ in range(200):
+        detalle = cliente_demo.get(f"/api/ejecuciones/{ejecucion_id}").json()
+        if detalle["estado"] in {"finalizada", "cancelada", "error"}:
+            break
+        time.sleep(0.02)
+
+    pasos = {p["id"]: p for p in detalle["detalle_clientes"][0]["pasos"]}
+    assert pasos["auditoria_ventas"]["estado"] == "ok"
+    assert pasos["auditoria_compras"]["estado"] == "omitido"
+    assert "Libro IVA Compras" in pasos["auditoria_compras"]["mensaje"]
+    assert "Ventas" in cruces and "Compras" not in cruces
+
+
+def test_credencial_que_no_se_descifra_no_corta_el_control(cliente_demo, sin_pausa, tmp_path, monkeypatch):
+    """Si la clave fiscal de un cliente no se puede leer, fallan sus pasos de ARCA y el
+    control termina igual (antes se cortaba entero y no seguía con los demás)."""
+    from backend.app.core.errors import CredencialInvalida
+    from backend.app.services.credenciales import ServicioCredenciales
+
+    def arca_rota(self, cliente, **_):
+        raise CredencialInvalida("No se pudo descifrar la clave fiscal de ARCA.")
+
+    monkeypatch.setattr(ServicioCredenciales, "arca", arca_rota)
+    r = cliente_demo.post(
+        "/api/ejecuciones",
+        json={
+            "clientes": ["Acme"],
+            "desde": "01/03/2025",
+            "hasta": "31/03/2025",
+            "ventas": True,
+            "compras": False,
+            "pasos": {"arca": True, "xubio": False, "auditoria": False},
+            "carpeta": str(tmp_path / "salidas"),
+            "xubio": {"usuario": "", "clave": ""},
+        },
+    )
+    assert r.status_code == 201, r.text
+    detalle = None
+    for _ in range(200):
+        detalle = cliente_demo.get(f"/api/ejecuciones/{r.json()['id']}").json()
+        if detalle["estado"] in {"finalizada", "cancelada", "error"}:
+            break
+        time.sleep(0.02)
+
+    assert detalle["estado"] == "finalizada", detalle["mensaje"]
+    paso = detalle["detalle_clientes"][0]["pasos"][0]
+    assert paso["id"] == "arca_ventas" and paso["estado"] == "error"

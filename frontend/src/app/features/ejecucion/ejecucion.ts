@@ -1,17 +1,18 @@
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { periodoLegible, periodoLegibleDe, tamanoLegible } from '../../core/fechas';
-import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../../core/models';
-import { descargarBlob } from '../../core/descargar';
-import { reintentoDe } from '../../core/reintento';
+import { Advertencia, ArchivoGenerado, ClienteEjecucion, Corregido, FilaFaltanteExcel, PasoEjecucion, ResumenEjecucion, Subido, estaActiva, mensajeDeError } from '../../core/models';
+import { descargarBlob, guardarEnCarpeta, nombreCarpeta, puedeElegirCarpeta } from '../../core/descargar';
+import { escribirTexto, leerTexto } from '../../core/almacen';
+import { Reintento, reintentoDe } from '../../core/reintento';
 import { ApiService } from '../../core/services/api.service';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
 import { auxDe } from '../../core/services/subida-xubio.service';
 import { Alerta } from '../../core/ui/alerta';
 import { AlertasService } from '../../core/ui/alertas.service';
-import { Ayuda } from '../../core/ui/ayuda';
 import { ToastService } from '../../core/ui/toast';
+import { VistaArchivo, VistaDeArchivo } from '../../core/ui/vista-archivo';
 import {
   ContextoVentana,
   FaltantesDelExcel,
@@ -30,7 +31,8 @@ import {
   registroDeHallazgos,
 } from './ventana-errores';
 import { CorreccionElegida, elegirParaAplicar, estaIncluida, excluidasDe, guardarPrecarga, incluir, paraAplicar } from './seleccion';
-import { GRUPOS, Tarea, guardarHechas, leerHechas, tareasDe } from './tareas';
+import { GRUPOS, Tarea, tareasDe } from './tareas';
+import { HistorialPorMes, normalizarBusqueda } from './historial-por-mes';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { ETIQUETA_ARCHIVO, Etapa, EstadoEtapa, INSIGNIA_CLIENTE, INSIGNIA_EJECUCION, Insignia, TEXTO_ETAPA, avanceDe, etapasDe } from './ejecucion.reglas';
 
@@ -58,6 +60,8 @@ interface ClienteVista {
   pendientes: number;
   carpeta: string;
   archivos: ArchivoGenerado[];
+  /** Los archivos en bloques: Excel, CSV y el resto (cada uno con su título). */
+  gruposArchivos: GrupoArchivos[];
   origen: ClienteEjecucion;
 }
 
@@ -72,6 +76,8 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
     }));
 }
 
+const CLAVE_VISTA_HISTORIAL = 'cf-historial-vista';
+
 /**
  * El monitoreo de un control: estado global, un acordeón por cliente con su
  * línea de tiempo (ARCA -> Xubio -> Auditoría).
@@ -83,7 +89,7 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, Ayuda],
+  imports: [RouterLink, Alerta, VistaArchivo, HistorialPorMes],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -146,7 +152,7 @@ export class EjecucionPantalla {
     const solo = this.filtroCliente();
     return solo ? this.tareas().filter((t) => t.cliente === solo) : this.tareas();
   });
-  protected readonly pendientesVista = computed(() => this.tareasVista().filter((t) => !this.estaHecha(t)).length);
+  protected readonly pendientesVista = computed(() => this.tareasVista().length);
 
   /** Terminado y con algo para hacer o ya corregido: hay pestañas. */
   protected readonly hayTareas = computed(() => !this.activa() && (this.tareas().length > 0 || this.corregidos().length > 0));
@@ -160,7 +166,7 @@ export class EjecucionPantalla {
   }
 
   protected pendientesDe(cliente: string): number {
-    return this.tareas().filter((t) => t.cliente === cliente && !this.estaHecha(t)).length;
+    return this.tareas().filter((t) => t.cliente === cliente).length;
   }
 
   /** El cliente que se está procesando ahora (mientras corre). */
@@ -203,25 +209,39 @@ export class EjecucionPantalla {
   // --- Qué hay que hacer: los hallazgos como tareas para tildar --------------------------
 
   /** Los hallazgos y, si la hoja del Excel tiene faltantes sin hallazgo, uno armado desde la hoja. */
-  protected readonly tareas = computed(() => (this.activa() ? [] : tareasDe([...(this.ej()?.advertencias ?? []), ...this.faltantesSoloEnHoja()])));
-  /** Tildadas por el usuario (se guardan en este navegador, por control). */
-  protected readonly hechas = signal<ReadonlySet<string>>(new Set());
-  protected readonly pendientes = computed(() => this.tareas().filter((t) => !this.estaHecha(t)).length);
+  protected readonly tareas = computed(() =>
+    this.activa() ? [] : tareasDe([...(this.ej()?.advertencias ?? []), ...this.faltantesSoloEnHoja()], this.esPropio),
+  );
+
+  // --- Clientes sin Xubio (MATERIALES SAN FERNANDO) -----------------------------------
+
+  /** Los que se controlaron contra el Libro IVA de su sistema: en pantalla no hay Xubio. */
+  private readonly propios = computed(() => new Set(this.ej()?.parametros?.libro_propio ?? []));
+  protected readonly esPropio = (cliente: string): boolean => this.propios().has(cliente);
+  /** Todo el control es de clientes sin Xubio. */
+  protected readonly todoPropio = computed(() => {
+    const c = this.ej()?.detalle_clientes ?? [];
+    return c.length > 0 && c.every((x) => this.esPropio(x.nombre));
+  });
+  /** Etiqueta del archivo: lo que la auditoría copió como libro es «Libro IVA», no «Xubio». */
+  protected etiquetaDe(cliente: string, tipo: string): string {
+    return tipo === 'xubio' && this.esPropio(cliente) ? 'Libro IVA' : (this.etiquetaArchivo[tipo] ?? tipo);
+  }
+  /** Las tareas no se tildan a mano: desaparecen cuando el control vuelve a correr y ya no aparecen. */
+  protected readonly pendientes = computed(() => this.tareas().length);
   protected readonly gruposTareas = computed(() => {
     const visibles = this.tareasVista();
-    return GRUPOS.map((g) => ({ ...g, tareas: visibles.filter((t) => t.grupo === g.id) })).filter((g) => g.tareas.length);
+    let desde = 0;
+    return GRUPOS.map((g) => ({ ...g, tareas: visibles.filter((t) => t.grupo === g.id) }))
+      .filter((g) => g.tareas.length)
+      .map((g) => {
+        const conNumero = { ...g, desde };  // el número de orden sigue de un grupo al otro
+        desde += g.tareas.length;
+        return conNumero;
+      });
   });
   /** Para el filtro: los clientes que tienen tareas. */
   protected readonly clientesConTareas = computed(() => [...new Set(this.tareas().map((t) => t.cliente))]);
-
-  /**
-   * Hecha a mano (tilde). Las correcciones (letra, tipo, importe, CUIT) no: su checkbox
-   * las elige para «Aplicar cambios» y desaparecen recién cuando el re-chequeo las da por buenas.
-   * Si preferís corregirlas a mano en Xubio, se hacen como cualquier otra tarea.
-   */
-  protected estaHecha(t: Tarea): boolean {
-    return !this.cambiosDe(t.advertencia).length && this.hechas().has(t.clave);
-  }
 
   // --- Aplicar cambios: solo si se pide (elegir con checkbox, corregir con el botón) --
 
@@ -311,16 +331,6 @@ export class EjecucionPantalla {
     alAplicar: () => void this.aplicarCambios(),
   };
 
-  protected alternarHecha(t: Tarea): void {
-    const id = this.ej()?.id;
-    if (!id) return;
-    const nuevas = new Set(this.hechas());
-    if (nuevas.has(t.clave)) nuevas.delete(t.clave);
-    else nuevas.add(t.clave);
-    this.hechas.set(nuevas);
-    guardarHechas(id, nuevas);
-  }
-
   /** El destino del botón de la tarea; el empleado no ve los que arman un control nuevo. */
   protected destinoVisible(t: Tarea): Tarea['destino'] {
     const d = t.destino;
@@ -342,9 +352,56 @@ export class EjecucionPantalla {
     void this.router.navigate(['/control'], { state: { reintento } });
   }
 
+  // --- «Ya los subí»: lo que se cargó, hasta que otro control lo confirme --------------
+
+  protected subidoDe(a: Advertencia): Subido | null {
+    const c = this.ej()?.detalle_clientes.find((x) => x.nombre === a.cliente);
+    return (a.operacion && c?.subidos?.[a.operacion]) || null;
+  }
+
+  protected textoSubido(a: Advertencia, s: Subido): string {
+    return `${this.esPropio(a.cliente) ? 'Cargado en el sistema del cliente' : 'Subido a Xubio'} el ${this.fechaCorta(s.fecha)}`;
+  }
+
+  protected readonly marcando = signal(false);
+
+  protected async marcarSubido(a: Advertencia, si: boolean): Promise<void> {
+    const e = this.ej();
+    const indice = e?.detalle_clientes.findIndex((c) => c.nombre === a.cliente) ?? -1;
+    if (!e || indice < 0 || !a.operacion || this.marcando() || !this.perspectiva.canEdit()) return;
+    this.marcando.set(true);
+    try {
+      await this.store.marcarSubido(e.id, indice, a.operacion, si ? 'manual' : null);
+    } catch (err) {
+      this.toast.error('No se pudo anotar', mensajeDeError(err));
+    } finally {
+      this.marcando.set(false);
+    }
+  }
+
+  /** Nuevo control ya armado con ese cliente, período y operación, para confirmar lo subido. */
+  protected volverAControlar(a: Advertencia): void {
+    const e = this.ej();
+    if (!e || !this.perspectiva.canEdit()) return;
+    // El período que tuvo ese cliente (puede ser propio), no el general del control.
+    const suyo = this.store.historial().find((h) => h.id === e.id)?.operaciones?.find((o) => o.cliente === a.cliente && o.operacion === a.operacion);
+    const reintento: Reintento = {
+      clientes: [a.cliente],
+      desde: suyo?.desde ?? e.parametros.desde,
+      hasta: suyo?.hasta ?? e.parametros.hasta,
+      ventas: a.operacion === 'Ventas',
+      compras: a.operacion === 'Compras',
+      creada: e.creada,
+      trasSubir: true,
+    };
+    void this.router.navigate(['/control'], { state: { reintento } });
+  }
+
   /** Se muestra «Subir a Xubio»: control terminado y está el AUX (deshabilitado si no hay partidas o es Empleado). */
   protected puedeSubir(a: Advertencia): boolean {
     const c = this.clientes().find((x) => x.nombre === a.cliente);
+    // Los que no usan Xubio (MATERIALES SAN FERNANDO) cargan los faltantes en su sistema.
+    if (this.ej()?.parametros?.libro_propio?.includes(a.cliente)) return false;
     return a.tipo === 'faltante_en_xubio' && !!a.operacion && !this.activa() && !!c && !!auxDe(c.origen, a.operacion);
   }
 
@@ -449,7 +506,7 @@ export class EjecucionPantalla {
     const sinArca = new Map<string, FilaFaltanteExcel[]>();
     await Promise.all(
       e.detalle_clientes.map(async (c, indice) => {
-        if (!c.archivos.some((a) => /^AUX - Control de facturas/i.test(a.nombre))) return;
+        if (!c.archivos.some((a) => /^(?:AUX - )?Control de facturas/i.test(a.nombre))) return;
         try {
           const leido = await this.api.faltantes(id, indice);
           for (const op of ['Ventas', 'Compras'] as const) {
@@ -502,7 +559,7 @@ export class EjecucionPantalla {
       this.toast.ok('Borrado', 'El control se sacó del historial.');
       if (mirando) void this.router.navigate(['/ejecuciones'], { replaceUrl: true });
     } catch (e) {
-      void this.alertas.mostrarErrorHumano('No se pudo borrar', '', mensajeDeError(e));
+      this.toast.error('No se pudo borrar', mensajeDeError(e));
     }
   }
 
@@ -545,7 +602,12 @@ export class EjecucionPantalla {
     () => this.ej()?.detalle_clientes.reduce((n, c) => n + c.pasos.filter((p) => p.estado === 'error').length, 0) ?? 0,
   );
 
-  protected readonly progreso = computed(() => avanceDe(this.ej()?.detalle_clientes.flatMap((c) => c.pasos) ?? []));
+  protected readonly progreso = computed(() => avanceDe(this.ej()?.detalle_clientes.flatMap((c) => this.pasosVisibles(c)) ?? []));
+
+  /** Sin Xubio (MATERIALES), copiar el Libro IVA cargado es instantáneo: no cuenta en el avance. */
+  private pasosVisibles(c: ClienteEjecucion): PasoEjecucion[] {
+    return this.esPropio(c.nombre) ? c.pasos.filter((p) => p.id !== 'xubio' && !p.id.startsWith('xubio_')) : c.pasos;
+  }
 
   protected readonly clientes = computed<ClienteVista[]>(() =>
     (this.ej()?.detalle_clientes ?? []).map((c, indice) => {
@@ -554,14 +616,15 @@ export class EjecucionPantalla {
         indice,
         nombre: c.nombre,
         insignia: INSIGNIA_CLIENTE[c.estado],
-        etapas: etapasDe(c.pasos),
-        avance: avanceDe(c.pasos),
+        etapas: etapasDe(c.pasos, this.esPropio(c.nombre)),
+        avance: avanceDe(this.pasosVisibles(c)),
         pasoActual: c.pasos.find((p) => p.estado === 'en_curso')?.etiqueta ?? null,
         conError: c.estado === 'con_errores',
         problemas: problemasDe(c.pasos),
         pendientes: this.pendientesDe(c.nombre),
         carpeta: c.carpeta,
         archivos,
+        gruposArchivos: agruparArchivos(archivos),
         origen: c,
       };
     }),
@@ -582,7 +645,15 @@ export class EjecucionPantalla {
     );
   });
 
-  // --- Historial: por día, con los clientes de cada control ----------------------------
+  // --- Historial: por mes y cliente, o por día con los clientes de cada control ---------
+
+  protected readonly vistaHistorial = signal<'mes' | 'dia'>(leerTexto('local', CLAVE_VISTA_HISTORIAL) === 'dia' ? 'dia' : 'mes');
+  protected readonly nombresClientes = computed(() => this.clientesStore.lista().map((c) => c.nombre));
+
+  protected verHistorial(vista: 'mes' | 'dia'): void {
+    this.vistaHistorial.set(vista);
+    escribirTexto('local', CLAVE_VISTA_HISTORIAL, vista);
+  }
 
   protected readonly busqueda = signal('');
 
@@ -648,6 +719,7 @@ export class EjecucionPantalla {
     const pegarEnGmail = this.enEstaPc() ? () => this.api.pegarMail() : undefined;
     return { emails, periodo: this.ej()?.periodo ?? '', cuenta, pegarEnGmail, descargarExcelFaltantes: (c, op) => this.descargarExcelFaltantes(c, op),
       descargarHallazgos: (c) => this.descargarHallazgos(c),
+      libroPropio: this.esPropio,
     };
   }
 
@@ -683,7 +755,7 @@ export class EjecucionPantalla {
   protected verErrores(): void {
     const a = this.ej()?.advertencias;
     if (a?.length || this.hojas().sinLibro.size || this.hojas().sinArca.size)
-      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
+      void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
   }
 
   protected readonly siguienteCliente = computed(() => {
@@ -724,12 +796,6 @@ export class EjecucionPantalla {
         this.hojas.set({ sinLibro: new Map(), sinArca: new Map() });
         if (id) void this.cargarHojas(id);
       });
-    });
-
-    // Las tildes de cada control se recuperan al abrirlo.
-    effect(() => {
-      const id = this.ej()?.id;
-      untracked(() => this.hechas.set(id ? leerHechas(id) : new Set()));
     });
 
     // Las liquidaciones bancarias (ya están en Xubio en el extracto) arrancan destildadas.
@@ -777,7 +843,7 @@ export class EjecucionPantalla {
     if (this.ej()?.cancelar_pedido) {
       this.toast.aviso('Cancelación pedida', 'El paso en curso termina y después el control se frena.');
     } else {
-      void this.alertas.mostrarErrorHumano('No se pudo cancelar el control', '', this.store.error() ?? '');
+      this.toast.error('No se pudo cancelar el control', this.store.error() ?? '');
     }
   }
 
@@ -795,9 +861,38 @@ export class EjecucionPantalla {
     });
   }
 
+  /** El ojo: el archivo como tabla, sin descargar nada. */
+  protected readonly vistaAbierta = signal(false);
+  protected readonly vistaNombre = signal('');
+  protected readonly vistaDatos = signal<VistaDeArchivo | null>(null);
+  protected readonly vistaCargando = signal(false);
+
+  protected async ver(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
+    const e = this.ej();
+    if (!e) return;
+    this.vistaNombre.set(archivo.nombre);
+    this.vistaDatos.set(null);
+    this.vistaCargando.set(true);
+    this.vistaAbierta.set(true);
+    try {
+      const v = await this.api.vistaArchivo(e.id, c.indice, archivo.nombre);
+      // Si mientras tanto se abrió otro, este ya no va.
+      if (this.vistaNombre() === archivo.nombre) this.vistaDatos.set(v);
+    } catch (err) {
+      this.vistaAbierta.set(false);
+      this.toast.error('No se pudo ver el archivo', mensajeDeError(err, `No se pudo abrir «${archivo.nombre}».`));
+    } finally {
+      this.vistaCargando.set(false);
+    }
+  }
+
+  protected sePuedeVer(nombre: string): boolean {
+    return /\.(xlsx|xlsm|xls|csv|txt)$/i.test(nombre);
+  }
+
   /**
-   * Descarga del navegador, igual que en «Subir a Xubio»: va a Descargas y en la
-   * app de escritorio se ve en el panel de descargas de arriba a la derecha.
+   * Descarga del navegador, igual que en «Subir a Xubio»: en la app de escritorio
+   * pregunta dónde guardarlo; en el navegador va a Descargas.
    */
   protected async descargar(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
     const e = this.ej();
@@ -816,9 +911,10 @@ export class EjecucionPantalla {
   }
 
   /**
-   * Sin .zip. En esta PC (app de escritorio): los archivos van a las carpetas de
-   * siempre, Descargas/Cliente/mmaaaa/Control de facturas/N° control. Con el backend
-   * en un servidor el navegador no puede armar carpetas: cada archivo suelto a Descargas.
+   * Sin .zip y siempre preguntando dónde. En esta PC (app de escritorio): la ventana
+   * de Windows para elegir carpeta; van a <elegida>/mmaaaa/Control de facturas/N° control.
+   * En el navegador: su explorador de carpetas, si lo tiene; si no, sueltos a Descargas.
+   * Cerrar sin elegir no guarda nada.
    */
   protected async descargarTodos(c: ClienteVista): Promise<void> {
     const e = this.ej();
@@ -827,12 +923,25 @@ export class EjecucionPantalla {
     this.errorDescarga.set(null);
     try {
       if (this.enEstaPc()) {
+        // Abre la ventana de Windows para elegir la carpeta; cerrada sin elegir, no se guarda nada.
         const r = await this.api.exportar(e.id, c.indice);
+        if (r.cancelado) return;
         if (r.fallas.length) {
           this.errorDescarga.set(r.fallas.map((f) => `No se pudo guardar «${f.nombre}»: ${f.motivo}`).join(' '));
           this.toast.error(`${r.fallas.length} ${r.fallas.length === 1 ? 'archivo no se pudo guardar' : 'archivos no se pudieron guardar'}`, r.fallas[0].motivo);
         }
         if (r.copiados.length) this.toast.ok('Archivos guardados', r.carpeta);
+        return;
+      }
+      // En el navegador: si deja elegir carpeta, se pide y van a <elegida>/<Cliente>/<mmaaaa>/Control de facturas.
+      if (puedeElegirCarpeta()) {
+        const [, mes, anio] = (e.parametros?.desde ?? '').split('/');
+        const subcarpetas = [nombreCarpeta(c.nombre), ...(mes && anio ? [`${mes}${anio}`] : []), 'Control de facturas'];
+        const carpeta = await guardarEnCarpeta(
+          c.archivos.map((a) => ({ nombre: a.nombre, obtener: () => this.api.archivo(e.id, c.indice, a.nombre) })),
+          subcarpetas,
+        );
+        if (carpeta !== null) this.toast.ok('Archivos guardados', carpeta);
         return;
       }
       for (const [i, archivo] of c.archivos.entries()) {
@@ -852,10 +961,6 @@ export class EjecucionPantalla {
 
 const ORDEN_ARCHIVO: Record<string, number> = { auditoria: 0, arca: 1, xubio: 2, otro: 3 };
 
-/** Sin mayúsculas ni tildes: «piccinini» encuentra «PICCININI», «noviembre» a «Noviembre». */
-function normalizarBusqueda(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-}
 
 const DIA_SEMANA = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: '2-digit', month: '2-digit' });
 
@@ -904,6 +1009,22 @@ function correccionesHechas(c: Corregido | undefined): CorreccionElegida[] {
 }
 
 /** Primero el AUX (el que se abre para revisar) y después lo que bajaron ARCA y Xubio. */
+export interface GrupoArchivos {
+  titulo: string;
+  archivos: ArchivoGenerado[];
+}
+
+/** Excel y CSV por separado: en una lista sola se mezclaban los de ARCA. */
+export function agruparArchivos(archivos: ArchivoGenerado[]): GrupoArchivos[] {
+  const grupos: GrupoArchivos[] = [
+    { titulo: 'Excel', archivos: archivos.filter((a) => /\.(xlsx|xlsm|xls)$/i.test(a.nombre)) },
+    { titulo: 'CSV', archivos: archivos.filter((a) => /\.(csv|txt)$/i.test(a.nombre)) },
+  ];
+  const vistos = new Set(grupos.flatMap((g) => g.archivos));
+  grupos.push({ titulo: 'Otros', archivos: archivos.filter((a) => !vistos.has(a)) });
+  return grupos.filter((g) => g.archivos.length);
+}
+
 function ordenarArchivos(archivos: ArchivoGenerado[]): ArchivoGenerado[] {
   return [...archivos].sort((a, b) => (ORDEN_ARCHIVO[a.tipo] ?? 9) - (ORDEN_ARCHIVO[b.tipo] ?? 9) || a.nombre.localeCompare(b.nombre, 'es'));
 }

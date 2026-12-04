@@ -2,25 +2,25 @@
 
 Abre Xubio en la PC del backend, entra a la empresa del cliente y, en
 Compras/Ventas > Comprobantes > Acciones > Importar > Desde Mis Comprobantes
-(ARCA), carga el .zip con el CSV de esa operación, **aprieta «Importar»** y lee
-lo que contesta Xubio. La confirmación la da la persona antes, en la app.
+(ARCA), carga el .zip con el CSV de esa operación y **frena antes de «Importar»**:
+la ventana queda abierta para que la persona revise y apriete «Importar» ella
+(se cierra cuando la cierra o a los 15 minutos).
 
-- Si Xubio dice que importó, Chrome se cierra solo.
-- Si da error o no se reconoce la respuesta, la ventana queda abierta para que
-  la persona mire (se cierra cuando la cierra ella o a los 15 minutos).
+Con ``MODULONUEVO_XUBIO_IMPORTAR=1`` el bot además aprieta «Importar» y lee lo que
+contesta Xubio (si dice que importó, Chrome se cierra solo).
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import os
 import tempfile
 import threading
 import zipfile
 from pathlib import Path
 
 from ..auditor.csv_arca import PREFIJO_CSV
-from ..bots.navegador import hay_pantalla
 from ..bots.xubio import SesionXubio
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from . import ejecuciones as ejecuciones_srv
@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 ESPERA_RESULTADO_S = 360
 VENTANA_ABIERTA_S = 15 * 60
 _en_curso = threading.Lock()
+
+
+def importa_solo() -> bool:
+    """¿El bot aprieta «Importar»? Apagado por defecto: frena con el archivo cargado."""
+    return os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower() in ("1", "true", "si", "sí", "yes")
 
 
 class ErrorImportacion(Exception):
@@ -72,29 +77,100 @@ def preparar(
     """Corre el bot hasta importar en Xubio. Devuelve el resultado o lanza
     ErrorImportacion. Si no quedó claro que importó, la ventana de Chrome queda
     abierta en otro hilo para que la persona revise."""
+    _validar(cliente, operacion, clientes)
+    nombre_csv, contenido = csv_de_operacion(zip_bytes, operacion)
+    return _correr(cliente, operacion, f"{Path(nombre_csv).stem}.zip", zip_para_xubio(nombre_csv, contenido),
+                   "importar_arca", clientes, credenciales, log)
+
+
+def nombre_original(nombre: str, contenido: bytes) -> str:
+    """El nombre con que se sube lo que exportó ARCA: el mismo que le puso ARCA. Solo
+    los controles viejos lo guardaban renombrado («Mis comprobantes - … .csv»): ahí
+    se recupera el de ARCA, que es el del CSV de adentro con .zip."""
+    nombre = Path(nombre).name
+    if nombre.lower().startswith("comprobantes_consulta_csv_"):
+        return nombre
+    try:
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            adentro = [n for n in z.namelist() if n.lower().endswith(".csv")]
+    except zipfile.BadZipFile as exc:
+        raise ErrorImportacion("El archivo de ARCA no es un .zip válido: volvé a correr el control.") from exc
+    if len(adentro) != 1:
+        raise ErrorImportacion("El .zip de ARCA tiene que traer un solo CSV: volvé a correr el control.")
+    return f"{Path(adentro[0]).stem}.zip"
+
+
+def subir_original(
+    cliente: str,
+    operacion: str,
+    nombre: str,
+    contenido: bytes,
+    clientes: ClientesRepository,
+    credenciales: CredencialesXubioRepository,
+    log=logger.info,
+) -> dict:
+    """El .zip que exportó ARCA en el control, sin abrirlo ni rearmarlo (Xubio no
+    acepta otro), en «Importar desde Mis Comprobantes (ARCA)»."""
+    _validar(cliente, operacion, clientes)
+    return _correr(cliente, operacion, nombre_original(nombre, contenido), contenido,
+                   "importar_arca", clientes, credenciales, log)
+
+
+def subir_excel(
+    cliente: str,
+    operacion: str,
+    nombre: str,
+    xls: bytes,
+    clientes: ClientesRepository,
+    credenciales: CredencialesXubioRepository,
+    log=logger.info,
+) -> dict:
+    """El .xls del Conversor (modelo de Xubio) en Compras o Ventas > Importar >
+    Desde Excel, en la empresa del cliente. Como la carga de ARCA: frena antes de
+    «Importar» salvo con MODULONUEVO_XUBIO_IMPORTAR=1."""
+    _validar(cliente, operacion, clientes)
+    if not xls.startswith(bytes.fromhex("D0CF11E0")):
+        raise ErrorImportacion("Xubio pide el Excel en formato 2003 (.xls): generalo de nuevo desde el Conversor.")
+    nombre = Path(nombre).name or f"{operacion}.xls"
+    if not nombre.lower().endswith(".xls"):
+        nombre = f"{Path(nombre).stem}.xls"
+    return _correr(cliente, operacion, nombre, xls, "importar_excel", clientes, credenciales, log)
+
+
+def _validar(cliente: str, operacion: str, clientes: ClientesRepository) -> None:
     if operacion not in ("Ventas", "Compras"):
         raise ErrorImportacion("Operación inválida: Ventas o Compras.")
-    if not hay_pantalla():
-        # En la página (Render) Chrome corre en el servidor: nadie vería la ventana
-        # para apretar «Importar», y abrirla visible falla sin pantalla.
-        raise ErrorImportacion(
-            "En la página web Xubio no se puede abrir en tu pantalla: tocá «Descargar "
-            "archivo» e importalo a mano en Xubio (Importar > Desde Mis Comprobantes).",
-            409,
-        )
     if cliente not in clientes.listar_publico():
         raise ErrorImportacion(f"«{cliente}» no está en Clientes.", 404)
     if ejecuciones_srv.activa() is not None:
         raise ErrorImportacion("Hay un control en curso: esperá a que termine para usar Xubio.", 409)
-    nombre_csv, contenido = csv_de_operacion(zip_bytes, operacion)
+
+
+def _correr(
+    cliente: str,
+    operacion: str,
+    nombre_archivo: str,
+    contenido: bytes,
+    accion: str,
+    clientes: ClientesRepository,
+    credenciales: CredencialesXubioRepository,
+    log,
+) -> dict:
     cred = ServicioCredenciales(clientes, credenciales).xubio()
 
-    if not _en_curso.acquire(blocking=False):
+    # Se suelta el mismo objeto que se tomó (aunque después se reemplace el global).
+    bloqueo = _en_curso
+    if not bloqueo.acquire(blocking=False):
         raise ErrorImportacion("Ya hay una carga en Xubio abierta: cerrá esa ventana de Chrome primero.", 409)
 
-    carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
-    ruta_zip = carpeta / f"{Path(nombre_csv).stem}.zip"
-    ruta_zip.write_bytes(zip_para_xubio(nombre_csv, contenido))
+    try:
+        carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
+        ruta_zip = carpeta / nombre_archivo
+        ruta_zip.write_bytes(contenido)
+    except OSError as exc:
+        # Sin esto el bloqueo quedaba tomado y ninguna carga más andaba hasta reiniciar.
+        bloqueo.release()
+        raise ErrorImportacion(f"No se pudo preparar el archivo para Xubio: {exc}", 500) from exc
 
     listo = threading.Event()
     salida: dict = {}
@@ -104,15 +180,29 @@ def preparar(
         registro.append(m)
         log(m)
 
+    importar = importa_solo()
+
     def trabajar() -> None:
         try:
-            # A la vista: la persona ve lo que hace el bot.
-            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True) as sesion:
+            # La ventana se abre solo si la persona tiene que apretar «Importar»;
+            # si el bot importa solo, corre oculto como los controles.
+            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=None if importar else True) as sesion:
                 sesion.cambiar_empresa(cliente)
-                salida.update(sesion.importar_arca(operacion, str(ruta_zip)))
+                if importar:
+                    salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))
+                else:
+                    # Freno: el archivo queda cargado y «Importar» lo aprieta la persona.
+                    preparar_accion = {"importar_arca": "preparar_importacion_arca", "importar_excel": "preparar_importacion_excel"}[accion]
+                    salida.update(getattr(sesion, preparar_accion)(operacion, str(ruta_zip)))
+                    salida.update(importado=None, frenado=True, mensaje=(
+                        "Archivo cargado en Xubio. Revisalo en la ventana de Chrome y apretá «Importar»."
+                        if salida.get("boton_importar_habilitado")
+                        else "Xubio no habilitó «Importar» con este archivo: revisalo en la ventana de Chrome."
+                    ))
+                    anotar(f"      [INFO]: {salida['mensaje']}")
                 listo.set()
                 if salida.get("importado") is not True:
-                    # Error o respuesta dudosa: la ventana queda para que la persona mire.
+                    # Freno, error o respuesta dudosa: la ventana queda para que la persona mire.
                     try:
                         sesion._page.wait_for_event("close", timeout=VENTANA_ABIERTA_S * 1000)
                     except Exception:
@@ -126,9 +216,13 @@ def preparar(
                 carpeta.rmdir()
             except OSError:
                 pass
-            _en_curso.release()
+            bloqueo.release()
 
-    threading.Thread(target=trabajar, name="xubio-importar", daemon=True).start()
+    try:
+        threading.Thread(target=trabajar, name="xubio-importar", daemon=True).start()
+    except RuntimeError:
+        bloqueo.release()
+        raise
     if not listo.wait(ESPERA_RESULTADO_S):
         raise ErrorImportacion("Xubio tardó demasiado en importar: revisá en Xubio si se importó antes de volver a subirlo.", 504)
     if "error" in salida:
@@ -141,6 +235,8 @@ def preparar(
         "boton_importar_habilitado": bool(salida.get("boton_importar_habilitado")),
         # True: Xubio dijo que importó · False: no importó · None: no se sabe (mirar en Xubio).
         "importado": salida.get("importado"),
+        # True: el bot cargó el archivo y frenó antes de «Importar».
+        "frenado": bool(salida.get("frenado")),
         "mensaje": salida.get("mensaje") or "",
         "log": registro[-8:],
     }

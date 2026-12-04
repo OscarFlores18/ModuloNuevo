@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Literal
@@ -83,7 +83,7 @@ class JobLog:
         if not texto:
             return
         entrada = JobLogEntry(
-            ts=datetime.now(timezone.utc), level=level, message=texto
+            ts=datetime.now(UTC), level=level, message=texto
         )
         with self._lock:
             self.job.logs.append(entrada)

@@ -33,7 +33,8 @@ def entorno(tmp_path, monkeypatch):
         handler.close()
 
     app = create_app()
-    with TestClient(app) as client:
+    # En Windows el backend solo atiende pedidos a 127.0.0.1/localhost (SOLO_LOCAL).
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, app
 
     # Los controles corren en su propio hilo y se guardan al terminar. Si el test
@@ -61,3 +62,31 @@ def cliente_demo(entorno):
     )
     assert respuesta.status_code == 201, respuesta.text
     return client
+
+
+@pytest.fixture(autouse=True)
+def _gemini_con_tres_modelos(monkeypatch):
+    """Los tests de Gemini cuentan con tres modelos (el principal y dos de respaldo) y
+    sin memoria de cupos agotados ni de saturados entre un test y otro."""
+    from backend.app.extraccion import gemini
+
+    monkeypatch.setattr(gemini, "RESPALDOS", ("gemini-3.5-flash", "gemini-3.1-flash-lite"))
+    monkeypatch.setattr(gemini, "RAPIDO", "gemini-3.1-flash-lite")
+    monkeypatch.setattr(gemini, "_sin_cupo_hasta", {})
+    monkeypatch.setattr(gemini, "_saturado_hasta", {})
+    monkeypatch.setattr(gemini, "_ultimo_que_contesto", None)
+
+
+@pytest.fixture(autouse=True)
+def _gemini_sin_memoria_de_opciones(monkeypatch):
+    from backend.app.extraccion import gemini
+
+    monkeypatch.setattr(gemini, "_sin_presupuesto_cero", set())
+
+
+@pytest.fixture(autouse=True)
+def _reintentos_sin_espera(monkeypatch):
+    """El reintento del control espera unos segundos entre vueltas: en los tests, no."""
+    from backend.app.core import config
+
+    monkeypatch.setattr(config, "REINTENTO_ESPERA_S", 0)

@@ -10,7 +10,7 @@ import os
 import re
 import unicodedata
 from collections import Counter
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -21,8 +21,12 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.dataframe import dataframe_to_rows
 
 from ..core.archivos_excel import guardar_excel
-from ..core.controles import ordinal, ruta_siguiente_control
+from ..core.controles import ordinal, ruta_siguiente_control, sin_prefijo_aux
 from ..core.errors import ArchivoIlegible, ArchivoNoEncontrado
+from ..core.libro_propio import usa_libro_propio
+from . import libro_iva_flexible
+from .resumen_general import agregar_hoja_resumen
+
 
 def formatear_mes_anio(fecha_str):
     partes = fecha_str.split('/')
@@ -178,12 +182,22 @@ def _numero(valor) -> float | None:
 TOLERANCIA_IMPORTE = 1.0
 
 
+def _total_cero(valor) -> bool:
+    """El total es 0 (o redondea a 0). Vacío o ilegible no cuenta como 0."""
+    numero = _numero(valor)
+    return numero is not None and abs(numero) <= 0.02
+
+
 def _clase_comprobante(tipo) -> str:
     """«FC», «NC» o «ND» según el tipo (para no confundir factura con nota)."""
-    t = str(tipo or "").lower()
-    if "crédito" in t or "credito" in t:
+    t = str(tipo or "").strip().lower()
+    # «201 - Factura de Crédito electrónica MiPyMEs (FCE) A» es una factura.
+    if "factura" in t and "nota" not in t:
+        return "FC"
+    # «NC» y «ND» sueltos: así los escribe el Libro IVA propio (MATERIALES).
+    if t == "nc" or "crédito" in t or "credito" in t:
         return "NC"
-    if "débito" in t or "debito" in t:
+    if t == "nd" or "débito" in t or "debito" in t:
         return "ND"
     return "FC"
 
@@ -281,6 +295,56 @@ def columnas_libro_iva(df: pd.DataFrame, nombre_archivo: str = "") -> pd.DataFra
         {c: (df[origen[c]] if c in origen else pd.Series(np.nan, index=df.index)) for c in COLUMNAS_LIBRO_IVA},
         index=df.index,
     )
+
+
+# --- Libro IVA propio (MATERIALES SAN FERNANDO): no usa Xubio ------------------
+# Como el programa original («Control de Materiales», caso «es_san_fernando»): el
+# Libro IVA viene del sistema del cliente y se carga a mano. Se lee con
+# libro_iva_flexible (títulos con otras palabras, columnas sin título, el IVA de
+# cada alícuota por su cociente con el neto…) y sus columnas quedan en la hoja
+# «Libro Iva» con estos nombres, en este orden.
+COLUMNAS_LIBRO_PROPIO: list[str] = list(libro_iva_flexible.COLUMNAS.values())
+IMPORTES_LIBRO_PROPIO = [libro_iva_flexible.COLUMNAS[c] for c in libro_iva_flexible.IMPORTES]
+# Tipo del sistema del cliente -> como lo escribe el programa original.
+TIPOS_LIBRO_PROPIO = {'FC': 'Factura', 'NC': 'Nota Crédito', 'ND': 'Nota Débito'}
+# IVA del Libro propio -> alícuota (para sacar el neto de cada una).
+ALICUOTAS_LIBRO_PROPIO = {
+    'IVA 21%': 0.21, 'IVA 10.5%': 0.105, 'IVA 27%': 0.27, 'IVA 2.5%': 0.025, 'IVA 5.25%': 0.0525,
+}
+
+
+
+
+# Para el Libro IVA propio los textos no hablan de Xubio (el orden importa).
+_SIN_XUBIO = [
+    ("Subir desde Faltantes a Xubio", "Cargar en el Libro IVA"),
+    ("subilos a Xubio desde «Faltantes a Xubio»", "cargalos en el Libro IVA"),
+    ("No está subido a Xubio", "No está en el Libro IVA"),
+    ("La empresa en Xubio tiene que llamarse igual que el cliente.", "Revisá el archivo que se cargó."),
+    ("Revisar empresa en Xubio", "Revisar el Libro IVA"),
+    ("Faltante en XUBIO", "Faltante en el Libro IVA"),
+    ("la carga en Xubio", "el Libro IVA"),
+    ("el Libro IVA de Xubio", "el Libro IVA"),
+    ("ARCA / Xubio", "ARCA / Libro IVA"),
+    ("en Xubio", "en el Libro IVA"),
+    ("a Xubio", "al Libro IVA"),
+    ("de Xubio", "del Libro IVA"),
+    ("y Xubio", "y el Libro IVA"),
+    ("Xubio", "el Libro IVA"),
+]
+
+
+def sin_xubio(valor):
+    """Cambia «Xubio» por «el Libro IVA» en textos, listas y dicts (no en las claves)."""
+    if isinstance(valor, str):
+        for viejo, nuevo in _SIN_XUBIO:
+            valor = valor.replace(viejo, nuevo)
+        return re.sub(r"\b(el|al|del) el Libro IVA", r"\1 Libro IVA", valor).replace("«el Libro IVA", "«Libro IVA")
+    if isinstance(valor, list):
+        return [sin_xubio(v) for v in valor]
+    if isinstance(valor, dict):
+        return {k: (v if k in ("tipo", "origen", "gravedad", "columna", "motivo") else sin_xubio(v)) for k, v in valor.items()}
+    return valor
 
 
 def _cuits_distintos_ventas(df_arca, df_xubio, columnas_arca, columnas_xubio, col_cuit_arca) -> list[dict]:
@@ -417,6 +481,11 @@ def _totales_que_no_cierran(operacion, df_arca, df_xubio, columnas_arca, col_cui
         valores = [_numero(fa.get(c)) or 0.0 for c in partes]
         if total is None or not any(valores):
             continue
+        # En las B y C ARCA no discrimina el neto ni el IVA: con una percepción en
+        # «Otros Tributos» tampoco suman, y es normal.
+        sin_tributos = [v for c, v in zip(partes, valores) if str(c).strip().lower() != "otros tributos"]
+        if str(fa["Clave_Py"])[:1] in ("B", "C") and not any(sin_tributos):
+            continue
         suma = round(sum(valores), 2)
         diferencia = round(total - suma, 2)
         if abs(diferencia) <= TOLERANCIA_IMPORTE:
@@ -455,6 +524,45 @@ def _totales_que_no_cierran(operacion, df_arca, df_xubio, columnas_arca, col_cui
         ]
         salida.append({"origen": "arca", "fila": fila})
     return salida, bien_en_xubio
+
+
+# Días entre la fecha de ARCA y la del Libro IVA para creer que es la misma factura.
+DIAS_NUMERO_DISTINTO = 5
+
+
+def _fecha(valor):
+    return pd.to_datetime(str(valor or "").strip(), format="%d/%m/%Y", errors="coerce")
+
+
+def _numeros_distintos(falta_x: list[dict], falta_a: list[dict]) -> list[tuple[dict, dict]]:
+    """Pares (ARCA, libro) que parecen la misma factura cargada con otro punto de
+    venta o número: mismo CUIT, letra, clase e importe, y mismo número o fecha cercana.
+
+    Solo si de cada lado hay uno solo con ese importe: con dos iguales (una cuota
+    mensual, dos peajes) no se puede saber cuál es cuál."""
+    def agrupar(filas, col_cuit, col_total):
+        grupos: dict[tuple, list[dict]] = {}
+        for f in filas:
+            total, cuit = _numero(_valor(f, col_total)), _solo_digitos(_valor(f, col_cuit))
+            if not cuit or total is None or _total_cero(total):
+                continue
+            comp = str(_valor(f, "Comprobante") or "")
+            clave = (cuit, comp[:1], _clase_comprobante(_valor(f, "Tipo")), round(abs(total), 2))
+            grupos.setdefault(clave, []).append(f)
+        return grupos
+
+    del_libro = agrupar(falta_a, "CUIT", "Total")
+    pares = []
+    for clave, filas_a in agrupar(falta_x, "Nro. Doc.", "Imp. Total").items():
+        filas_x = del_libro.get(clave, [])
+        if len(filas_a) != 1 or len(filas_x) != 1:
+            continue
+        fa, fx = filas_a[0], filas_x[0]
+        mismo_numero = str(_valor(fa, "Comprobante"))[-8:] == str(_valor(fx, "Comprobante"))[-8:]
+        dias = abs((_fecha(_valor(fa, "Fecha")) - _fecha(_valor(fx, "Fecha"))).days)
+        if mismo_numero or dias <= DIAS_NUMERO_DISTINTO:  # sin fecha: NaN, no entra
+            pares.append((fa, fx))
+    return pares
 
 
 def _clave_cuit(cuit, comprobante) -> tuple[str, str]:
@@ -505,6 +613,7 @@ def diagnosticar(
     col_prov_arca,
     col_fecha_arca,
     col_total_arca,
+    fecha_desde: str | None = None,
 ) -> list[dict]:
     """Los errores que encontró la auditoría, cada uno con cómo solucionarlo.
 
@@ -699,6 +808,24 @@ def diagnosticar(
             a_corregir=len(cuit_distinto) // 2,
         ))
 
+    # La misma factura cargada con otro punto de venta o número: no son dos
+    # faltantes. Si se cargara la «que falta», quedaría dos veces en el libro.
+    if operacion == "Compras":
+        pares_numero = _numeros_distintos(falta_x, falta_a)
+        if pares_numero:
+            usados = {id(f) for par in pares_numero for f in par}
+            falta_x = [f for f in falta_x if id(f) not in usados]
+            falta_a = [f for f in falta_a if id(f) not in usados]
+            errores.append(error(
+                "numero_distinto", "corregir",
+                "Número distinto entre ARCA y Xubio",
+                "Mismo CUIT e importe, con otro punto de venta o número: parece la misma factura mal numerada. "
+                "Revisala con el comprobante y corregí el número; si cargás la de ARCA aparte, queda duplicada.",
+                ["Corregir en Xubio"],
+                [f for par in pares_numero for f in par],
+                a_corregir=len(pares_numero),
+            ))
+
     # Mismo comprobante en los dos lados pero con otro total: el importe quedó mal
     # cargado en Xubio (o falta una percepción, un impuesto interno...).
     importe_distinto = _importes_distintos(
@@ -729,6 +856,12 @@ def diagnosticar(
             f"el exento y los otros tributos no suman el Imp. Total. Suele ser un impuesto que ARCA no "
             f"discrimina (por ejemplo, en combustibles). El control se hizo con el Imp. Total."
         )
+        de_mas = sum(1 for f in no_cierran if (_valor(f, "Diferencia") or 0) < 0)
+        if de_mas:
+            detalle += (
+                f" En {de_mas} las columnas suman más que el total (un subsidio, una bonificación o un saldo a favor "
+                "que ARCA no informa): mirá el IVA en la factura antes de cargarlo, puede no ser el de ARCA."
+            )
         detalle += " Consultá al cliente qué es la diferencia y revisá que en Xubio esté cargada (no gravado o impuestos internos)."
         if bien_en_xubio:
             detalle += (
@@ -745,6 +878,11 @@ def diagnosticar(
             hoja="Mis Comprobantes",
             a_corregir=n,
         ))
+
+    # Comprobantes con total 0 (anulados, en cero): no mueven plata, así que no son
+    # hallazgo aunque falten de un lado. En el Excel quedan «Ok».
+    falta_x = [f for f in falta_x if not _total_cero(_valor(f, "Imp. Total"))]
+    falta_a = [f for f in falta_a if not _total_cero(_valor(f, "Total"))]
 
     # Proveedores del exterior (CUIT genérico 50-/51-/55-): no están en ARCA.
     exterior = [f for f in falta_a if _solo_digitos(_valor(f, "CUIT"))[:2] in ("50", "51", "55")]
@@ -790,6 +928,13 @@ def diagnosticar(
                 "1 a revisar: está en Xubio y ARCA no lo informa en este período."
                 if len(falta_a) == 1
                 else f"{len(falta_a)} a revisar: están en Xubio y ARCA no los informa en este período."
+            )
+        desde = _fecha(fecha_desde)
+        anteriores = sum(1 for f in falta_a if _fecha(_valor(f, "Fecha")) < desde)  # sin fecha: False
+        if anteriores:
+            partes.append(
+                f"{anteriores} {'tiene' if anteriores == 1 else 'tienen'} fecha anterior al {fecha_desde}, desde "
+                "donde se consultó ARCA: hay que buscarlos en el mes que corresponde."
             )
         if tiques:
             partes.append(
@@ -844,6 +989,7 @@ ERRORES_EN_NEGRITA = {
     "letra_distinta": "Letra distinta",
     "tipo_distinto": "Tipo distinto",
     "cuit_distinto": "CUIT distinto",
+    "numero_distinto": "Número distinto",
     "importe_distinto": "Importe distinto",
     "total_no_cierra": "Columnas no suman el total",
     "faltante_en_xubio": "No está subido a Xubio",
@@ -936,9 +1082,24 @@ def marcar_errores(wb, errores: list[dict], operacion: str) -> None:
                 for tipo_error, (_, xubio) in claves.items():
                     if clave in xubio:
                         resaltar(ws, fila, hasta)
-                        if c_est and tipo_error in ("letra_distinta", "tipo_distinto", "duplicado", "cuit_distinto", "importe_distinto"):
+                        if c_est and tipo_error in ("letra_distinta", "tipo_distinto", "duplicado", "cuit_distinto", "numero_distinto", "importe_distinto"):
                             ws.cell(fila, c_est).value = ERRORES_EN_NEGRITA[tipo_error]
                         break
+
+
+def formula_estado(fila: int, v_iva: str, v_tot: str, d_iva: str, d_tot: str) -> str:
+    """ESTADO CONCILIACIÓN de una fila del Libro IVA (las letras de sus columnas).
+
+    «Faltante en ARCA» solo si ARCA no trajo nada. Con par, una diferencia chica es
+    redondeo: hasta $1 en el total y, en el IVA, hasta $1 o el 0,05 % (una factura en
+    dólares pasa a pesos con los centavos multiplicados por el tipo de cambio)."""
+    vi, vt, di, dt = (f"{c}{fila}" for c in (v_iva, v_tot, d_iva, d_tot))
+    return (
+        f'=IF(AND(ABS({di})<=0.02, ABS({dt})<=0.02), "Ok", '
+        f'IF(AND({vi}=0, {vt}=0), "Faltante en ARCA", '
+        f'IF(ABS({dt})>{TOLERANCIA_IMPORTE:g}, "Importe distinto", '
+        f'IF(ABS({di})<=MAX({TOLERANCIA_IMPORTE:g}, ABS({vi})*0.0005), "Ok (redondeo)", "IVA distinto"))))'
+    )
 
 
 def conciliar_exacto(wb) -> None:
@@ -992,8 +1153,8 @@ def conciliar_exacto(wb) -> None:
         else:
             wx.cell(r, x_viva).value = 0
             wx.cell(r, x_vtot).value = 0
-        wx.cell(r, x_est).value = (
-            f'=IF(AND({l_diva}{r}>=-0.02, {l_diva}{r}<=0.02, {l_dtot}{r}>=-0.02, {l_dtot}{r}<=0.02), "Ok", "Faltante en ARCA")'
+        wx.cell(r, x_est).value = formula_estado(
+            r, get_column_letter(x_viva), get_column_letter(x_vtot), l_diva, l_dtot,
         )
 
 
@@ -1015,16 +1176,23 @@ ETIQUETA_ARCA = {
     "liquidacion_bancaria": "Liquidación bancaria: en Xubio está como extracto",
     "letra_distinta": "Letra distinta: corregir en Xubio",
     "tipo_distinto": "Tipo distinto: corregir en Xubio",
+    "numero_distinto": "Número distinto: ya está en Xubio con otro número, no cargar de nuevo",
 }
 
 
-def etiquetar_filas(wb, errores: list[dict]) -> None:
+def etiquetar_filas(wb, errores: list[dict], libro_propio: bool = False) -> None:
     """Escribe qué pasa con cada fila sin par, en palabras: en «Libro Iva» en
     ESTADO CONCILIACIÓN y en el bloque naranja de «Mis Comprobantes» en una
     columna «Motivo»."""
     de_arca: dict[tuple, str] = {}
     de_xubio: dict[tuple, str] = {}
     for e in errores:
+        if e["tipo"] == "numero_distinto":
+            pares = e["comprobantes"]  # ARCA, libro, ARCA, libro…
+            for fa, fx in zip(pares[::2], pares[1::2]):
+                de_xubio[_clave_fila(_valor(fx, "CUIT"), _valor(fx, "Comprobante"), _valor(fx, "Tipo"))] = (
+                    f"Número distinto: en ARCA es {_valor(fa, 'Comprobante')}"
+                )
         for item in e.get("comprobantes", []):
             if "fila_arca" in item:
                 fa = {c["columna"]: c["valor"] for c in item["fila_arca"]}
@@ -1050,6 +1218,9 @@ def etiquetar_filas(wb, errores: list[dict]) -> None:
                     de_xubio[clave] = _etiqueta_xubio(item)
     if not (de_arca or de_xubio):
         return
+    if libro_propio:
+        de_arca = {k: sin_xubio(v) for k, v in de_arca.items()}
+        de_xubio = {k: sin_xubio(v) for k, v in de_xubio.items()}
 
     if "Libro Iva" in wb.sheetnames:
         ws = wb["Libro Iva"]
@@ -1138,6 +1309,14 @@ def procesar_cruce(
     # Al re-chequear con el Libro IVA corregido se reescribe el mismo AUX del control.
     ruta_salida = str(ruta_salida_manual) if ruta_salida_manual else str(ruta_control)
 
+    if not ruta_arca_manual and not os.path.exists(ruta_arca):
+        # ARCA no tenía comprobantes: el bot lo guarda como «… - (sin movimientos) - <período>.xlsx».
+        vacio = os.path.join(
+            directorio_guardado,
+            f"Mis comprobantes - {tipo_arca} - {cliente_limpio_arca} - (sin movimientos) - {mes_anio_desde} al {mes_anio_hasta}.xlsx",
+        )
+        if os.path.exists(vacio):
+            ruta_arca = vacio
     if not os.path.exists(ruta_arca):
         raise ArchivoNoEncontrado(
             f"No se encontró el archivo de ARCA esperado:\n{ruta_arca}",
@@ -1194,7 +1373,7 @@ def procesar_cruce(
         try:
             num = float(v)
             return -num if is_neg else num
-        except:
+        except ValueError:
             return 0.0
 
     # 1. CARGA Y LIMPIEZA DE ARCA
@@ -1247,6 +1426,8 @@ def procesar_cruce(
     if arca_map['fecha']:
         df_arca[arca_map['fecha']] = df_arca[arca_map['fecha']].apply(format_to_dd_mm_yyyy)
         df_arca_temp[arca_map['fecha']] = df_arca[arca_map['fecha']]
+    # Para el «Resumen»: ARCA tal cual, antes de sumarle las partidas del Libro IVA.
+    df_arca_resumen = df_arca.copy()
 
     usa_cuit = operacion == "Compras"
     col_doc_arca = next(
@@ -1269,7 +1450,18 @@ def procesar_cruce(
         df_xubio_raw = pd.read_csv(ruta_xubio, header=None) if ruta_xubio.endswith('.csv') else pd.read_excel(ruta_xubio, header=None)
     
     nombre_xubio = os.path.basename(ruta_xubio)
-    if df_xubio_raw.empty:
+    # MATERIALES SAN FERNANDO trae el Libro IVA de su sistema (no de Xubio).
+    libro_propio = libro_iva_flexible.es_libro_propio(df_xubio_raw)
+    # El Excel de MATERIALES se llama «Control de facturas…», sin «AUX - ».
+    if not ruta_salida_manual and (libro_propio or usa_libro_propio(empresa)):
+        ruta_salida = sin_prefijo_aux(ruta_salida)
+    if libro_propio:
+        log(f"      [INFO] {operacion}: Libro IVA del sistema del cliente (no de Xubio).")
+        leido = libro_iva_flexible.leer(df_xubio_raw, nombre_xubio)
+        for aviso in leido.avisos:
+            log(f"      [AVISO] {operacion}: {aviso}")
+        df_xubio = leido.tabla
+    elif df_xubio_raw.empty:
         df_xubio = pd.DataFrame(columns=COLUMNAS_LIBRO_IVA)
     else:
         header_idx = fila_de_titulos_libro_iva(df_xubio_raw)
@@ -1283,12 +1475,23 @@ def procesar_cruce(
         df_xubio = columnas_libro_iva(df_xubio, nombre_xubio)
     nuevas_cols = list(COLUMNAS_LIBRO_IVA)
 
-    df_xubio = df_xubio.dropna(subset=['Tipo'])
-    df_xubio['Comprobante'] = df_xubio['Comprobante'].apply(normalize_comp_standard)
-    df_xubio['Condición IVA'] = df_xubio['Condición IVA'].astype(str).replace(r'^\s*RI\s*$', 'Responsable Inscripto', regex=True)
+    if libro_propio:
+        # Como el original: sus columnas tal cual, más «Comprobante» (A-00529-00027744)
+        # y «Tipo» (Factura / Nota Crédito / Nota Débito) para cruzar con ARCA.
+        df_xubio = df_xubio.dropna(subset=['Tipo SF'])
+        df_xubio['Comprobante'] = df_xubio['Comprobante SF'].apply(normalize_comp_standard)
+        df_xubio['Tipo'] = df_xubio['Tipo SF'].map(
+            lambda t: TIPOS_LIBRO_PROPIO.get(str(t).strip().upper(), str(t).strip())
+        )
+        for col in IMPORTES_LIBRO_PROPIO:
+            df_xubio[col] = df_xubio[col].apply(parse_num)
+    else:
+        df_xubio = df_xubio.dropna(subset=['Tipo'])
+        df_xubio['Comprobante'] = df_xubio['Comprobante'].apply(normalize_comp_standard)
+        df_xubio['Condición IVA'] = df_xubio['Condición IVA'].astype(str).replace(r'^\s*RI\s*$', 'Responsable Inscripto', regex=True)
 
-    for col in nuevas_cols[6:22]:
-        df_xubio[col] = df_xubio[col].apply(parse_num)
+        for col in nuevas_cols[6:22]:
+            df_xubio[col] = df_xubio[col].apply(parse_num)
 
     c_fec_x_clean = next((c for c in df_xubio.columns if 'fecha' in str(c).lower()), None)
     if c_fec_x_clean: 
@@ -1316,7 +1519,8 @@ def procesar_cruce(
         next((c for c in df_arca_temp.columns if 'imp. total' in str(c).lower()), arca_map['tot']),
     )
     if letras_distintas:
-        log(f"      [AVISO] {texto_letras_distintas(empresa, operacion, letras_distintas)}")
+        aviso = texto_letras_distintas(empresa, operacion, letras_distintas)
+        log(f"      [AVISO] {sin_xubio(aviso) if libro_propio else aviso}")
         if avisar_letras_distintas is not None:
             avisar_letras_distintas(letras_distintas)
 
@@ -1341,7 +1545,10 @@ def procesar_cruce(
         operacion, df_arca_temp, df_xubio, df_faltantes_arca, df_faltantes_xubio,
         letras_distintas, col_doc_arca, arca_map['prov'], arca_map['fecha'],
         next((c for c in df_arca_temp.columns if 'imp. total' in str(c).lower()), arca_map['tot']),
+        fecha_desde=fecha_desde,
     )
+    if libro_propio:
+        errores_diag = sin_xubio(errores_diag)
     if avisar_errores is not None:
         avisar_errores(errores_diag)
     # Lo de la 2ª pasada (mismo comprobante con otra letra, tipo o CUIT) sigue en
@@ -1351,20 +1558,24 @@ def procesar_cruce(
         # Cuántos comprobantes de ARCA tienen su par en Xubio (los demás son los
         # de la sección «Partidas de ARCA no encontradas…»).
         a_corregir = sum(1 for e in errores_diag if e["gravedad"] in ("grave", "corregir"))
-        total_arca = int(len(df_arca_temp))
+        total_arca = len(df_arca_temp)
         avisar_resumen({
             "operacion": operacion,
             "arca": total_arca,
-            "xubio": int(len(df_xubio)),
-            "coinciden": max(total_arca - int(len(df_faltantes_arca)), 0),
+            "xubio": len(df_xubio),
+            "coinciden": max(total_arca - len(df_faltantes_arca), 0),
             "a_corregir": a_corregir,
         })
 
     # La hoja «Faltantes» es la que se convierte al CSV de Xubio: va como la da
     # ARCA (moneda original + tipo de cambio). En pesos solo se usa para el Libro
     # IVA del control y para la hoja «USD en pesos».
+    # Los de total 0 no se cargan en Xubio (en los hallazgos ya quedan como «Ok»).
+    col_total_falt = next((c for c in df_faltantes_arca.columns if str(c).strip().lower() in ('imp. total', 'importe total')), None)
+    if col_total_falt is not None and not df_faltantes_arca.empty:
+        df_faltantes_arca = df_faltantes_arca[~df_faltantes_arca[col_total_falt].map(_total_cero)].copy()
     df_faltantes_para_xubio = df_faltantes_arca.copy()
-    df_faltantes_usd_pesos = pd.DataFrame()
+    df_faltantes_usd_pesos = df_faltantes_arca.iloc[:0]
     col_tc_faltantes = [c for c in df_faltantes_arca.columns if 'tipo cambio' in str(c).lower()]
     if col_tc_faltantes:
         tc_col = col_tc_faltantes[0]
@@ -1381,7 +1592,8 @@ def procesar_cruce(
                 # columna de texto no acepta floats por .loc.
                 numeros = pd.to_numeric(df_faltantes_arca[c], errors='coerce')
                 df_faltantes_arca[c] = numeros.where(~mask_usd, numeros.fillna(0) * tc_values)
-            df_faltantes_usd_pesos = df_faltantes_arca[mask_usd].drop(columns=['Clave_Py', 'Clave_Unica', 'Clave_Conciliacion'], errors='ignore').copy()
+            df_faltantes_usd_pesos = df_faltantes_arca[mask_usd]
+    df_faltantes_usd_pesos = df_faltantes_usd_pesos.drop(columns=['Clave_Py', 'Clave_Unica', 'Clave_Conciliacion'], errors='ignore').copy()
 
     # --- LISTA INTELIGENTE DE TASAS ---
     tasas = [
@@ -1457,6 +1669,30 @@ def procesar_cruce(
             if c_na: nueva_fila[c_na] = abs(n_val) * signo_nc
             if c_ia: nueva_fila[c_ia] = abs(i_val) * signo_nc
 
+        if libro_propio:
+            # Como el programa original: el neto de 10,5 / 27 / 2,5 / 5 sale del IVA
+            # (IVA / alícuota) y el de 21% es lo que queda del neto total.
+            suma_otros = 0.0
+            col_neto_21 = None
+            for col_iva, alicuota in ALICUOTAS_LIBRO_PROPIO.items():
+                claves = [k for t in tasas if t['x_i'] == col_iva for k in t['a_keys']] or ([' 5%', '05%'] if '5.25' in col_iva else [])
+                c_na = next((c for c in df_arca.columns if 'neto' in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in claves)), None)
+                c_ia = next((c for c in df_arca.columns if 'iva' in str(c).lower() and 'neto' not in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in claves)), None)
+                i_val = abs(parse_num(row.get(col_iva)))
+                if c_ia: nueva_fila[c_ia] = i_val * signo_nc
+                if col_iva == 'IVA 21%':
+                    col_neto_21 = c_na
+                elif c_na and i_val:
+                    nueva_fila[c_na] = (i_val / alicuota) * signo_nc
+                    suma_otros += i_val / alicuota
+            resto = abs(parse_num(row.get('ImpNeto'))) - suma_otros
+            if col_neto_21 and (abs(resto) > 0.000001 or parse_num(row.get('IVA 21%'))):
+                nueva_fila[col_neto_21] = abs(resto) * signo_nc
+            # El exento va con el signo que trae (en una FC puede venir negativo).
+            if arca_map['exe']:
+                exento = parse_num(row.get('No Gravado Exento'))
+                nueva_fila[arca_map['exe']] = -abs(exento) if es_nota_credito else exento
+
         return nueva_fila
 
     importados_a_list = [inyectar_hacia_arca(row) for _, row in df_faltantes_xubio.iterrows()]
@@ -1515,7 +1751,17 @@ def procesar_cruce(
             
             if t['x_n'] in df_xubio.columns: nueva_fila[t['x_n']] = n_val * signo
             if t['x_i'] in df_xubio.columns: nueva_fila[t['x_i']] = i_val * signo
-                
+
+        if libro_propio:
+            if es_nota_credito_arca: tipo_sf = 'NC'
+            elif 'débito' in tipo_arca or 'debito' in tipo_arca: tipo_sf = 'ND'
+            else: tipo_sf = 'FC'
+            nueva_fila['Tipo SF'] = tipo_sf
+            nueva_fila['Tipo'] = tipo_sf
+            nueva_fila['Otras Perc'] = parse_num(row.get(arca_map['trib'])) * signo if arca_map['trib'] else 0.0
+            c_ia5 = next((c for c in df_arca.columns if 'iva' in str(c).lower() and 'neto' not in str(c).lower() and any(k in str(c).lower() for k in (' 5%', '05%'))), None)
+            if c_ia5: nueva_fila['IVA 5.25%'] = parse_num(row.get(c_ia5)) * signo
+
         return nueva_fila
 
     importados_x_list = [inyectar_hacia_xubio(row) for _, row in df_faltantes_arca.iterrows()]
@@ -1722,7 +1968,11 @@ def procesar_cruce(
             ws_xubio[f"{letra_v_tot}{row}"].value = ""
             ws_xubio[f"{letra_d_iva}{row}"].value = ""
             ws_xubio[f"{letra_d_tot}{row}"].value = ""
-            ws_xubio[f"{letra_est}{row}"].value = "Faltante en XUBIO"
+            faltante = "Faltante en el Libro IVA" if libro_propio else "Faltante en XUBIO"
+            # Con total 0 no falta nada: «Ok» (igual que en los hallazgos).
+            ws_xubio[f"{letra_est}{row}"].value = (
+                f'=IF(AND(ISNUMBER({letra_s_tot}{row}), ABS({letra_s_tot}{row})<=0.02), "Ok", "{faltante}")'
+            )
             continue
 
         if is_dup:
@@ -1749,9 +1999,12 @@ def procesar_cruce(
             
             ws_xubio[f"{letra_d_iva}{row}"].value = f'={letra_s_iva}{row} - {letra_v_iva}{row}'
             ws_xubio[f"{letra_d_tot}{row}"].value = f'={letra_s_tot}{row} - {letra_v_tot}{row}'
-            ws_xubio[f"{letra_est}{row}"].value = f'=IF(AND({letra_d_iva}{row}>=-0.02, {letra_d_iva}{row}<=0.02, {letra_d_tot}{row}>=-0.02, {letra_d_tot}{row}<=0.02), "Ok", "Faltante en ARCA")'
+            ws_xubio[f"{letra_est}{row}"].value = formula_estado(row, letra_v_iva, letra_v_tot, letra_d_iva, letra_d_tot)
 
-    regla_revisar = FormulaRule(formula=[f'${letra_est}2="Faltante en ARCA"'], font=Font(bold=True))
+    regla_revisar = FormulaRule(
+        formula=[f'OR(${letra_est}2="Faltante en ARCA",${letra_est}2="Importe distinto",${letra_est}2="IVA distinto")'],
+        font=Font(bold=True),
+    )
     if max_row_xubio >= 2:  # sin filas (libro vacío) no hay rango que marcar
         ws_xubio.conditional_formatting.add(f"A2:{letra_est}{max_row_xubio}", regla_revisar)
 
@@ -1804,11 +2057,10 @@ def procesar_cruce(
     for r in dataframe_to_rows(df_faltantes_para_xubio, index=False, header=True): ws_faltantes.append(r)
 
     # Cuánto son en pesos las de otra moneda: hoja aparte (no se sube a Xubio;
-    # el nombre no dice «faltante» a propósito).
-    ws_usd = None
-    if not df_faltantes_usd_pesos.empty:
-        ws_usd = wb.create_sheet("USD en pesos")
-        for r in dataframe_to_rows(df_faltantes_usd_pesos, index=False, header=True): ws_usd.append(r)
+    # el nombre no dice «faltante» a propósito). Va siempre, en Ventas y en
+    # Compras: si no hay ninguna lo dice, así no parece que falta la hoja.
+    ws_usd = wb.create_sheet("USD en pesos")
+    for r in dataframe_to_rows(df_faltantes_usd_pesos, index=False, header=True): ws_usd.append(r)
 
     # --- ESTILOS DE MONEDA Y TAMAÑO DE COLUMNAS ---
     money_cols_arca = get_money_cols(ws_arca)
@@ -1842,8 +2094,18 @@ def procesar_cruce(
     aplicar_moneda(ws_arca, max_row_arca, t_a3, money_cols_arca, filas_a_saltar)
     aplicar_moneda(ws_xubio, max_row_xubio, t_x3, money_cols_xubio, filas_a_saltar_xubio, fila_titulo_xubio, idx_v_iva)
     aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, get_money_cols(ws_faltantes))
-    if ws_usd is not None:
-        aplicar_moneda(ws_usd, ws_usd.max_row, ws_usd.max_row, get_money_cols(ws_usd))
+    if not df_faltantes_usd_pesos.empty:
+        cols_usd = get_money_cols(ws_usd)
+        fin_usd = ws_usd.max_row
+        aplicar_moneda(ws_usd, fin_usd, fin_usd, cols_usd)
+        # Total en pesos de cada importe, con fórmula (como en Excel a mano).
+        fila_total = fin_usd + 2
+        ws_usd.cell(fila_total, 1, "TOTAL").font = Font(bold=True)
+        for c in cols_usd:
+            letra = get_column_letter(c)
+            celda = ws_usd.cell(fila_total, c, f"=SUM({letra}2:{letra}{fin_usd})")
+            celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
+            celda.font = Font(bold=True)
 
     for col_to_hide in ['D', 'E', 'F', 'G', 'H', 'L', 'K']: ws_arca.column_dimensions[col_to_hide].hidden = True
     for col_to_hide in ['E', 'S', 'T', 'U']: ws_xubio.column_dimensions[col_to_hide].hidden = True
@@ -1851,8 +2113,9 @@ def procesar_cruce(
     ws_arca.freeze_panes = "B2"
     ws_xubio.freeze_panes = "B2"
     ws_faltantes.freeze_panes = "B2"
+    ws_usd.freeze_panes = "B2"
 
-    for ws in [ws_arca, ws_xubio, ws_faltantes]:
+    for ws in (ws_arca, ws_xubio, ws_faltantes, ws_usd):
         ws.sheet_view.zoomScale = 80
         for col in range(1, ws.max_column + 1):
             letter = get_column_letter(col)
@@ -1865,17 +2128,33 @@ def procesar_cruce(
                     if cell_val is not None:
                         str_val = str(cell_val)
                         if str_val in [f"Partidas del Libro IVA {operacion} no encontradas en ARCA", "Facturas Originales en USD", f"Partidas de ARCA no encontradas en el Libro IVA {operacion}"]: continue
-                        length = max(len(header_val), 12) if str_val.startswith('=') else len(str_val)
-                        if length > max_length: max_length = length
+                        if str_val.startswith('='):
+                            length = max(len(header_val), 12)
+                        elif isinstance(cell_val, (int, float)) and not isinstance(cell_val, bool) and ws.cell(row=row, column=col).number_format != 'General':
+                            # Se ve con miles y dos decimales: «1.056.468,70»; si
+                            # la columna queda más angosta Excel muestra «###».
+                            length = len(f"{cell_val:,.2f}") + 1
+                        else:
+                            length = len(str_val)
+                        max_length = max(max_length, length)
                 adjusted_width = max_length + 2
-                if adjusted_width < 10: adjusted_width = 10
-                if adjusted_width > 50: adjusted_width = 50
+                adjusted_width = max(adjusted_width, 10)
+                adjusted_width = min(adjusted_width, 50)
                 ws.column_dimensions[letter].width = adjusted_width
+
+    # Después de los anchos: el aviso no tiene que ensanchar la columna de la fecha.
+    if df_faltantes_usd_pesos.empty:
+        ws_usd.cell(3, 1, f"No hay comprobantes en dólares entre los que faltan en el Libro IVA {operacion}.").font = Font(italic=True)
 
     if operacion == "Compras":
         conciliar_exacto(wb)
     marcar_errores(wb, errores_diag, operacion)
-    etiquetar_filas(wb, errores_diag)
+    etiquetar_filas(wb, errores_diag, libro_propio)
+    # Hoja «Resumen» (formato para liquidar): si falla, el AUX sale igual.
+    try:
+        agregar_hoja_resumen(wb, operacion, df_arca_resumen, df_faltantes_arca, df_faltantes_xubio)
+    except Exception as exc:
+        log(f"      [AVISO] No se pudo armar la hoja Resumen de {operacion}: {exc}")
 
     guardar_excel(wb, ruta_salida)
     log(f"      [OK] Control de facturas generado: {ruta_salida}")

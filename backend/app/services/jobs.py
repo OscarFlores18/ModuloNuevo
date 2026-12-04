@@ -13,9 +13,10 @@ from __future__ import annotations
 import queue
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+from ..bots.sesiones import GestorSesiones
 from ..core import config
 from ..core.errors import BotError, Cancelado
 from ..core.logging import JobLog, get_logger
@@ -26,18 +27,17 @@ from ..core.models import (
     JobLogEntry,
     JobProgress,
     JobRequest,
-    JobResumen,
     JobResult,
+    JobResumen,
     JobStatus,
 )
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
-from ..bots.sesiones import GestorSesiones
 from .control_facturas import ejecutar_control_facturas
 from .credenciales import ServicioCredenciales
 
 
 def _ahora() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class JobManager:
@@ -56,7 +56,7 @@ class JobManager:
         self._base_salida = Path(base_salida) if base_salida else config.OUTPUT_DIR
         self._jobs: dict[str, Job] = {}
         self._cancelaciones: dict[str, threading.Event] = {}
-        self._queue: "queue.Queue[str | None]" = queue.Queue()
+        self._queue: queue.Queue[str | None] = queue.Queue()
         self._lock = threading.RLock()
         self._worker: threading.Thread | None = None
         self._logger = get_logger("modulonuevo.jobs")
@@ -249,7 +249,7 @@ class JobManager:
                         detalle=exc.detalle,
                     )
                 )
-        except Exception as exc:  # noqa: BLE001 - el worker nunca debe morir
+        except Exception as exc:
             self._logger.exception("Job %s falló de forma inesperada", job.id)
             log(f"[ERROR] Fallo inesperado: {exc}", level="error")
             with self._lock:

@@ -71,19 +71,39 @@ def _csv(salida: str, operacion: str) -> list[list[str]]:
 NUMERO, NRO_DOC, TIPO_CAMBIO, IMP_TOTAL = 3, 7, 9, 27
 
 
-def test_factura_en_dolares_va_en_moneda_original_una_sola_vez(tmp_path: Path):
+@pytest.mark.parametrize("operacion", ["Compras", "Ventas"])
+def test_factura_en_dolares_va_en_moneda_original_una_sola_vez(tmp_path: Path, operacion):
     salida, _ = _cruzar(
         tmp_path,
         [{"cuit": "20111111112", "total": 100, "tc": 1000}],
         [{"cuit": "20999999992", "comprobante": "C-0009-00000001"}],
+        operacion=operacion,
     )
-    filas = _csv(salida, "Compras")
+    filas = _csv(salida, operacion)
     assert len(filas) == 1
     assert filas[0][IMP_TOTAL] == "100,00"
     assert filas[0][TIPO_CAMBIO] == "1000,00"
     # El AUX sigue mostrando cuánto es en pesos, en una hoja aparte.
     wb = openpyxl.load_workbook(salida)
     assert "USD en pesos" in wb.sheetnames
+    # Con anchos para que no salga «###», y el total en pesos con fórmula.
+    usd = wb["USD en pesos"]
+    encabezados = [c.value for c in usd[1]]
+    letra = openpyxl.utils.get_column_letter(encabezados.index("Imp. Total") + 1)
+    assert usd[f"{letra}2"].value == 100_000
+    assert usd.column_dimensions[letra].width >= len("100,000.00")
+    assert usd[f"A{usd.max_row}"].value == "TOTAL"
+    assert usd[f"{letra}{usd.max_row}"].value == f"=SUM({letra}2:{letra}2)"
+
+
+@pytest.mark.parametrize("operacion", ["Compras", "Ventas"])
+def test_sin_dolares_la_hoja_usd_esta_y_lo_dice(tmp_path: Path, operacion):
+    salida, _ = _cruzar(tmp_path, [{"cuit": "20111111112"}], [{"cuit": "20111111112"}], operacion=operacion)
+    usd = openpyxl.load_workbook(salida)["USD en pesos"]
+    assert "Imp. Total" in [c.value for c in usd[1]]
+    assert usd["A3"].value == f"No hay comprobantes en dólares entre los que faltan en el Libro IVA {operacion}."
+    assert usd.max_row == 3
+    assert _csv(salida, operacion) == []
 
 
 @pytest.mark.parametrize(

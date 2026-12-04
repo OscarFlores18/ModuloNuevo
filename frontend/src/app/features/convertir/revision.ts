@@ -6,7 +6,7 @@ import { Ayuda } from '../../core/ui/ayuda';
 import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contraparte, recalcularTotales, validarComprobante } from './comprobantes';
 
 /**
- * Revisión de los comprobantes leídos de PDF, fotos, CSV y planillas (Convertir).
+ * Revisión de los comprobantes leídos de PDF, CSV y planillas (Convertir).
  * Todo se puede corregir; los avisos se recalculan al editar. «Preparar para
  * Xubio» los arma igual que un AUX y siguen por el paso «Subilos a Xubio».
  */
@@ -26,26 +26,26 @@ import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contrap
     .rv-in { width: 100%; min-width: 0; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 5px; font: inherit; background: #fff; }
     .rv-in:focus { outline: 2px solid var(--color-acento); outline-offset: -1px; }
     .rv-in.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .rv-in.mal { border-color: #f59e0b; background: #fffbeb; }
+    .rv-in.mal { border-color: var(--color-aviso); background: var(--color-aviso-suave); }
     .rv-archivo { max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .rv-metodo { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 4px; font-size: .68rem; font-weight: 800; background: #e0f2fe; color: #075985; }
-    .rv-metodo.ocr, .rv-metodo.manual { background: #fef3c7; color: #92400e; }
+    .rv-metodo.ocr, .rv-metodo.manual { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .rv-estado { border: 0; background: none; padding: 2px 4px; cursor: pointer; font-weight: 700; white-space: nowrap; }
     .rv-estado.ok { color: var(--color-ok-texto); }
-    .rv-estado.aviso { color: #b45309; }
+    .rv-estado.aviso { color: var(--color-aviso-texto); }
     /* El detalle queda a la vista aunque la tabla sea más ancha que la pantalla. */
     .rv-fijo { position: sticky; left: 12px; max-width: min(920px, calc(100vw - 120px)); }
     .rv-grilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; }
     .rv-grilla label { display: flex; flex-direction: column; gap: 2px; font-size: .72rem; font-weight: 700; color: #64748b; }
     .rv-sub { margin: 12px 0 6px; font-size: .78rem; font-weight: 700; color: var(--color-tenue); }
     .rv-sub:first-child { margin-top: 0; }
-    .rv-avisos { margin: 10px 0 0; padding-left: 18px; color: #92400e; font-size: .8rem; }
+    .rv-avisos { margin: 10px 0 0; padding-left: 18px; color: var(--color-aviso-texto); font-size: .8rem; }
   `,
   template: `
     <section class="mf-panel" aria-labelledby="t-revision" data-tour="revision">
       <div class="rv-cab">
         <div class="min-w-0 flex-1">
-          <h2 id="t-revision" class="m-0 text-lg font-bold">Revisá lo que se leyó<app-ayuda texto="Lo leído de PDF, fotos, CSV y planillas. Corregí lo que haga falta: lo marcado en amarillo conviene mirarlo. Lo destildado no se sube." /></h2>
+          <h2 id="t-revision" class="m-0 text-lg font-bold">Revisá lo que se leyó<app-ayuda texto="Lo leído de PDF, CSV y planillas. Corregí lo que haga falta: lo marcado en amarillo conviene mirarlo. Lo destildado no se sube." /></h2>
           <p class="mf-sub m-0 mt-1">
             {{ comprobantes().length }} {{ comprobantes().length === 1 ? 'comprobante' : 'comprobantes' }} · {{ conAvisos() }} para mirar.
             Tocá el estado de una fila para ver el detalle (IVA, CAE, emisor y receptor).
@@ -64,7 +64,7 @@ import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contrap
           <app-alerta class="mt-3 block" [nivel]="a.tipo === 'error' ? 'error' : 'info'" [titulo]="a.nombre" [mensajes]="a.avisos" />
         }
       }
-      @if (motivo(); as m) { <p class="m-0 mt-3 text-sm" style="color: #b45309">ⓘ {{ m }}</p> }
+      @if (motivo(); as m) { <p class="m-0 mt-3 text-sm" style="color: var(--color-aviso-texto)">ⓘ {{ m }}</p> }
 
       <div class="rv-masivo">
         <span class="mf-tenue">Para todos los tildados:</span>

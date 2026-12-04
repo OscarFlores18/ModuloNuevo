@@ -1,6 +1,6 @@
 """Pegado automático en Gmail: espera a que Gmail quede adelante y quieto."""
 
-from app.core.pegado import esperar_y_pegar
+from backend.app.core.pegado import esperar_y_pegar
 
 
 class _Reloj:

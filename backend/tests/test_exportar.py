@@ -1,12 +1,11 @@
-"""«Descargar todos»: a <elegida>/<mmaaaa>/ o, sin elegir, a Descargas/<Cliente>/<mmaaaa>/."""
+"""«Descargar todos»: a <elegida>/<Cliente>/<mmaaaa>/ (sin repetir el cliente si ya es su carpeta)."""
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import time
-
-import io
 import zipfile
 
 import pytest
@@ -58,7 +57,8 @@ def test_carpeta_elegida_recibe_solo_las_subcarpetas(entorno, tmp_path, monkeypa
     assert (carpeta / "IVA VENTAS - X.xlsx").read_bytes() == b"IVA VENTAS - X.xlsx"
 
 
-def test_sin_elegir_se_crea_la_carpeta_del_cliente_en_descargas(entorno, tmp_path, monkeypatch):
+def test_cerrar_la_ventana_sin_elegir_no_guarda_nada(entorno, tmp_path, monkeypatch):
+    """«Descargar todos» pide la carpeta: cerrada sin elegir, no va nada a Descargas."""
     client, _ = entorno
     _ejecucion(tmp_path)
     casa = tmp_path / "casa"
@@ -69,11 +69,8 @@ def test_sin_elegir_se_crea_la_carpeta_del_cliente_en_descargas(entorno, tmp_pat
     r = client.post("/api/ejecuciones/exp123/clientes/0/exportar")
 
     assert r.status_code == 200, r.text
-    datos = r.json()
-    # El punto final del nombre se saca: Windows no admite carpetas que terminen en punto.
-    carpeta = casa / "Downloads" / "Cliente SA" / "102026" / "Control de facturas"
-    assert datos["carpeta"] == str(carpeta) and datos["elegida"] is False
-    assert len(list(carpeta.iterdir())) == 3
+    assert r.json() == {"cancelado": True}
+    assert list((casa / "Downloads").iterdir()) == []
 
 
 def test_sin_ventana_va_directo_a_las_carpetas_en_descargas(entorno, tmp_path, monkeypatch):
@@ -94,6 +91,23 @@ def test_sin_ventana_va_directo_a_las_carpetas_en_descargas(entorno, tmp_path, m
     assert r.status_code == 200, r.text
     carpeta = casa / "Downloads" / "Cliente SA" / "102026" / "Control de facturas"
     assert r.json()["carpeta"] == str(carpeta)
+    assert len(list(carpeta.iterdir())) == 3
+
+
+def test_otra_carpeta_elegida_lleva_la_del_cliente_adentro(entorno, tmp_path, monkeypatch):
+    """Fuera de Descargas (por ejemplo, Documentos): se crea <Cliente>/<mmaaaa>/… como en Descargas."""
+    client, _ = entorno
+    _ejecucion(tmp_path)
+    destino = tmp_path / "Documentos"
+    destino.mkdir()
+    monkeypatch.setattr(dialogos, "elegir_carpeta", lambda *a, **k: destino)
+
+    r = client.post("/api/ejecuciones/exp123/clientes/0/exportar")
+
+    assert r.status_code == 200, r.text
+    carpeta = destino / "Cliente SA" / "102026" / "Control de facturas"
+    assert r.json()["carpeta"] == str(carpeta)
+    assert [p.name for p in destino.iterdir()] == ["Cliente SA"]
     assert len(list(carpeta.iterdir())) == 3
 
 
@@ -216,7 +230,7 @@ def test_ventas_y_compras_van_juntos_en_control_de_facturas(tmp_path):
 
     r = srv.exportar_archivos(ej, 0, destino)
 
-    carpeta = destino / "112026"
+    carpeta = destino / "Cliente SA" / "112026"
     assert r["fallas"] == [] and len(r["copiados"]) == 6
     assert [p.name for p in carpeta.iterdir()] == ["Control de facturas"]
     assert sorted(p.name for p in (carpeta / "Control de facturas").iterdir()) == sorted(nombres)
@@ -233,7 +247,7 @@ def test_una_sola_operacion_tambien_va_en_control_de_facturas(entorno, tmp_path,
     r = client.post("/api/ejecuciones/exp123/clientes/0/exportar")
 
     assert r.status_code == 200, r.text
-    assert sorted(p.name for p in (destino / "102026" / "Control de facturas").iterdir()) == sorted(r.json()["copiados"])
+    assert sorted(p.name for p in (destino / "Cliente SA" / "102026" / "Control de facturas").iterdir()) == sorted(r.json()["copiados"])
 
 
 def test_operacion_de_cada_archivo():

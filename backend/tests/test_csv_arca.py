@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from backend.app.auditor.csv_arca import COLUMNAS_CSV, convertir_auxiliares, fila_csv, escribir_csv, nombre_csv
+from backend.app.auditor.csv_arca import (
+    COLUMNAS_CSV,
+    convertir_auxiliares,
+    escribir_csv,
+    fila_csv,
+    nombre_csv,
+)
 
 NAN = math.nan
 
@@ -267,8 +273,24 @@ def test_filas_para_mostrar_tal_como_estan_en_el_excel():
     assert list(filas) == ["Compras"] and len(filas["Compras"]) == 3
     assert filas["Compras"][0] == {
         "fecha": "03/03/2025", "tipo": "1 - Factura A", "comprobante": "A-00001-00000010",
-        "cuit": "30500000000", "razon": "PROVEEDOR", "total": 121.0,
+        "cuit": "30500000000", "razon": "PROVEEDOR", "iva": 21.0,
+        "iva_detalle": [], "total": 121.0,
     }
+
+
+def test_filas_con_iva_y_su_desglose():
+    """«Subir a Xubio»: el IVA es la suma de las columnas «IVA x%» del Excel de Mis
+    comprobantes, con el desglose para el tooltip; sin alícuotas (Factura C), 0."""
+    from backend.app.auditor.csv_arca import filas_de_tabla
+
+    dos_alicuotas = {**EMITIDO, "IVA 10,5%": 1050.0, "Neto Grav. IVA 10,5%": 10000.0}
+    fila = filas_de_tabla(pd.DataFrame([dos_alicuotas]), "Ventas")[0]
+    assert fila["iva"] == 18231.82 and "neto_gravado" not in fila
+    assert fila["iva_detalle"] == [{"alicuota": "10,5%", "monto": 1050.0}, {"alicuota": "21%", "monto": 17181.82}]
+
+    factura_c = {**EMITIDO, "Tipo": "11 - Factura C", "IVA 21%": NAN, "Total IVA": 0}
+    fila = filas_de_tabla(pd.DataFrame([factura_c]), "Ventas")[0]
+    assert fila["iva"] == 0 and fila["iva_detalle"] == []
 
 
 def test_libro_sin_arca_lee_el_bloque_al_pie_y_suma_el_total():

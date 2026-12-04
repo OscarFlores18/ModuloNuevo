@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
-from typing import Callable
 from urllib.parse import urljoin
 
 from ..core import config
@@ -35,7 +35,7 @@ def crear_matar_popup(page):
             boton_x = page.locator('span:text-is("x")').first
             if boton_x.is_visible(timeout=1000):
                 boton_x.click()
-        except:
+        except Exception:  # el popup no está o desapareció: nada que cerrar
             pass
     return matar_popup
 

@@ -11,7 +11,7 @@ import {
   rangoDelAnio,
   rangoDelMes,
 } from '../../core/fechas';
-import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, PasoId, ResumenControl, mensajeDeError } from '../../core/models';
+import { Ajustes, Cliente, ControlesPorCliente, ErrorApi, LibroPropioSubido, PasoId, PedidoEjecucion, ResumenControl, mensajeDeError } from '../../core/models';
 import { ApiService } from '../../core/services/api.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { EjecucionStore } from '../../core/services/ejecucion.store';
@@ -23,9 +23,29 @@ import { Ayuda } from '../../core/ui/ayuda';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ToastService } from '../../core/ui/toast';
+import { yaControlados } from '../ejecucion/historial-mes';
+import { BorradorControl, BorradorControlService, FotoPeriodo, ModoPeriodo } from './borrador-control.service';
 
-type ModoPeriodo = 'mes' | 'anio' | 'rango';
 type Operacion = 'ventas' | 'compras' | 'ambas';
+
+/** El período de una foto en DD/MM/AAAA, o null si falta algo. */
+function rangoDeFoto(f: FotoPeriodo): { desde: string; hasta: string } | null {
+  const p = f.periodo;
+  if (p.modo === 'mes') return rangoDelMes(p.mes);
+  if (p.modo === 'anio') return rangoDelAnio(p.anio);
+  const desde = isoADmy(p.desde);
+  const hasta = isoADmy(p.hasta);
+  return desde && hasta ? { desde, hasta } : null;
+}
+
+/** Mismo período y mismas operaciones (aunque uno diga «noviembre» y el otro 01/11–30/11). */
+function mismaFoto(a: FotoPeriodo, b: FotoPeriodo): boolean {
+  const ra = rangoDeFoto(a);
+  const rb = rangoDeFoto(b);
+  return (
+    ra?.desde === rb?.desde && ra?.hasta === rb?.hasta && a.operaciones.ventas === b.operaciones.ventas && a.operaciones.compras === b.operaciones.compras
+  );
+}
 
 /** Los tres pasos (ARCA -> Xubio -> Auditoría) se hacen siempre: no se eligen ni se muestran. */
 const TODOS_LOS_PASOS: Record<PasoId, boolean> = { arca: true, xubio: true, auditoria: true };
@@ -77,6 +97,9 @@ interface UltimoControl {
   /** ISO: cuándo se ejecutó. */
   fecha: string;
 }
+
+/** Clientes que tienen que saltar a la vista en las listas (van en amarillo). */
+const CLIENTES_DESTACADOS = new Set(['MATERIALES SAN FERNANDO S.A.']);
 
 const CLAVE_ULTIMO = 'cf-ultimo-control';
 
@@ -288,18 +311,331 @@ export class NuevoControl {
   /** Una línea para la barra de abajo: qué se va a ejecutar. */
   protected readonly resumen = computed(() => {
     const v = this.valor();
-    const ops = [v.operaciones?.ventas && 'Ventas', v.operaciones?.compras && 'Compras'].filter(Boolean).join(' + ');
-    const per = this.periodo();
+    // Lo de todos, aunque el panel esté mostrando un cliente.
+    const g = this.fotoGeneral();
+    const ops = [g.operaciones.ventas && 'Ventas', g.operaciones.compras && 'Compras'].filter(Boolean).join(' + ');
+    const per = rangoDeFoto(g);
     const nombres: Record<ModoPeriodo, () => string> = {
-      mes: () => nombreDelMes(v.periodo?.mes ?? ''),
-      anio: () => `año ${v.periodo?.anio}`,
+      mes: () => nombreDelMes(g.periodo.mes),
+      anio: () => `año ${g.periodo.anio}`,
       rango: () => (per ? `${per.desde} – ${per.hasta}` : ''),
     };
-    const periodo = per ? nombres[v.periodo?.modo ?? 'mes']() : '';
-    return [ops, periodo].filter(Boolean).join(' · ');
+    const periodo = per ? nombres[g.periodo.modo]() : '';
+    const propios = (v.clientes ?? []).filter((n) => this.tienePropio(n)).length;
+    const nota = propios ? `${propios} con período propio` : '';
+    return [ops, periodo, nota].filter(Boolean).join(' · ');
   });
 
   protected readonly intentado = signal(false);
+
+  // --- Clientes sin Xubio (MATERIALES SAN FERNANDO): Libro IVA cargado a mano ---------
+
+  protected readonly propios = computed(() => this.elegidos().filter((c) => c.libro_propio));
+  /** Xubio hace falta si hay algún cliente que lo use (o ninguno elegido todavía). */
+  protected readonly necesitaXubio = computed(() => !this.elegidos().length || this.elegidos().some((c) => !c.libro_propio));
+  // Los libros (y lo que se estaba armando) quedan en el servicio: no se pierden al cambiar de pantalla.
+  private readonly guardado = inject(BorradorControlService);
+  protected readonly libros = this.guardado.libros;
+  protected readonly subiendoLibro = this.guardado.subiendoLibro;
+  /** Los que todavía no tienen ninguno: con uno (Compras o Ventas) ya se puede ejecutar. */
+  protected readonly librosFaltantes = computed(() => this.propios().filter((c) => !this.librosDe(c.nombre).length).map((c) => c.nombre));
+
+  protected librosDe(nombre: string): { op: 'Ventas' | 'Compras'; libro: LibroPropioSubido }[] {
+    const l = this.libros()[nombre];
+    return (['Compras', 'Ventas'] as const).flatMap((op) => (l?.[op] ? [{ op, libro: l[op] }] : []));
+  }
+
+  /** Qué se controla de un cliente sin Xubio: lo que tiene Libro IVA cargado (no se elige). */
+  private operacionesDeLibros(nombres: string[]): FotoPeriodo['operaciones'] {
+    const ops = nombres.flatMap((n) => this.librosDe(n).map((x) => x.op));
+    return { ventas: ops.includes('Ventas'), compras: ops.includes('Compras') };
+  }
+
+  /** Con solo clientes sin Xubio, las operaciones de todos salen también de los libros. */
+  private sincronizarOperaciones(): void {
+    if (!this.soloPropios()) return;
+    const ops = this.operacionesDeLibros(this.propios().map((c) => c.nombre));
+    const distintas = (o: FotoPeriodo['operaciones']) => o.ventas !== ops.ventas || o.compras !== ops.compras;
+    if (distintas(this.form.controls.operaciones.getRawValue())) this.form.controls.operaciones.setValue(ops);
+    const general = this.general();
+    if (general && distintas(general.operaciones)) this.general.set({ ...general, operaciones: ops });
+  }
+
+  /** El panel muestra solo clientes sin Xubio: ahí la operación no se elige. */
+  protected readonly operacionesAutomaticas = computed(() => {
+    const activo = this.clienteActivo();
+    return this.soloPropios() || (activo !== null && this.propios().some((c) => c.nombre === activo));
+  });
+  protected readonly textoOperaciones = computed(() => {
+    const activo = this.clienteActivo();
+    const o = this.operacionesDeLibros(activo !== null ? [activo] : this.propios().map((c) => c.nombre));
+    return o.ventas && o.compras ? 'Compras y Ventas' : o.ventas ? 'Ventas' : o.compras ? 'Compras' : null;
+  });
+
+  // --- Período y operaciones de cada cliente -----------------------------------------
+  // «Período y operaciones» edita lo de todos o, si se toca un cliente en «A procesar»,
+  // solo lo de ese cliente. Lo que no se cambia para un cliente sale de lo de todos.
+
+  /** El cliente que se está viendo en «Período y operaciones» (null: todos). */
+  protected readonly clienteActivo = signal<string | null>(null);
+  /** Lo de todos mientras el panel muestra un cliente. */
+  private readonly general = signal<FotoPeriodo | null>(null);
+  /** Los clientes con período u operaciones propios. */
+  protected readonly porCliente = signal<Record<string, FotoPeriodo>>({});
+
+  /** El período y las operaciones que muestra ahora el panel. */
+  private foto(): FotoPeriodo {
+    const v = this.form.getRawValue();
+    return { periodo: { ...v.periodo }, operaciones: { ...v.operaciones } };
+  }
+
+  /** Lleva al panel un período y operaciones guardados. */
+  private mostrar(f: FotoPeriodo): void {
+    const { periodo, operaciones } = this.form.controls;
+    periodo.controls.modo.setValue(f.periodo.modo);
+    periodo.setValue({ ...f.periodo });
+    operaciones.setValue({ ...f.operaciones });
+  }
+
+  /** Lo de todos, esté o no a la vista. */
+  private fotoGeneral(): FotoPeriodo {
+    this.valor();
+    return this.clienteActivo() === null ? this.foto() : (this.general() ?? this.foto());
+  }
+
+  /** Lo de ese cliente: lo que está en el panel, lo suyo guardado o lo de todos. */
+  private fotoDe(nombre: string): FotoPeriodo {
+    this.valor();
+    const f = this.clienteActivo() === nombre ? this.foto() : (this.porCliente()[nombre] ?? this.fotoGeneral());
+    return this.propios().some((c) => c.nombre === nombre) ? { ...f, operaciones: this.operacionesDeLibros([nombre]) } : f;
+  }
+
+  /** Tiene período u operaciones distintos de los de todos. */
+  protected tienePropio(nombre: string): boolean {
+    return !mismaFoto(this.fotoDe(nombre), this.fotoGeneral());
+  }
+
+  /**
+   * Cambia lo que muestra el panel: un cliente o todos (null). Lo que estaba a la
+   * vista se guarda; si un cliente quedó igual que todos, deja de tener lo suyo.
+   */
+  protected verPeriodoDe(nombre: string | null, guardar = true): void {
+    const actual = this.clienteActivo();
+    if (actual === nombre) return;
+    if (guardar) {
+      if (actual === null) this.general.set(this.foto());
+      else this.guardarCliente(actual, this.foto());
+    }
+    const general = this.general() ?? this.foto();
+    this.clienteActivo.set(nombre);
+    this.mostrar(nombre === null ? general : (this.porCliente()[nombre] ?? general));
+    if (nombre === null) this.general.set(null);
+  }
+
+  private guardarCliente(nombre: string, f: FotoPeriodo): void {
+    const general = this.general() ?? this.foto();
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      if (mismaFoto(f, general)) delete resto[nombre];
+      else resto[nombre] = f;
+      return resto;
+    });
+  }
+
+  /** «Usar el de todos»: el cliente del panel vuelve a lo general. */
+  protected usarGeneral(): void {
+    const nombre = this.clienteActivo();
+    if (nombre === null) return;
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      delete resto[nombre];
+      return resto;
+    });
+    this.mostrar(this.general() ?? this.foto());
+  }
+
+  /** Período (DD/MM/AAAA) y operaciones con los que va a correr ese cliente. */
+  protected efectivo(nombre: string): { desde: string; hasta: string; ventas: boolean; compras: boolean } {
+    const f = this.fotoDe(nombre);
+    const r = rangoDeFoto(f);
+    return { desde: r?.desde ?? '', hasta: r?.hasta ?? '', ventas: f.operaciones.ventas, compras: f.operaciones.compras };
+  }
+
+  /** «Ventas», «Compras» o las dos, según lo que corre ese cliente. */
+  protected opsDe(nombre: string): ('Ventas' | 'Compras')[] {
+    const e = this.efectivo(nombre);
+    return (['Ventas', 'Compras'] as const).filter((op) => (op === 'Ventas' ? e.ventas : e.compras));
+  }
+
+  /** La etiqueta de la fila cuando el cliente tiene período u operaciones propios. */
+  protected textoPropio(nombre: string): string | null {
+    if (!this.tienePropio(nombre)) return null;
+    const f = this.fotoDe(nombre);
+    const e = this.efectivo(nombre);
+    const periodo =
+      f.periodo.modo === 'mes' ? nombreDelMes(f.periodo.mes) : f.periodo.modo === 'anio' ? `año ${f.periodo.anio}` : `${e.desde.slice(0, 5)} – ${e.hasta.slice(0, 5)}`;
+    const ops = e.ventas && e.compras ? 'V y C' : e.ventas ? 'Ventas' : e.compras ? 'Compras' : 'sin operación';
+    return `${periodo} · ${ops}`;
+  }
+
+  /** Lo que está mal en lo propio de los clientes que no están a la vista (frena «Ejecutar»). */
+  protected readonly erroresPropios = computed(() => {
+    this.valor();
+    const errores: string[] = [];
+    for (const nombre of this.seleccion()) {
+      if (nombre === this.clienteActivo() || !this.porCliente()[nombre]) continue;
+      const f = this.porCliente()[nombre];
+      const r = rangoDeFoto(f);
+      if (!r) errores.push(`${nombre}: completá su período.`);
+      else if (dmyAIso(r.hasta) < dmyAIso(r.desde)) errores.push(`${nombre}: «Hasta» es anterior a «Desde».`);
+      const automaticas = this.propios().some((c) => c.nombre === nombre);
+      if (!automaticas && !f.operaciones.ventas && !f.operaciones.compras) errores.push(`${nombre}: elegí Ventas, Compras o las dos.`);
+    }
+    return errores;
+  });
+
+  /** Para el servidor: lo propio de cada cliente, con las fechas en DD/MM/AAAA. */
+  private pedidoPorCliente(clientes: string[]): NonNullable<PedidoEjecucion['por_cliente']> {
+    const salida: NonNullable<PedidoEjecucion['por_cliente']> = {};
+    for (const nombre of clientes) {
+      // Un cliente sin Xubio puede diferir solo en las operaciones (las de sus libros).
+      if (!this.porCliente()[nombre] && !this.tienePropio(nombre)) continue;
+      salida[nombre] = this.efectivo(nombre);
+    }
+    return salida;
+  }
+
+  /** Solo clientes sin Xubio (MATERIALES): el control es ARCA contra el Libro IVA cargado. */
+  protected readonly soloPropios = computed(() => this.elegidos().length > 0 && !this.necesitaXubio());
+  /** Lo que se tomó del nombre del Libro IVA («Período tomado del Libro IVA: …»). */
+  protected readonly periodoDelLibro = signal<string | null>(null);
+  /** Los dos libros cargados no cubren las mismas fechas (va en naranja). */
+  protected readonly avisoFechasLibros = signal<string | null>(null);
+
+  protected async cargarLibro(cliente: string, evento: Event): Promise<void> {
+    const input = evento.target as HTMLInputElement;
+    const archivos = Array.from(input.files ?? []);
+    input.value = '';
+    await this.subirLibros(cliente, archivos);
+  }
+
+  /** El cliente sobre el que se está arrastrando un archivo. */
+  protected readonly libroEncima = signal<string | null>(null);
+
+  protected sobreLibro(ev: DragEvent, cliente: string): void {
+    ev.preventDefault();
+    if (!this.subiendoLibro() && ev.dataTransfer?.types.includes('Files')) this.libroEncima.set(cliente);
+  }
+
+  protected salirDeLibro(ev: DragEvent): void {
+    // Pasar por encima del texto o del botón del mismo cliente no es salir.
+    if (!(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node | null)) this.libroEncima.set(null);
+  }
+
+  protected async soltarLibro(cliente: string, ev: DragEvent): Promise<void> {
+    ev.preventDefault();
+    this.libroEncima.set(null);
+    await this.subirLibros(cliente, Array.from(ev.dataTransfer?.files ?? []));
+  }
+
+  /** Uno o los dos Libros IVA, en cualquier orden: cada uno se reconoce solo. */
+  private async subirLibros(cliente: string, archivos: File[]): Promise<void> {
+    if (!archivos.length || this.subiendoLibro()) return;
+    const validos = archivos.filter((a) => /\.(xlsx|xls|csv)$/i.test(a.name));
+    if (validos.length < archivos.length) {
+      const otros = archivos.filter((a) => !validos.includes(a)).map((a) => `«${a.name}»`).join(', ');
+      await this.alertas.mostrarErrorHumano('Esto no es un Libro IVA', '', `${otros}: el Libro IVA tiene que ser un Excel (.xlsx o .xls) o un .csv.`);
+    }
+    for (const a of validos) await this.subirLibro(cliente, a);
+  }
+
+  /** Se fue a otra pantalla (una subida puede terminar después). */
+  private cerrada = false;
+
+  private async subirLibro(cliente: string, archivo: File): Promise<void> {
+    this.subiendoLibro.set(cliente);
+    try {
+      const subido = await this.api.subirLibroPropio(archivo.name, await base64De(archivo));
+      const op = subido.operacion ?? (await this.preguntarOperacion(subido));
+      if (!op) return;
+      const anterior = this.libros()[cliente]?.[op];
+      this.libros.update((l) => ({ ...l, [cliente]: { ...l[cliente], [op]: subido } }));
+      if (this.cerrada) this.guardado.porAplicar.set(cliente);
+      else this.usarDatosDelLibro(cliente);
+      const n = `${subido.filas} ${subido.filas === 1 ? 'comprobante' : 'comprobantes'}`;
+      this.toast.ok(`Libro IVA ${op} cargado`, `${cliente}: ${n}${anterior ? `. Reemplaza a «${anterior.nombre}»` : ''}`);
+    } catch (e) {
+      this.subiendoLibro.set(null);
+      // 422: el servidor leyó el archivo y no es un Libro IVA (lo que había cargado queda).
+      const noEsLibro = e instanceof ErrorApi && e.estado === 422;
+      await this.alertas.mostrarErrorHumano(
+        noEsLibro ? 'Esto no es un Libro IVA' : 'No se pudo cargar el Libro IVA',
+        e instanceof ErrorApi && !noEsLibro ? e.tecnico : '',
+        mensajeDeError(e),
+      );
+    } finally {
+      this.subiendoLibro.set(null);
+    }
+  }
+
+  /** Solo si ni el nombre ni los comprobantes alcanzan para saberlo. */
+  private async preguntarOperacion(subido: LibroPropioSubido): Promise<'Ventas' | 'Compras' | null> {
+    const r = await this.alertas.elegir(
+      '¿Este Libro IVA es de Compras o de Ventas?',
+      `«${subido.nombre}»: ${subido.duda ?? 'no se pudo saber por el nombre ni por los comprobantes.'}`,
+      'Compras',
+      'Ventas',
+    );
+    return r === 'recomendada' ? 'Compras' : r === 'otra' ? 'Ventas' : null;
+  }
+
+  /**
+   * El período sale del nombre de los Libros IVA: «…-202611-al 24112026» es del
+   * 01/11/2026 al 24/11/2026. Si cubre el mes entero, queda «Mes completo». Con los dos
+   * cargados y cortes distintos, va hasta el más nuevo (un cliente tiene un solo período).
+   */
+  private usarDatosDelLibro(cliente: string): void {
+    const { periodo, operaciones } = this.form.controls;
+    // Con otros clientes elegidos, el período del libro es solo de este cliente: el
+    // panel pasa a mostrarlo y los demás siguen con lo de todos. Si es el único
+    // elegido, va al general.
+    if (this.seleccion().some((n) => n !== cliente)) this.verPeriodoDe(cliente);
+    operaciones.setValue(this.operacionesDeLibros([cliente]));
+    const rangos = this.librosDe(cliente)
+      .map(({ op, libro }) => ({ op, desde: dmyAIso(libro.desde ?? ''), hasta: dmyAIso(libro.hasta ?? '') }))
+      .filter((r) => r.desde && r.hasta)
+      .sort((a, b) => b.hasta.localeCompare(a.hasta));
+    if (!rangos.length) return;
+    const [{ desde, hasta }, otro] = rangos;
+    const finDeMes = aIso(new Date(Number(hasta.slice(0, 4)), Number(hasta.slice(5, 7)), 0));
+    if (desde.endsWith('-01') && desde.slice(0, 7) === hasta.slice(0, 7) && hasta === finDeMes) {
+      periodo.controls.modo.setValue('mes');
+      periodo.controls.mes.setValue(desde.slice(0, 7));
+    } else {
+      periodo.controls.modo.setValue('rango');
+      periodo.controls.desde.setValue(desde);
+      periodo.controls.hasta.setValue(hasta > this.hoyIso ? this.hoyIso : hasta);
+    }
+    periodo.markAsDirty();
+    this.periodoDelLibro.set(`Tomado del Libro IVA de ${cliente}: del ${isoADmy(desde)} al ${isoADmy(hasta)}.`);
+    this.avisoFechasLibros.set(
+      otro && (otro.desde !== desde || otro.hasta !== hasta)
+        ? `Ojo: el de ${otro.op} es del ${isoADmy(otro.desde)} al ${isoADmy(otro.hasta)}; lo que ARCA tenga fuera de esas fechas va a figurar como faltante en ${otro.op}.`
+        : null,
+    );
+  }
+
+  protected quitarLibro(cliente: string, op: 'Ventas' | 'Compras'): void {
+    this.libros.update((l) => {
+      const resto = { ...l[cliente] };
+      delete resto[op];
+      return { ...l, [cliente]: resto };
+    });
+    // El período vuelve a salir del que queda.
+    this.periodoDelLibro.set(null);
+    this.avisoFechasLibros.set(null);
+    if (this.librosDe(cliente).length) this.usarDatosDelLibro(cliente);
+  }
 
   /** Lo que falta para poder ejecutar, en pocas palabras (panel de «Ejecutar»). */
   protected readonly faltan = computed(() => {
@@ -309,8 +645,11 @@ export class NuevoControl {
     const p: { texto: string; seccion: string }[] = [];
     if (f.clientes.invalid) p.push({ texto: 'Elegir clientes', seccion: 't-clientes' });
     if (f.periodo.invalid || !this.periodo()) p.push({ texto: 'Completar el período', seccion: 't-parametros' });
-    if (f.operaciones.invalid) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
-    if (f.xubio.invalid) p.push({ texto: 'Cuenta de Xubio', seccion: 't-xubio' });
+    if (f.operaciones.invalid && !this.operacionesAutomaticas()) p.push({ texto: 'Elegir operaciones', seccion: 't-parametros' });
+    this.libros();
+    if (this.librosFaltantes().length) p.push({ texto: 'Libro IVA del sistema', seccion: 't-libros' });
+    if (this.erroresPropios().length) p.push({ texto: 'Revisar el período de un cliente', seccion: 't-clientes' });
+    if (this.necesitaXubio() && f.xubio.invalid) p.push({ texto: 'Cuenta de Xubio', seccion: 't-xubio' });
     return p;
   });
 
@@ -338,10 +677,14 @@ export class NuevoControl {
   private pedidoControles = 0;
 
   /** Una etiqueta por operación elegida: «1er control», «2do control»… */
+  protected destacado(nombre: string): boolean {
+    return CLIENTES_DESTACADOS.has(nombre.trim().toUpperCase());
+  }
+
   protected etiquetasControl(nombre: string): { texto: string; titulo: string; repetido: boolean }[] {
     const c = this.controles()[nombre];
-    const o = this.valor().operaciones;
-    if (!c || !this.periodo()) return [];
+    const o = this.efectivo(nombre);
+    if (!c || !o.desde) return [];
     const ops = [o?.ventas && (['Ventas', c.ventas] as const), o?.compras && (['Compras', c.compras] as const)].filter(
       (x): x is readonly ['Ventas' | 'Compras', ResumenControl] => !!x,
     );
@@ -359,10 +702,30 @@ export class NuevoControl {
     return [{ texto, titulo: ops.map(detalle).join('\n'), repetido: ops.some(([, r]) => r.realizados > 0) }];
   }
 
+  /** Los elegidos que ya tienen un control terminado de ese mes: avisa, no frena. */
+  protected readonly yaHechos = computed(() => {
+    this.valor();
+    const pedido = this.elegidos().flatMap((c) => {
+      const { desde, hasta, ventas, compras } = this.efectivo(c.nombre);
+      // Sin operación elegida todavía se avisa de las dos.
+      const ninguna = !ventas && !compras;
+      return desde && hasta ? [{ cliente: c.nombre, desde, hasta, ventas: ventas || ninguna, compras: compras || ninguna }] : [];
+    });
+    return yaControlados(this.ejecucion.historial(), pedido);
+  });
+  protected readonly verTodosHechos = signal(false);
+
   private async cargarControles(clientes: string[], desde: string): Promise<void> {
     const n = ++this.pedidoControles;
     try {
-      const r = await this.api.controles(clientes, desde);
+      // Cada cliente con su período: se pregunta una vez por cada «desde» distinto.
+      const grupos = new Map<string, string[]>();
+      for (const nombre of clientes) {
+        const d = untracked(() => this.efectivo(nombre).desde) || desde;
+        grupos.set(d, [...(grupos.get(d) ?? []), nombre]);
+      }
+      const partes = await Promise.all([...grupos].map(([d, nombres]) => this.api.controles(nombres, d)));
+      const r = Object.assign({}, ...partes) as ControlesPorCliente;
       if (n === this.pedidoControles) this.controles.set(r);
     } catch {
       // Es solo informativo: si falla, no se muestran las etiquetas.
@@ -375,6 +738,8 @@ export class NuevoControl {
     effect(() => {
       const clientes = this.seleccion();
       const desde = this.periodo()?.desde;
+      this.porCliente();
+      this.clienteActivo();
       untracked(() => {
         if (!clientes.length || !desde) {
           this.pedidoControles++;
@@ -383,20 +748,44 @@ export class NuevoControl {
       });
     });
 
+    effect(() => {
+      this.soloPropios();
+      this.propios();
+      this.libros();
+      this.valor();
+      untracked(() => this.sincronizarOperaciones());
+    });
+
     void this.clientes.cargar(true);
+    void this.ejecucion.cargarHistorial();
     void this.cargarAjustes();
     this.reaccionarACambios();
 
     // Viene de «Reintentar los que fallaron» (Ejecuciones).
     const reintento = leerReintento(typeof history !== 'undefined' ? history.state : null);
     if (reintento) this.aplicarReintento(reintento);
+    else if (this.guardado.borrador) this.aplicarBorrador(this.guardado.borrador);
     else this.aplicarUltimo();
+    this.destroyRef.onDestroy(() => {
+      this.cerrada = true;
+      this.guardarBorrador();
+    });
+
+    // Un Libro IVA que terminó de subirse mientras se miraba otra pantalla.
+    effect(() => {
+      const cliente = this.guardado.porAplicar();
+      if (!cliente) return;
+      untracked(() => {
+        this.guardado.porAplicar.set(null);
+        if (this.seleccion().includes(cliente)) this.usarDatosDelLibro(cliente);
+      });
+    });
 
     // Errores de conexión de la lista de clientes: toast, no un cartel en el layout.
     // Solo depende del error: el toast se dispara fuera del seguimiento del effect.
     effect(() => {
       const e = this.clientes.error();
-      if (e) untracked(() => void this.alertas.mostrarErrorHumano('No se pudieron cargar los clientes', '', e));
+      if (e) untracked(() => this.toast.error('No se pudieron cargar los clientes', e));
     });
 
     // Si un cliente recordado ya no existe, se saca de la selección.
@@ -452,6 +841,31 @@ export class NuevoControl {
   /** «Se cargó lo del último control»: con «Empezar de cero». */
   protected readonly avisoUltimo = signal<string | null>(null);
 
+  private guardarBorrador(): void {
+    this.guardado.borrador = {
+      clientes: [...this.form.controls.clientes.value],
+      panel: this.foto(),
+      clienteActivo: this.clienteActivo(),
+      general: this.general(),
+      porCliente: this.porCliente(),
+      periodoDelLibro: this.periodoDelLibro(),
+      avisoFechasLibros: this.avisoFechasLibros(),
+      avisoUltimo: this.avisoUltimo(),
+    };
+  }
+
+  /** Se vuelve de otra pantalla: queda como se había dejado. */
+  private aplicarBorrador(b: BorradorControl): void {
+    this.clienteActivo.set(b.clienteActivo);
+    this.general.set(b.general);
+    this.porCliente.set(b.porCliente);
+    this.mostrar(b.panel);
+    this.form.controls.clientes.setValue([...b.clientes]);
+    this.periodoDelLibro.set(b.periodoDelLibro);
+    this.avisoFechasLibros.set(b.avisoFechasLibros);
+    this.avisoUltimo.set(b.avisoUltimo);
+  }
+
   /** Carga clientes, período y operaciones del último control ejecutado desde acá. */
   private aplicarUltimo(): void {
     const u = leerUltimo();
@@ -470,6 +884,10 @@ export class NuevoControl {
     }
     if (u.ventas || u.compras) operaciones.setValue({ ventas: !!u.ventas, compras: !!u.compras });
     clientes.setValue([...u.clientes]);
+    this.avisarUltimo(u);
+  }
+
+  private avisarUltimo(u: UltimoControl): void {
     const cuando = new Date(u.fecha);
     const fecha = isNaN(cuando.getTime()) ? '' : ` (${cuando.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })})`;
     const n = u.clientes.length;
@@ -479,6 +897,11 @@ export class NuevoControl {
   /** «Empezar de cero»: el formulario como la primera vez (el mes en curso, sin clientes). */
   protected empezarDeCero(): void {
     const { periodo, operaciones, clientes } = this.form.controls;
+    this.verPeriodoDe(null, false);
+    this.porCliente.set({});
+    this.libros.set({});
+    this.periodoDelLibro.set(null);
+    this.avisoFechasLibros.set(null);
     periodo.controls.modo.setValue('mes');
     periodo.controls.mes.setValue(this.mesActualIso);
     operaciones.setValue({ ventas: false, compras: false });
@@ -491,7 +914,7 @@ export class NuevoControl {
   @HostListener('document:keydown', ['$event'])
   protected alAtajo(ev: KeyboardEvent): void {
     if (ev.key !== 'Enter' || !(ev.ctrlKey || ev.metaKey)) return;
-    if (document.querySelector('.swal2-container, dialog[open]')) return;
+    if (document.querySelector('.swal2-container, dialog[open]:modal')) return;
     ev.preventDefault();
     if (!this.ejecucion.enviando() && !this.ejecucion.hayActiva()) void this.ejecutar();
   }
@@ -505,8 +928,13 @@ export class NuevoControl {
     const [dd, mm, aaaa] = r.desde.split('/');
     const [hd, hm, ha] = r.hasta.split('/');
     const { periodo, operaciones, clientes } = this.form.controls;
-    const finDeAnio = (hm === '12' && hd === '31') || r.hasta === isoADmy(this.hoyIso);
-    if (dd === '01' && mm === hm && aaaa === ha) {
+    const hoyDmy = isoADmy(this.hoyIso);
+    const finDeAnio = (hm === '12' && hd === '31') || r.hasta === hoyDmy;
+    // Mes completo solo si llega al último día del mes (o a hoy, si el mes corre):
+    // un rango del 01/11 al 15/11 tiene que volver como rango, no como todo noviembre.
+    const ultimoDia = dos(new Date(Number(ha), Number(hm), 0).getDate());
+    const finDeMes = hd === ultimoDia || r.hasta === hoyDmy;
+    if (dd === '01' && mm === hm && aaaa === ha && finDeMes) {
       periodo.controls.modo.setValue('mes');
       periodo.controls.mes.setValue(`${aaaa}-${mm}`);
     } else if (dd === '01' && mm === '01' && aaaa === ha && finDeAnio && this.anios.includes(aaaa)) {
@@ -519,11 +947,21 @@ export class NuevoControl {
     }
     operaciones.setValue({ ventas: !!r.ventas, compras: !!r.compras });
     clientes.setValue([...r.clientes]);
+    // Tras cargar los faltantes hace falta el Libro IVA nuevo: el de antes daría lo mismo.
+    if (r.trasSubir) this.libros.update((l) => Object.fromEntries(Object.entries(l).filter(([c]) => !r.clientes.includes(c))));
+    // De los Libros IVA ya cargados solo sirven los del período que se reintenta.
+    this.libros.update((l) =>
+      Object.fromEntries(
+        Object.entries(l).map(([c, ops]) => [c, Object.fromEntries(Object.entries(ops).filter(([, x]) => x.desde === r.desde && x.hasta === r.hasta))]),
+      ),
+    );
     const n = r.clientes.length;
     const cuando = new Date(r.creada);
     const fecha = isNaN(cuando.getTime()) ? '' : ` del ${cuando.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })}`;
     this.avisoReintento.set(
-      `Reintento del control${fecha}: se ${n === 1 ? 'cargó el cliente que falló' : `cargaron los ${n} clientes que fallaron`}, con el mismo período y las mismas operaciones. Revisá y ejecutá.`,
+      r.trasSubir
+        ? `Para confirmar lo que cargaste: ${r.clientes.join(', ')}, con el período del control${fecha}; si después no falta nada, queda «Al día».`
+        : `Reintento del control${fecha}: se ${n === 1 ? 'cargó el cliente que falló' : `cargaron los ${n} clientes que fallaron`}, con el mismo período y las mismas operaciones. Revisá y ejecutá.`,
     );
     // Si se recarga la página, el formulario no se vuelve a pisar.
     try {
@@ -541,7 +979,7 @@ export class NuevoControl {
       // La clave guardada cambia lo que valida Xubio.
       this.form.controls.xubio.updateValueAndValidity();
     } catch (e) {
-      void this.alertas.mostrarErrorHumano('No se pudo hablar con el servidor', '', mensajeDeError(e, 'No se cargaron los ajustes.'));
+      this.toast.error('No se pudo hablar con el servidor', mensajeDeError(e, 'No se cargaron los ajustes.'));
     }
   }
 
@@ -565,6 +1003,12 @@ export class NuevoControl {
   }
 
   protected quitar(nombre: string): void {
+    if (this.clienteActivo() === nombre) this.verPeriodoDe(null, false);
+    this.porCliente.update((p) => {
+      const resto = { ...p };
+      delete resto[nombre];
+      return resto;
+    });
     this.setClientes(this.form.controls.clientes.value.filter((n) => n !== nombre));
   }
 
@@ -574,7 +1018,9 @@ export class NuevoControl {
   }
 
   protected limpiar(): void {
+    this.verPeriodoDe(null, false);
     this.setClientes([]);
+    this.porCliente.set({});
   }
 
   /** Enter en el buscador: si queda uno solo, se suma. */
@@ -605,8 +1051,19 @@ export class NuevoControl {
   protected async ejecutar(): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
     this.intentado.set(true);
+    // Lo del cliente que está a la vista se guarda y el panel vuelve a lo de todos.
+    this.verPeriodoDe(null);
+    this.sincronizarOperaciones();
     const periodo = this.periodo();
-    if (this.form.invalid || !periodo) {
+    const f = this.form.controls;
+    const incompleto =
+      f.clientes.invalid ||
+      f.periodo.invalid ||
+      f.operaciones.invalid ||
+      (this.necesitaXubio() && f.xubio.invalid) ||
+      this.librosFaltantes().length > 0 ||
+      this.erroresPropios().length > 0;
+    if (incompleto || !periodo) {
       // Sin ventana: lo que falta está escrito al lado del botón; se lleva a la primera sección.
       this.form.markAllAsTouched();
       const primera = this.faltan()[0];
@@ -647,10 +1104,14 @@ export class NuevoControl {
         pasos: TODOS_LOS_PASOS,
         carpeta: '',
         xubio: { usuario: v.xubio.usuario.trim(), clave: v.xubio.clave, recordar: v.xubio.recordar },
+        libros: Object.fromEntries(
+          this.propios().map((c) => [c.nombre, Object.fromEntries(this.opsDe(c.nombre).map((op) => [op, this.libros()[c.nombre]?.[op]?.id ?? '']))]),
+        ),
+        por_cliente: this.pedidoPorCliente(v.clientes),
       });
       this.form.controls.xubio.controls.clave.reset('');
       const p = v.periodo;
-      guardarUltimo({
+      const ultimo: UltimoControl = {
         clientes: v.clientes,
         modo: p.modo,
         mes: p.mes,
@@ -660,7 +1121,10 @@ export class NuevoControl {
         ventas: v.operaciones.ventas,
         compras: v.operaciones.compras,
         fecha: new Date().toISOString(),
-      });
+      };
+      guardarUltimo(ultimo);
+      // Al volver queda lo mismo cargado, con «Empezar de cero».
+      this.avisarUltimo(ultimo);
       this.toast.ok('Control iniciado', `${v.clientes.length} cliente(s) · ${this.resumen()}`);
       void this.router.navigate(['/ejecuciones', ej.id]);
     } catch (e) {
@@ -668,4 +1132,20 @@ export class NuevoControl {
       void this.alertas.mostrarErrorHumano('No se pudo iniciar el control', e instanceof ErrorApi ? e.tecnico : '', mensajeDeError(e));
     }
   }
+}
+
+/** «24/11/2026» -> «2026-11-24» (vacío si no es una fecha). */
+function dmyAIso(dmy: string): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dmy.trim());
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+
+/** El archivo en base64 (sin el prefijo «data:…;base64,»). */
+function base64De(archivo: Blob): Promise<string> {
+  return new Promise((ok, mal) => {
+    const lector = new FileReader();
+    lector.onload = () => ok(String(lector.result).split(',', 2)[1] ?? '');
+    lector.onerror = () => mal(new Error('No se pudo leer el archivo.'));
+    lector.readAsDataURL(archivo);
+  });
 }

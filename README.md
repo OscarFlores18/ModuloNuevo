@@ -146,8 +146,10 @@ Queda en <http://localhost:4210> y consume la API de `http://localhost:8000/api`
 | `MODULONUEVO_HEADLESS` | `1` | los bots corren sin ventana; `0` muestra Chrome (solo en una PC con pantalla) |
 | `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
 | `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío usa el que instala Playwright |
-| `MODULONUEVO_BASIC_AUTH` | vacío | `usuario:clave` para proteger un despliegue público |
-| `MODULONUEVO_DIALOGOS` | `1` en Windows local; `0` con `HEADLESS` o `BASIC_AUTH` | `1`: «Descargar» abre ventanas de Windows en la PC del backend. `0` (servidor): se baja por el navegador y «Descargar todos» da un `.zip` con `<Cliente>/<MMAAAA>/(Ventas\|Compras)` |
+| `MODULONUEVO_LOGIN` | `0` (`1` en el `Dockerfile`) | pide ingresar con usuario y contraseña; necesita `DATABASE_URL` |
+| `DATABASE_URL` | vacío | PostgreSQL donde quedan los controles, los usuarios y los datos; vacío, en archivos |
+| `MODULONUEVO_MASTER_KEY` | vacío | cifra lo que se guarda en la base (32 caracteres o más) |
+| `MODULONUEVO_DIALOGOS` | `1` en Windows local; `0` con `HEADLESS` o `MODULONUEVO_LOGIN` | `1`: «Descargar» abre ventanas de Windows en la PC del backend. `0` (servidor): se baja por el navegador y «Descargar todos» da un `.zip` con `<Cliente>/<MMAAAA>/(Ventas\|Compras)` |
 | `PORT` | `8000` | puerto que usa el comando de arranque en Render |
 
 ### API (resumen)
@@ -236,60 +238,16 @@ sirve desde la raíz (`MODULONUEVO_FRONT_DIST`).
 
 ### Docker (mismo entorno que Render)
 
-El `Dockerfile` compila Angular en una etapa Node y lo sirve desde FastAPI:
-
-```bash
-docker build -t control-facturas .
-docker run --rm -p 8000:8000 control-facturas
-```
-
-Abrí <http://127.0.0.1:8000>. La imagen ya trae Chromium para los bots en modo
-headless. Los datos (`config.json`, salidas y logs) quedan en `/data` dentro del
-contenedor; para conservarlos entre reinicios montá un volumen:
-
-```bash
-docker run --rm -p 8000:8000 -v control-datos:/data control-facturas
-```
+El `Dockerfile` compila Angular en una etapa Node y lo sirve desde FastAPI. Necesita una
+base de datos: los comandos para probarlo en la PC están al final de
+[`docs/PUBLICAR.md`](docs/PUBLICAR.md).
 
 ---
 
-## Desplegar en Render
+## Publicar (Render)
 
-El repositorio incluye `render.yaml` y un `Dockerfile`, así que se puede crear
-el servicio como **Blueprint** (detecta `render.yaml`) o como **Web Service**
-con runtime **Docker** y `Dockerfile` en la raíz.
-
-Configuración que ya queda en `render.yaml`:
-
-| Ajuste | Valor |
-|---|---|
-| Health check | `/health` |
-| Arranque | `uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT` |
-| Frontend | se compila en la imagen y se sirve en `/` |
-| API | `/api` en el mismo dominio (sin CORS) |
-| Navegador | Chromium headless (`MODULONUEVO_HEADLESS=1`) |
-| Datos | `/data` (efímero) |
-
-Pasos:
-
-1. Subir la rama a GitHub (Render despliega `main` por defecto).
-2. En Render: **New > Blueprint** y elegir el repositorio, o **New > Web
-   Service** con runtime Docker.
-3. Definir `MODULONUEVO_BASIC_AUTH` con `usuario:clave` en el panel. Si queda
-   vacío, la URL es pública y cualquiera puede cargar clientes y lanzar jobs.
-4. Esperar el build (instala dependencias, Chromium y compila Angular).
-5. Abrir la URL del servicio: el navegador pide usuario y clave una sola vez.
-
-Advertencias para el testeo en Render:
-
-- El disco de Render es **efímero**: cada deploy borra `config.json`, las
-  salidas y los logs. Para conservarlos hay que montar un disco en `/data`
-  (plan pago).
-- Los bots abren Chromium en el servidor. ARCA y Xubio pueden pedir doble
-  factor o captcha y bloquear IPs de datacenter: la UI y la API se pueden
-  probar en Render, pero las corridas reales conviene hacerlas en la máquina
-  con Chrome visible.
-- No cargar credenciales reales en un despliegue público de prueba.
+Con inicio de sesión, perfiles y base de datos: los pasos, los planes y cómo conectar
+ContadorWeb están en [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
 
 ### Cómo corre un control
 

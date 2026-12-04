@@ -8,8 +8,8 @@ queda arriba de todo para que no se esconda detrás de Chrome.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 _lock = threading.Lock()
 

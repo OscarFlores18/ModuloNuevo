@@ -1,4 +1,7 @@
-@if (!sesion.sinSesion() && perspectiva.necesitaElegir()) {
+@if (sesion.necesitaIngresar()) {
+<!-- Versión web sin sesión -->
+<app-ingreso />
+} @else if (!sesion.sinSesion() && perspectiva.necesitaElegir()) {
 <!-- Sin perspectiva elegida: «¿Cómo deseas ingresar?» -->
 <app-elegir-perfil (elegido)="alElegirPerfil()" />
 } @else {
@@ -13,13 +16,8 @@
           <span class="cf-version" [title]="compilado() ? 'Versión ' + version() + ', armada el ' + compilado() : 'Versión ' + version()">v{{ version() }}</span>
         }
       </h1>
-      <div class="flex items-center text-sm text-slate-200">
-        Actualizado:&nbsp;
-        <span class="font-extrabold text-white">{{ ultimaActualizacion() ? formatearFecha(ultimaActualizacion()!) : '—' }}</span>
-        <button type="button" class="ml-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/30 align-middle text-white transition-colors hover:bg-white/15 disabled:opacity-60" (click)="actualizar()" [disabled]="actualizando()" [attr.aria-label]="actualizando() ? 'Actualizando' : 'Actualizar'" title="Actualizar: vuelve a traer clientes y ejecuciones del servidor">
-          <svg class="h-3.5 w-3.5" [class.animate-spin]="actualizando()" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" /></svg>
-        </button>
-        <button type="button" class="cf-ayuda-recorrido ml-1.5" data-tour="ayuda-recorrido" (click)="verRecorrido()" aria-label="Ver el recorrido de esta pantalla" title="¿Cómo se usa esta pantalla? Ver el recorrido">?</button>
+      <div class="flex items-center">
+        <button type="button" class="cf-ayuda-recorrido ml-1.5" data-tour="ayuda-recorrido" (click)="verRecorrido()" aria-label="Ayuda: cómo se usa esta pantalla" title="Ayuda: te muestro paso a paso cómo se usa esta pantalla">?</button>
       </div>
     </div>
 
@@ -36,7 +34,16 @@
           }
         </a>
         <a routerLink="/convertir-aux" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Subir a Xubio</a>
-        <a routerLink="/pasar-a-excel" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">Pasar a Excel</a>
+        <a routerLink="/pasar-a-excel" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
+          Conversor de facturas
+          @if (lectura.leyendo()) {
+            <span class="cf-tab-badge" title="Está leyendo: podés seguir en otra pantalla"><span class="mf-punto mf-latido" aria-hidden="true"></span>Leyendo…</span>
+          } @else if (lectura.resultado() === 'listo') {
+            <span class="cf-tab-badge !bg-emerald-600" title="Terminó de leer: entrá para revisarlo">✓ Listo</span>
+          } @else if (lectura.resultado() === 'error') {
+            <span class="cf-tab-badge !bg-red-600" title="No se pudo leer: entrá para ver por qué">No se leyó</span>
+          }
+        </a>
         <a routerLink="/clientes" routerLinkActive="activo" ariaCurrentWhenActive="page" class="cf-tab">
           Clientes
           @if (clientes.lista().length) {
@@ -48,7 +55,11 @@
       <!-- Controles de la derecha -->
       <div class="flex flex-wrap items-center gap-2">
         @if (sesion.conectado() && sesion.usuario(); as u) {
-          <span class="cf-control inline-flex items-center" [title]="rolesDe(u)">{{ u.nombre }}</span>
+          @if (sesion.administra()) {
+            <a routerLink="/usuarios" routerLinkActive="activo" class="cf-control cf-control-gris inline-flex items-center">Usuarios</a>
+          }
+          <span class="cf-control inline-flex items-center" [title]="u.nivel_nombre ?? ''">{{ u.nombre }}{{ u.nivel_nombre && u.nivel_nombre !== u.nombre ? ' · ' + u.nivel_nombre : '' }}</span>
+          <button type="button" class="cf-control cf-control-gris" (click)="sesion.salir()">Salir</button>
         }
         @if (perspectiva.vistasActivas) {
           <span class="cf-vista" [class.cf-vista-total]="perspectiva.canEdit()"
@@ -77,17 +88,12 @@
         <p>Los bots entran a ARCA y Xubio con Google Chrome y {{ enEstaPc() ? 'esta PC' : 'el servidor' }} no lo tiene instalado. Instalalo desde google.com/chrome y volvé a abrir la app.</p>
       </div>
     }
+    <app-aviso-actualizacion />
     <router-outlet />
   }
 
   <footer class="mf-pie">
     <span>Control de Facturas{{ version() ? ' · versión ' + version() : '' }}{{ compilado() ? ' · armada el ' + compilado() : '' }}</span>
-    <span class="mf-sep">·</span>
-    <span>{{ enEstaPc() ? 'Los bots usan Google Chrome de esta computadora' : 'Los bots corren en el servidor' }}</span>
-    @if (!sesion.conectado()) {
-      <span class="mf-sep">·</span>
-      <span>Modo local</span>
-    }
   </footer>
 </main>
 
@@ -103,4 +109,5 @@
 }
 
 <app-toasts />
+<app-ultima-descarga />
 <app-recorrido />

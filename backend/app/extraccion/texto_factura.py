@@ -11,8 +11,20 @@ from __future__ import annotations
 import re
 
 from .modelo import (
-    EXENTO, IVAS, NETO_TOTAL, NO_GRAVADO, OTROS, TOTAL,
-    Comprobante, Parte, codigo_tipo, cuit_valido, fecha, importe, norm,
+    EXENTO,
+    IVAS,
+    NETO_TOTAL,
+    NO_GRAVADO,
+    OTROS,
+    TIPOS,
+    TOTAL,
+    Comprobante,
+    Parte,
+    codigo_tipo,
+    cuit_valido,
+    fecha,
+    importe,
+    norm,
 )
 
 # «1.210,00», «1,210.00» o «1210,00» (en ese orden, para no cortar el número).
@@ -49,13 +61,16 @@ def _razones_sociales(texto: str) -> list[str]:
 
 
 def _tipo(texto: str) -> int | None:
-    if m := _buscar(r"C[OÓ]D(?:IGO)?\.?\s*(?:N[°º.*o]?\s*)?:?\s*(\d{2,3})\b", texto):
-        return int(m.group(1))
+    # «COD. 01», «COD 03», «Código Nº 01», «Codigo N? 01» (el «°» mal codificado), «COD. 011».
+    if m := _buscar(r"C[OÓ]D(?:IGO)?\.?\s*(?:N\s*[°º.*o?]?\s*)?:?\s*0?(\d{1,3})\b", texto):
+        if (codigo := int(m.group(1))) in TIPOS:
+            return codigo
     n = norm(texto)
     letra = None
-    # La letra suele estar sola en una línea, en el recuadro de arriba.
-    if m := re.search(r"(?m)^\s*([ABCEM])\s*$", texto):
-        letra = m.group(1)
+    # La letra suele estar sola en una línea, en el recuadro de arriba, o al principio
+    # del renglón del tipo («A   Nota de Credito», «C FACTURA»).
+    if m := re.search(r"(?m)^\s*([ABCEM])\s*$", texto) or re.search(r"(?im)^\s*([ABCEM])\s+(?=factura|nota\s+de|n[uú]mero|n[°º])", texto):
+        letra = m.group(1).upper()
     clase = None
     if re.search(r"nota de credito", n):
         clase = "nota de credito"
@@ -78,9 +93,7 @@ def comprobante_del_texto(texto: str, archivo: str, pagina: int | None, metodo: 
     c = Comprobante(archivo=archivo, pagina=pagina, metodo=metodo)
     c.tipo = _tipo(texto)
 
-    if m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s*(?:Comp(?:robante)?\.?\s*)?N(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{1,8})", texto):
-        c.punto_venta, c.numero = int(m.group(1)), int(m.group(2))
-    elif m := _buscar(r"\bN(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{4,5})\s*-\s*(\d{8})\b", texto) or _buscar(r"\b(\d{4,5})\s*-\s*(\d{8})\b", texto):
+    if (m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})\s*(?:Comp(?:robante)?\.?\s*)?N(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{1,8})", texto)) or (m := _buscar(r"\bN(?:ro|°|º|úmero)?\.?\s*:?\s*(\d{4,5})\s*-\s*(\d{8})\b", texto) or _buscar(r"\b(\d{4,5})\s*-\s*(\d{8})\b", texto)):
         c.punto_venta, c.numero = int(m.group(1)), int(m.group(2))
     else:
         if m := _buscar(r"Punto\s+de\s+Venta\s*:?\s*(\d{1,5})", texto):
@@ -88,9 +101,7 @@ def comprobante_del_texto(texto: str, archivo: str, pagina: int | None, metodo: 
         if m := _buscar(r"Comp(?:robante)?\.?\s*N(?:ro|°|º)\.?\s*:?\s*(\d{1,8})", texto):
             c.numero = int(m.group(1))
 
-    if m := _buscar(r"Fecha\s+(?:de\s+)?Emisi\S{1,3}n\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto):
-        c.fecha = fecha(m.group(1))
-    elif m := _buscar(r"Fecha\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto) or _buscar(r"\b(\d{2}/\d{2}/\d{4})\b", texto):
+    if (m := _buscar(r"Fecha\s+(?:de\s+)?Emisi\S{1,3}n\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto)) or (m := _buscar(r"Fecha\s*:?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})", texto) or _buscar(r"\b(\d{2}/\d{2}/\d{4})\b", texto)):
         c.fecha = fecha(m.group(1))
 
     if m := _buscar(r"C\.?\s?A\.?\s?E\.?\s*(?:N[°º.*o]?)?\s*:?\s*(\d{14})\b", texto):

@@ -13,6 +13,8 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 def health(jobs: JobManager = Depends(get_jobs)) -> dict[str, object]:
+    if config.LOGIN:  # es público: solo lo que necesita Render
+        return {"status": "ok"}
     return {
         "status": "ok",
         "worker": "ocupado" if jobs.en_ejecucion else "libre",

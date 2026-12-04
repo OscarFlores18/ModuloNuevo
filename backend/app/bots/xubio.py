@@ -14,7 +14,7 @@ solo se cambia de empresa antes de bajar cada libro.
 import os
 import re
 import time
-from typing import Callable
+from collections.abc import Callable
 from urllib.parse import urljoin
 
 from playwright.sync_api import Page, sync_playwright
@@ -23,7 +23,12 @@ from ..core import config
 from ..core.errors import TimeoutDescarga
 from ..core.models import BotResult
 from .navegador import como_fuente, lanzar, nuevo_contexto
-from .xubio_common import cambiar_empresa, crear_matar_popup, enlace_empresa, login_xubio
+from .xubio_common import (
+    cambiar_empresa,
+    crear_matar_popup,
+    enlace_empresa,
+    login_xubio,
+)
 
 
 def procesar_informe_individual(
@@ -54,23 +59,24 @@ def procesar_informe_individual(
         page.goto(urljoin(page.url, url_menu))
     page.mouse.move(0, 0)
 
-    page.wait_for_selector(f"{selector_iframe} iframe", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    iframe = page.frame_locator(f"{selector_iframe} iframe")
-
-    # A veces el iframe del libro aparece pero su formulario no se carga (pasaba
-    # sobre todo al ir de Ventas a Compras). Se espera el campo y, si no llega,
-    # se recarga el libro por URL una vez antes de rendirse.
-    campo_desde = iframe.locator("input[formcontrolname='fechaDesdeControl']")
-    try:
-        campo_desde.wait_for(state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    except Exception:
-        log(f"      [INFO]: El formulario del Libro {tipo_reporte} no cargó; se recarga la página.")
-        page.goto(urljoin(page.url, url_menu))
+    def abrir_formulario(recargar: bool):
+        """El iframe del libro con el formulario ya visible. A veces el iframe
+        aparece pero su formulario no se carga (pasaba sobre todo al ir de Ventas a
+        Compras): se recarga el libro por URL una vez antes de rendirse."""
+        if recargar:
+            page.goto(urljoin(page.url, url_menu))
         page.wait_for_selector(f"{selector_iframe} iframe", timeout=config.PLAYWRIGHT_ESPERA_MS)
-        iframe = page.frame_locator(f"{selector_iframe} iframe")
-        iframe.locator("input[formcontrolname='fechaDesdeControl']").wait_for(
-            state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS
-        )
+        marco = page.frame_locator(f"{selector_iframe} iframe")
+        try:
+            marco.locator("input[formcontrolname='fechaDesdeControl']").wait_for(
+                state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS
+            )
+        except Exception:
+            if recargar:
+                raise
+            log(f"      [INFO]: El formulario del Libro {tipo_reporte} no cargó; se recarga la página.")
+            return abrir_formulario(True)
+        return marco
 
     def escribir_fecha(input_locator, valor):
         input_locator.click()
@@ -82,67 +88,75 @@ def procesar_informe_individual(
         )
         page.wait_for_timeout(100)
 
-    input_desde = iframe.locator("input[formcontrolname='fechaDesdeControl']")
-    escribir_fecha(input_desde, fecha_desde)
+    def consultar(iframe) -> str:
+        """Completa el filtro, aprieta «Aplicar» y espera: «datos», «vacio» o «timeout»."""
+        escribir_fecha(iframe.locator("input[formcontrolname='fechaDesdeControl']"), fecha_desde)
+        escribir_fecha(iframe.locator("input[formcontrolname='fechaHastaControl']"), fecha_hasta)
 
-    input_hasta = iframe.locator("input[formcontrolname='fechaHastaControl']")
-    escribir_fecha(input_hasta, fecha_hasta)
+        # Combobox "Default"
+        try:
+            iframe.locator("mat-select[formcontrolname='selectorControl']").click(timeout=5000)
+            iframe.locator("mat-option").first.wait_for(timeout=5000)
+            cantidad_opciones = iframe.locator("mat-option").count()
+            for i in range(cantidad_opciones):
+                opcion = iframe.locator("mat-option").nth(i)
+                texto = opcion.inner_text().strip()
+                if not texto or "Buscar" in texto or "Seleccionar todos" in texto:
+                    continue
 
-    # Combobox "Default"
-    try:
-        iframe.locator("mat-select[formcontrolname='selectorControl']").click(timeout=5000)
-        iframe.locator("mat-option").first.wait_for(timeout=5000)
-        cantidad_opciones = iframe.locator("mat-option").count()
-        for i in range(cantidad_opciones):
-            opcion = iframe.locator("mat-option").nth(i)
-            texto = opcion.inner_text().strip()
-            if not texto or "Buscar" in texto or "Seleccionar todos" in texto:
-                continue
+                esta_tildado = opcion.get_attribute("aria-selected") == "true"
+                if texto == "default":
+                    if not esta_tildado:
+                        opcion.evaluate("nodo => nodo.click()")
+                        page.wait_for_timeout(100)
+                else:
+                    if esta_tildado:
+                        opcion.evaluate("nodo => nodo.click()")
+                        page.wait_for_timeout(100)
 
-            esta_tildado = opcion.get_attribute("aria-selected") == "true"
-            if texto == "default":
-                if not esta_tildado:
-                    opcion.evaluate("nodo => nodo.click()")
-                    page.wait_for_timeout(100)
-            else:
-                if esta_tildado:
-                    opcion.evaluate("nodo => nodo.click()")
-                    page.wait_for_timeout(100)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+        except Exception as e:
+            log(f"      [AVISO]: Falló configuración del filtro default. Detalle: {e}")
 
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(150)
-    except Exception as e:
-        log(f"      [AVISO]: Falló configuración del filtro default. Detalle: {e}")
+        # Checkbox por DOM
+        try:
+            iframe.locator("mat-checkbox input[type='checkbox']").first.uncheck(
+                force=True, timeout=2000
+            )
+        except Exception:
+            pass
 
-    # Checkbox por DOM
-    try:
-        iframe.locator("mat-checkbox input[type='checkbox']").first.uncheck(
-            force=True, timeout=2000
-        )
-    except Exception:
-        pass
+        iframe.locator("button:has-text('Aplicar')").click()
 
-    iframe.locator("button:has-text('Aplicar')").click()
+        boton = iframe.locator('[id="exportar aut_exportar"]')
+        texto_vacio = iframe.locator('text="No hay registros para mostrar"')
+        # Se revisa cada 0,25 s hasta 3 min. `count()` primero: `is_enabled()` sobre un
+        # botón que todavía no existe se queda esperando 30 s antes de contestar.
+        limite = time.monotonic() + 180
+        while time.monotonic() < limite:
+            if boton.count() and boton.is_enabled():
+                return "datos"
+            if texto_vacio.count() and texto_vacio.is_visible():
+                return "vacio"
+            page.wait_for_timeout(250)
+        return "timeout"
 
-    # Exportación Inteligente
+    iframe = abrir_formulario(False)
     log(f"   -> Esperando respuesta de Xubio para {tipo_reporte}...")
+    respuesta = consultar(iframe)
+    if respuesta == "vacio":
+        # «No hay registros» no se cree a la primera: recién cambiada la empresa,
+        # Xubio lo mostraba al instante (antes de traer los datos de la empresa
+        # nueva) y el control salía lleno de «no está subido a Xubio»; el segundo
+        # control del mismo mes ya traía todo (controles del 20 y 27/11/2026).
+        log(f"      [INFO]: Xubio dice que no hay registros en {tipo_reporte}; se confirma recargando el libro...")
+        page.wait_for_timeout(3000)
+        iframe = abrir_formulario(True)
+        respuesta = consultar(iframe)
     boton_exportar = iframe.locator('[id="exportar aut_exportar"]')
-    texto_vacio = iframe.locator('text="No hay registros para mostrar"')
-
-    hay_datos = False
-    esta_vacio = False
-
-    # Se revisa cada 0,25 s hasta 3 min. `count()` primero: `is_enabled()` sobre un
-    # botón que todavía no existe se queda esperando 30 s antes de contestar.
-    limite = time.monotonic() + 180
-    while time.monotonic() < limite:
-        if boton_exportar.count() and boton_exportar.is_enabled():
-            hay_datos = True
-            break
-        if texto_vacio.count() and texto_vacio.is_visible():
-            esta_vacio = True
-            break
-        page.wait_for_timeout(250)
+    hay_datos = respuesta == "datos"
+    esta_vacio = respuesta == "vacio"
 
     if hay_datos:
         log(f"      [INFO]: Datos encontrados. Descargando Excel de {tipo_reporte}...")
@@ -207,14 +221,14 @@ def preparar_importacion_arca(
     except Exception:
         pass
     page.locator("a:visible", has_text=re.compile(rf"^\s*{menu}\s*$")).first.click(timeout=10000)
-    page.locator("a:visible", has_text=re.compile(rf"^\s*{listado}\s*$", re.I)).first.click(timeout=10000)
+    page.locator("a:visible", has_text=re.compile(rf"^\s*{listado}\s*$", re.IGNORECASE)).first.click(timeout=10000)
     page.mouse.move(0, 0)
 
     acciones = page.locator("button:visible, a:visible", has_text=re.compile(r"^\s*Acciones\s*$"))
     acciones.first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
     acciones.first.click()
     page.locator("a:visible", has_text=re.compile(r"^\s*Importar\s*$")).first.click(timeout=10000)
-    page.locator("li:visible", has_text=re.compile(r"Desde Mis Comprobantes", re.I)).first.click(timeout=10000)
+    page.locator("li:visible", has_text=re.compile(r"Desde Mis Comprobantes", re.IGNORECASE)).first.click(timeout=10000)
 
     # El formulario vive en un iframe de app.xubio.com.
     page.wait_for_selector("iframe[src*='importacion-csv-afip']", timeout=config.PLAYWRIGHT_ESPERA_MS)
@@ -247,13 +261,13 @@ def preparar_importacion_arca(
 # Lo que dice Xubio después de «Importar». Nunca se vio la pantalla de resultado
 # (no se puede probar sin importar de verdad), así que se reconoce por palabras.
 _RESULTADO_OK = re.compile(
-    r"import(?:aron|ó|ado|ados|ada|adas)\b|correctamente|con [ée]xito|exitosa|se (?:generaron|crearon|registraron)", re.I
+    r"import(?:aron|ó|ado|ados|ada|adas)\b|correctamente|con [ée]xito|exitosa|se (?:generaron|crearon|registraron)", re.IGNORECASE
 )
 _RESULTADO_MAL = re.compile(
-    r"\berror|no se pudo|no se pudieron|inv[aá]lid|rechaz|fall[oó]|ya (?:existe|fue|est[aá])|duplicad", re.I
+    r"\berror|no se pudo|no se pudieron|inv[aá]lid|rechaz|fall[oó]|ya (?:existe|fue|est[aá])|duplicad", re.IGNORECASE
 )
 # Si Xubio pide confirmar («¿Desea importar…?»), estos botones siguen adelante.
-_CONFIRMAR = re.compile(r"^\s*(Aceptar|Confirmar|S[ií]|Continuar|Importar)\s*$", re.I)
+_CONFIRMAR = re.compile(r"^\s*(Aceptar|Confirmar|S[ií]|Continuar|Importar)\s*$", re.IGNORECASE)
 ESPERA_RESULTADO_MS = 120_000
 
 _JS_TEXTO_VISIBLE = r"""() => {
@@ -379,6 +393,191 @@ def importar_arca(
     return salida
 
 
+# «Acciones > Importar > Desde Excel» del listado de comprobantes: un cuadro de
+# Xubio (FAFPopup) con el archivo .xls (formato 2003) y el botón «Importar».
+_LISTADOS = {"Compras": "/NXV/compras/comprobantes-de-compra", "Ventas": "/NXV/ventas/comprobantes-de-venta"}
+_JS_POPUPS = r"""() => {
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const textos = [];
+  for (const el of document.querySelectorAll('.FAFPopup, #overDiv, [class*=Popup], [class*=popup]')) {
+    if (!visible(el)) continue;
+    const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length < 1500 && !textos.includes(t)) textos.push(t);
+  }
+  return textos;
+}"""
+
+
+def _carteles(page: Page) -> list[str]:
+    textos = _textos_visibles(page)
+    try:
+        for t in page.evaluate(_JS_POPUPS) or []:
+            if t not in textos:
+                textos.append(t)
+    except Exception:
+        pass
+    return textos
+
+
+def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Callable[[str], None] = print) -> dict:
+    """Abre «Importar > Desde Excel» de la operación y carga el .xls, sin importar."""
+    if operacion not in _LISTADOS:
+        raise ValueError(f"Operación desconocida: {operacion}")
+    log(f"   -> Xubio: {operacion} > Comprobantes > Acciones > Importar > Desde Excel...")
+    page.goto(urljoin("https://xubio.com", _LISTADOS[operacion]))
+    try:
+        page.get_by_role("button", name="Rechazarlas todas").click(timeout=1500)
+    except Exception:
+        pass
+    acciones = page.locator("button:visible, a:visible", has_text=re.compile(r"^\s*Acciones\s*$"))
+    acciones.first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
+    acciones.first.click()
+    page.locator("a:visible", has_text=re.compile(r"^\s*Importar\s*$")).first.click(timeout=10000)
+    page.locator("li:visible", has_text=re.compile(r"Desde Excel", re.IGNORECASE)).first.click(timeout=10000)
+    entrada = page.locator("input[name='FILE_importar_xlsFile']").first
+    entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
+    entrada.set_input_files(ruta_xls)
+    log(f"      [OK]: Archivo cargado: {os.path.basename(ruta_xls)}")
+    boton = page.locator("a[wdgname='AplicacionImportar']:visible").first
+    return {"archivo_cargado": True, "boton_importar_habilitado": bool(boton.count())}
+
+
+def importar_excel(
+    page: Page,
+    operacion: str,
+    ruta_xls: str,
+    log: Callable[[str], None] = print,
+    espera_ms: int = ESPERA_RESULTADO_MS,
+) -> dict:
+    """Carga el .xls en «Importar desde Excel», aprieta «Importar» y lee la
+    respuesta. Igual que `importar_arca`: ``importado`` True, False o None."""
+    salida = abrir_importacion_excel(page, operacion, ruta_xls, log=log)
+    salida.update(importado=None, mensaje="")
+    if not salida["boton_importar_habilitado"]:
+        salida.update(importado=False, mensaje="Xubio no mostró el botón «Importar».")
+        return salida
+    antes = set(_carteles(page))
+    page.on("dialog", lambda d: d.accept())
+    log("   -> Apretando «Importar» en Xubio...")
+    page.locator("a[wdgname='AplicacionImportar']:visible").first.click(timeout=10000)
+    limite = time.monotonic() + espera_ms / 1000
+    nuevos: list[str] = []
+    confirmado = False
+    while time.monotonic() < limite:
+        page.wait_for_timeout(700)
+        nuevos = [t for t in _carteles(page) if t not in antes]
+        mal = [t for t in nuevos if _RESULTADO_MAL.search(t)]
+        ok = [t for t in nuevos if _RESULTADO_OK.search(t)]
+        if mal:
+            salida.update(importado=False, mensaje=mal[0])
+            break
+        if ok:
+            salida.update(importado=True, mensaje=ok[0])
+            break
+        if not confirmado and _confirmar_si_pide(page, log):
+            confirmado = True
+            antes |= set(nuevos)
+    if salida["importado"] is None:
+        salida["mensaje"] = nuevos[0] if nuevos else "Xubio no mostró ningún mensaje después de «Importar»."
+    _guardar_resultado(page, log)
+    return salida
+
+
+# La lista de «Producto/Servicio» del comprobante nuevo: Xubio la pide a este
+# selector, por operación, para la empresa activa (visto el 2026-11-27).
+_SELECTOR_PRODUCTOS = (
+    "https://core.xubio.com/NXV/selector?widgetID=Producto"
+    "&backend=faf.dynamicform.ui.widgets.impl.selector.WidgetSelectorDiccionarioBackend"
+    "&getData=1&reportSQL=&diccAlias={alias}"
+)
+_ALIAS_PRODUCTOS = {"Compras": "PRODUCTOCOMPRA", "Ventas": "PRODUCTOVENTA"}
+
+
+def leer_productos(xml: str) -> list[dict]:
+    """La respuesta del selector → [{"nombre", "codigo"}]. Los datos vienen como
+    «id,nombre,código,barras;…» con las comas y los % escapados (%2C, %25)."""
+    from urllib.parse import unquote
+
+    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", xml, re.DOTALL)
+    productos: list[dict] = []
+    vistos: set[str] = set()
+    for fila in (m.group(1).split(";") if m else []):
+        partes = fila.split(",")
+        if len(partes) < 2:
+            continue
+        nombre = unquote(partes[1]).strip()
+        codigo = unquote(partes[2]).strip() if len(partes) > 2 else ""
+        if nombre and nombre.lower() not in vistos:
+            vistos.add(nombre.lower())
+            productos.append({"nombre": nombre, "codigo": "" if codigo == nombre else codigo})
+    return productos
+
+
+def productos_de_xubio(page: Page, operacion: str) -> list[dict]:
+    """Los productos que Xubio ofrece en el comprobante de la operación, en la empresa activa."""
+    if operacion not in _ALIAS_PRODUCTOS:
+        raise ValueError(f"Operación desconocida: {operacion}")
+    respuesta = page.request.post(
+        _SELECTOR_PRODUCTOS.format(alias=_ALIAS_PRODUCTOS[operacion]),
+        data="<root><userDataValues/></root>",
+        headers={"Content-Type": "text/xml; charset=UTF-8"},
+        timeout=30000,
+    )
+    if not respuesta.ok:
+        raise RuntimeError(f"Xubio no devolvió los productos de {operacion} (HTTP {respuesta.status}).")
+    return leer_productos(respuesta.text())
+
+
+# Proveedores y percepciones: el mismo selector, con otro diccionario. SIN CONFIRMAR
+# contra Xubio (los alias de productos se vieron el 2026-11-27; estos no): se prueban
+# en orden y, si ninguno contesta, la lista queda vacía y la revisión avisa que no se
+# pudo revisar, en vez de dar los nombres por buenos.
+_ALIAS_PROVEEDORES = ("PROVEEDOR",)
+_ALIAS_PERCEPCIONES = ("PERCEPCIONCOMPRA", "PERCEPCION", "IMPUESTOPERCEPCION")
+
+
+def _filas_selector(page: Page, widget: str, alias: str) -> list[list[str]]:
+    from urllib.parse import unquote
+
+    url = _SELECTOR_PRODUCTOS.replace("widgetID=Producto", f"widgetID={widget}").format(alias=alias)
+    respuesta = page.request.post(url, data="<root><userDataValues/></root>",
+                                  headers={"Content-Type": "text/xml; charset=UTF-8"}, timeout=30000)
+    if not respuesta.ok:
+        return []
+    m = re.search(r"<data><!\[CDATA\[(.*?)\]\]></data>", respuesta.text(), re.DOTALL)
+    return [[unquote(p).strip() for p in fila.split(",")] for fila in (m.group(1).split(";") if m else []) if fila]
+
+
+def leer_proveedores(filas: list[list[str]]) -> list[dict]:
+    """[id, nombre, …, CUIT, …] → [{"nombre", "cuit"}]: el CUIT es el campo de 11 dígitos."""
+    salida, vistos = [], set()
+    for partes in filas:
+        if len(partes) < 2 or not partes[1]:
+            continue
+        cuit = next((re.sub(r"\D", "", p) for p in partes[2:] if len(re.sub(r"\D", "", p)) == 11), "")
+        if (partes[1], cuit) not in vistos:
+            vistos.add((partes[1], cuit))
+            salida.append({"nombre": partes[1], "cuit": cuit})
+    return salida
+
+
+def proveedores_de_xubio(page: Page, log: Callable[[str], None] = print) -> list[dict]:
+    for alias in _ALIAS_PROVEEDORES:
+        if proveedores := leer_proveedores(_filas_selector(page, "Proveedor", alias)):
+            return proveedores
+    log("      [AVISO]: Xubio no devolvió la lista de proveedores.")
+    return []
+
+
+def percepciones_de_xubio(page: Page, log: Callable[[str], None] = print) -> list[dict]:
+    for alias in _ALIAS_PERCEPCIONES:
+        filas = _filas_selector(page, "Percepcion", alias)
+        if nombres := list(dict.fromkeys(p[1] for p in filas if len(p) > 1 and p[1])):
+            return [{"nombre": n} for n in nombres]
+    log("      [AVISO]: Xubio no devolvió la lista de percepciones.")
+    return []
+
+
 class SesionXubio:
     """Una sesión de Chrome ya logueada en Xubio.
 
@@ -472,6 +671,36 @@ class SesionXubio:
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
         return preparar_importacion_arca(self._page, operacion, ruta_zip, log=self.log, captura=captura)
+
+    def productos(self, operacion: str) -> list[dict]:
+        """En la empresa activa: la lista de Producto/Servicio de Compras o Ventas."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return productos_de_xubio(self._page, operacion)
+
+    def proveedores(self) -> list[dict]:
+        """En la empresa activa: los proveedores con su CUIT (vacío si Xubio no los devolvió)."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return proveedores_de_xubio(self._page, log=self.log)
+
+    def percepciones(self) -> list[dict]:
+        """En la empresa activa: las percepciones e impuestos de compras (vacío si no las devolvió)."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return percepciones_de_xubio(self._page, log=self.log)
+
+    def preparar_importacion_excel(self, operacion: str, ruta_xls: str) -> dict:
+        """En la empresa activa: abre «Importar > Desde Excel» y carga el .xls, sin importar."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return abrir_importacion_excel(self._page, operacion, ruta_xls, log=self.log)
+
+    def importar_excel(self, operacion: str, ruta_xls: str) -> dict:
+        """En la empresa activa: «Importar > Desde Excel» con el .xls, aprieta «Importar»."""
+        if self._page is None:
+            raise RuntimeError("La sesión de Xubio no está abierta.")
+        return importar_excel(self._page, operacion, ruta_xls, log=self.log)
 
     def importar_arca(self, operacion: str, ruta_zip: str) -> dict:
         """En la empresa activa: carga el .zip en «Importar desde Mis Comprobantes

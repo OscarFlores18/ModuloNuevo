@@ -23,8 +23,12 @@ debug_log.txt
 .ruff_cache/
 .mypy_cache/
 
-
-# Salidas de compilación locales (no van al repo)
+# App de escritorio (build_app.ps1 / PyInstaller)
 /build/
+/backend/app/_compilacion.py
 /dist/
-*.spec
+# Tesseract para meter en el instalador (build_app.ps1): binarios, no van al repo.
+/vendor/
+ControlFCT.spec
+instalador/*.exe
+.env

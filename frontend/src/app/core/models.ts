@@ -1,6 +1,15 @@
 /** Lo que devuelve la API (backend/app/api/rutas.py). */
 
-export type Rol = 'empleado' | 'supervisor';
+/** Qué puede hacer: ver y descargar, todo lo demás, y manejar los usuarios. Lo decide el servidor. */
+export type Rol = 'mira' | 'opera' | 'administra';
+
+/** Un usuario de la versión web, como lo ve el administrador. */
+export interface UsuarioDeLaWeb {
+  usuario: string;
+  nombre: string;
+  perfil: 'administrador' | 'operador' | 'supervisor';
+  activo: boolean;
+}
 
 export interface Usuario {
   id: string;
@@ -19,6 +28,22 @@ export interface Cliente {
   faltantes: string[];
   /** Mail del cliente, para «Consultar al cliente» desde la ventana de errores. */
   email?: string;
+  /** No usa Xubio (MATERIALES SAN FERNANDO): el Libro IVA de su sistema se carga a mano. */
+  libro_propio?: boolean;
+}
+
+/** Libro IVA del sistema del cliente, ya cargado en el servidor para el próximo control. */
+export interface LibroPropioSubido {
+  id: string;
+  nombre: string;
+  filas: number;
+  /** Del nombre del archivo («Libro IVA COMPRAS-msf-202611-al 24112026») o de la numeración de los comprobantes. */
+  operacion?: 'Ventas' | 'Compras';
+  /** Por qué no se sabe la operación (el nombre dice una y los comprobantes otra). */
+  duda?: string;
+  /** dd/mm/aaaa */
+  desde?: string;
+  hasta?: string;
 }
 
 export interface ClienteEntrada {
@@ -34,12 +59,23 @@ export interface Ajustes {
   dialogos_locales: boolean;
   /** false: los bots usan Google Chrome y la PC donde corre el backend no lo tiene. */
   chrome_instalado: boolean;
-  /** false en la página (servidor sin pantalla): «Cargar en Xubio» no se puede usar, se descarga el archivo. */
-  ventana_xubio?: boolean;
   /** Número de versión (archivo VERSION) y, en el instalador, fecha y hora del armado. */
   version?: string;
   compilado?: string | null;
+  /** Fecha y hora de la instalación (app de escritorio): la ayuda sale una vez por instalación. */
+  instalacion?: string | null;
   xubio: { usuario: string; tiene_clave: boolean; recordar: boolean; del_servidor: boolean };
+}
+
+/** La clave de Gemini del Conversor (GET/PUT/DELETE /api/ajustes/gemini). */
+export interface EstadoGemini {
+  configurada: boolean;
+  /** Los últimos 4 caracteres, para reconocerla; la clave nunca llega al navegador. */
+  final: string;
+  /** «entorno»: sale de una variable de entorno y manda sobre la guardada desde acá. */
+  origen: '' | 'archivo' | 'entorno';
+  /** Al guardar sin poder probarla (sin internet). */
+  aviso?: string;
 }
 
 /** Cuántos controles hubo de una operación en el período y cuál sería el próximo. */
@@ -66,6 +102,10 @@ export interface PedidoEjecucion {
   pasos: Record<PasoId, boolean>;
   carpeta: string;
   xubio: { usuario: string; clave: string; recordar: boolean };
+  /** Clientes sin Xubio: {cliente: {Compras: id, Ventas: id}} de /libros-propios. */
+  libros?: Record<string, Record<string, string>>;
+  /** Clientes con otro período u otras operaciones que el resto (desde/hasta en DD/MM/AAAA). */
+  por_cliente?: Record<string, { desde?: string; hasta?: string; ventas?: boolean; compras?: boolean }>;
 }
 
 export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
@@ -84,6 +124,33 @@ export interface ResumenEjecucion {
   /** Los clientes del control, en orden (para reconocerlo en el historial). */
   nombres?: string[];
   totales: { ok: number; con_errores: number; pendientes: number };
+  /** En qué quedó cada cliente y operación (para el historial por mes). */
+  operaciones?: EstadoOperacion[];
+}
+
+/** «Ya los subí»: cuándo y si lo importó el bot o lo dijo la persona. */
+export interface Subido {
+  fecha: string;
+  como: 'xubio' | 'manual';
+}
+
+/** Cómo quedó una operación de un cliente en un control. */
+export interface EstadoOperacion {
+  cliente: string;
+  operacion: 'Ventas' | 'Compras';
+  /** DD/MM/AAAA. */
+  desde: string;
+  hasta: string;
+  /** La auditoría llegó al final. */
+  termino: boolean;
+  /** Comprobantes: los que faltan cargar, corregir y consultar con el cliente. */
+  faltan: number;
+  corregir: number;
+  consultar: number;
+  /** Lo que deja el control sin valor (un paso que falló, ARCA o el libro vacíos). */
+  graves: number;
+  libro_propio: boolean;
+  subido: Subido | null;
 }
 
 export interface PasoEjecucion {
@@ -109,9 +176,10 @@ export interface ResultadoConversion {
   archivos: string[];
   partidas: Partial<Record<'Ventas' | 'Compras', number>>;
   /** Los comprobantes de cada .zip, para mostrarlos antes de subir. */
-  filas?: Partial<Record<'Ventas' | 'Compras', { fecha: string; tipo: string; comprobante: string; cuit: string; razon: string; total: string | number }[]>>;
+  filas?: Partial<Record<'Ventas' | 'Compras', { fecha: string; tipo: string; comprobante: string; cuit: string; razon: string; iva?: number | null; iva_detalle?: IvaAlicuota[]; total: string | number }[]>>;
   /** Un .zip por operación con partidas, cada uno con un solo CSV (lo que pide Xubio). */
-  zips: Partial<Record<'Ventas' | 'Compras', { nombre: string; contenido: string }>>;
+  /** `original`: el .zip que exportó ARCA en el control, que se sube sin tocar. */
+  zips: Partial<Record<'Ventas' | 'Compras', { nombre: string; contenido: string; original?: boolean }>>;
   /** Copia para mirar en Excel: CAE y CUIT como texto. */
   excel: { nombre: string; contenido: string } | null;
   /** Lo que no generó archivo, por ejemplo «Ventas: no hay partidas…». */
@@ -178,6 +246,8 @@ export interface ClienteEjecucion {
   xubio_url?: string | null;
   /** «Aplicar cambios»: por operación, el Libro IVA corregido y el control re-chequeado. */
   corregidos?: Partial<Record<'Ventas' | 'Compras', Corregido>>;
+  /** Operaciones cuyos faltantes ya se cargaron. */
+  subidos?: Partial<Record<'Ventas' | 'Compras', Subido>>;
 }
 
 /** Lo que dejó «Aplicar cambios» en una operación (corrige el mismo Libro IVA y AUX del control). */
@@ -233,6 +303,8 @@ export interface DetalleEjecucion extends ResumenEjecucion {
     pasos: Record<PasoId, boolean>;
     carpeta: string;
     xubio_usuario: string;
+    /** Clientes sin Xubio en este control (su Libro IVA se cargó a mano). */
+    libro_propio?: string[];
   };
   cliente_actual: number;
   preguntar: boolean;
@@ -287,7 +359,16 @@ export interface FilaFaltanteExcel {
   /** Solo dígitos. */
   cuit: string;
   razon: string;
+  /** El IVA del comprobante: la suma de sus columnas «IVA x%» del Excel de Mis comprobantes (0 en Factura C). Sin signo. */
+  iva?: number | null;
+  /** Las columnas «IVA x%» con importe: [{alicuota: '21%', monto: 350000}, …]. */
+  iva_detalle?: IvaAlicuota[];
   total: number | null;
+}
+
+export interface IvaAlicuota {
+  alicuota: string;
+  monto: number;
 }
 
 /** Lo que no cruzó de un cliente, tal como está en sus AUX, por operación (solo las que tienen AUX). */
@@ -321,6 +402,7 @@ export type TipoError =
   | 'exterior_sin_arca'
   | 'tipo_distinto'
   | 'cuit_distinto'
+  | 'numero_distinto'
   | 'importe_distinto'
   | 'total_no_cierra'
   | 'paso_error';
@@ -384,7 +466,7 @@ export function mensajeDeError(e: unknown, porDefecto = 'Algo falló. Probá de 
   return porDefecto;
 }
 
-// --- Pasar a Excel (backend/app/extraccion/a_excel.py) ---------------------------
+// --- Conversor De Facturas (backend/app/extraccion/a_excel.py) ---------------------------
 
 export type NivelVerificacion = 'ok' | 'aviso' | 'error';
 
@@ -394,6 +476,32 @@ export interface ItemLeido {
   cantidad: number | null;
   precio: number | null;
   alicuota: number | null;
+  importe: number | null;
+  /** Impuestos internos del ítem (bebidas, cigarrillos, combustibles…). */
+  impuestos_internos?: number | null;
+  /** Producto o servicio sugerido (IA o reglas del backend). */
+  producto?: string;
+  /** Lo que se leyó antes de autocorregir la descripción. */
+  leido?: string;
+  /** El importe leído antes de autocorregirlo. */
+  importe_leido?: number | null;
+}
+
+/** Una fila del desglose de IVA: alícuota (21, 10.5…), base imponible e IVA. */
+export interface AlicuotaIva {
+  alicuota: number | null;
+  base: number | null;
+  importe: number | null;
+}
+
+/** Una fila de «otros tributos»: percepción, impuesto interno, tasa… */
+export interface TributoLeido {
+  codigo: string;
+  /** El concepto de Xubio (una percepción de IIBB llega ya normalizada). */
+  descripcion: string;
+  /** Lo que decía la factura («Bs As - 4% Part.»), solo para auditoría. */
+  descripcion_original?: string;
+  base: number | null;
   importe: number | null;
 }
 
@@ -409,22 +517,59 @@ export interface Verificacion {
   mensaje: string;
   /** El valor que dan las cuentas (se ofrece «Usar»). */
   sugerencia: string | number | null;
+  /** Corto, para la tarjeta; el mensaje queda en «¿Por qué?». */
+  titulo?: string;
+  datos?: string[];
+  /** Lo que dio cada lectura, para elegir con un clic. */
+  opciones?: string[];
 }
 
 /** Lo leído de un archivo: un comprobante (encabezado, ítems, totales) o una tabla (hojas). */
 export interface LecturaExcel {
   archivo: string;
   tipo: 'comprobante' | 'tabla';
-  metodo: 'planilla' | 'pdf' | 'ocr';
+  /** «ia»: imagen leída con Gemini. */
+  metodo: 'planilla' | 'pdf' | 'ocr' | 'ia';
+  /** Qué leyó la imagen: «gemini», «paddleocr_local», «tesseract_local» (con «qr+» si se usó el QR de ARCA). */
+  motor?: string;
+  /** Cuánto tardó la lectura de la imagen. */
+  duracion_ms?: number | null;
+  /** Cuántos comprobantes se ven en la foto (lo cuenta Gemini); null: no se sabe. Con más de uno se muestra el recuadro. */
+  comprobantes_en_imagen?: number | null;
   encabezado: Record<string, string>;
   items: ItemLeido[];
   totales: Record<string, number | null>;
+  /** El IVA por alícuota; `totales.iva` es la suma de los importes. */
+  iva_alicuotas: AlicuotaIva[];
+  /** Otros tributos uno por uno; con filas, `totales.otros_tributos` es su suma. */
+  tributos: TributoLeido[];
   hojas: HojaLeida[];
   texto: string;
   /** Lo que cada pasada de OCR leyó distinto. */
   dudas: Record<string, string[]>;
+  /** Lo que se autocorrigió solo: campo -> lo que se había leído. */
+  corregidos?: Record<string, string>;
   avisos: string[];
   verificaciones: Verificacion[];
   /** Solo si el archivo no se pudo leer. */
   error?: string;
+}
+
+/** ¿Hay una versión nueva de la app en GitHub Releases? */
+export interface InfoActualizacion {
+  actual: string;
+  ultima: string | null;
+  hay_nueva: boolean;
+  notas: string;
+  publicada: string | null;
+  pagina: string | null;
+  tamano: number;
+  /** Solo la app de escritorio instalada se actualiza sola. */
+  puede_instalar: boolean;
+}
+
+export interface EstadoActualizacion {
+  estado: 'inactivo' | 'bajando' | 'instalando' | 'error';
+  porcentaje: number;
+  mensaje: string;
 }

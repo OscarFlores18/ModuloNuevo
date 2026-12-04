@@ -16,10 +16,9 @@
 from __future__ import annotations
 
 import os
-import sys
 import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Callable, Iterator
 from urllib.parse import urlsplit
 
 from ..core import config
@@ -78,14 +77,6 @@ def opciones_lanzamiento(*, maximizado: bool = False, visible: bool | None = Non
     if config.PLAYWRIGHT_CHANNEL:
         opciones["channel"] = config.PLAYWRIGHT_CHANNEL
     return opciones
-
-
-def hay_pantalla() -> bool:
-    """Si se puede abrir una ventana de Chrome que alguien vea. En un servidor
-    Linux sin escritorio (Docker/Render) no hay pantalla: todo corre oculto."""
-    if os.name == "nt" or sys.platform == "darwin":
-        return True
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def chrome_disponible() -> bool:
@@ -254,7 +245,7 @@ def capturas_permitidas() -> bool:
 # --- Credenciales -----------------------------------------------------------------------
 
 
-def como_fuente(valor: "str | Secreto | FuenteSecreto | None") -> tuple[FuenteSecreto, bool]:
+def como_fuente(valor: str | Secreto | FuenteSecreto | None) -> tuple[FuenteSecreto, bool]:
     """(fuente, es_jit).
 
     - Si ``valor`` es invocable (una ``FuenteCredencial``), cada llamada trae un

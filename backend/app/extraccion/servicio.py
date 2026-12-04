@@ -11,16 +11,23 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..auditor.csv_arca import PREFIJO_CSV, detectar_faltantes, excel_de, filas_de_tabla, zip_de_operacion
-from .documentos import extraer_imagen, extraer_pdf
+from ..auditor.csv_arca import (
+    PREFIJO_CSV,
+    detectar_faltantes,
+    excel_de,
+    filas_de_tabla,
+    zip_de_operacion,
+)
+from .documentos import extraer_pdf
 from .modelo import Comprobante, completar, fila_arca, norm, validar
 from .planillas import extraer_planilla
 
 logger = logging.getLogger(__name__)
 
 PLANILLAS = {".xlsx", ".xlsm", ".xls", ".csv", ".txt"}
-IMAGENES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
-FORMATOS = PLANILLAS | IMAGENES | {".pdf"}
+# Sin fotos ni capturas: tardan en leerse y van por el Conversor de facturas.
+FORMATOS = PLANILLAS | {".pdf"}
+NO_SOPORTADO = "formato no soportado (Excel, CSV o PDF). Las fotos y capturas van por «Conversor de facturas»."
 
 
 def es_aux(nombre: str, contenido: bytes) -> bool:
@@ -84,9 +91,7 @@ def extraer_archivo(nombre: str, contenido: bytes) -> tuple[list[Comprobante], l
         return extraer_planilla(nombre, contenido), []
     if sufijo == ".pdf":
         return extraer_pdf(nombre, contenido)
-    if sufijo in IMAGENES:
-        return extraer_imagen(nombre, contenido)
-    raise ValueError(f"«{nombre}»: formato no soportado (Excel, CSV, PDF, JPG o PNG).")
+    raise ValueError(f"«{nombre}»: {NO_SOPORTADO}")
 
 
 def extraer(archivos: list[tuple[str, bytes]], clientes: dict[str, dict]) -> dict:

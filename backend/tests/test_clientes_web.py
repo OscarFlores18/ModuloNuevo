@@ -45,3 +45,17 @@ def test_email_del_cliente_se_guarda_y_se_devuelve(entorno):
     assert r.status_code == 201, r.text
     datos = client.get("/api/clientes/Con Mail SA").json()
     assert datos["email"] == "contable@conmail.com"
+
+
+def test_renombrar_a_un_nombre_que_ya_existe_no_pisa_al_otro(entorno):
+    """Renombrar «A» como «B» con «B» ya cargado borraba los datos (y la clave) de «B»."""
+    client, _ = entorno
+    otro = {**ARCA, "cuit_representado": "30-70964896-5"}
+    assert client.post("/api/clientes", json={"nombre": "A SA", "arca": ARCA}).status_code == 201
+    assert client.post("/api/clientes", json={"nombre": "B SA", "arca": otro}).status_code == 201
+
+    r = client.post("/api/clientes/A SA/renombrar", json={"nuevo": "B SA"})
+
+    assert r.status_code == 409, r.text
+    assert client.get("/api/clientes/A SA").status_code == 200
+    assert client.get("/api/clientes/B SA").json()["arca"]["cuit_representado"] == "30709648965"

@@ -11,13 +11,14 @@ import { Alerta } from '../../core/ui/alerta';
 import { Ayuda } from '../../core/ui/ayuda';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ToastService } from '../../core/ui/toast';
+import { EjecucionStore } from '../../core/services/ejecucion.store';
 import { Precarga, borrarPrecarga, leerPrecarga } from '../ejecucion/seleccion';
 import { abreviarTipo } from '../ejecucion/ventana-errores';
 import { validarComprobante } from './comprobantes';
 import { RevisionComprobantes } from './revision';
 
 /** Lo que dice el nombre del AUX de la app: operación, período y cliente. */
-const NOMBRE_AUX = /^AUX - Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)(?: - \d+\S* control)?\.xlsx?$/i;
+const NOMBRE_AUX = /^(?:AUX - )?Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)(?: - \d+\S* control)?\.xlsx?$/i;
 
 interface ArchivoElegido {
   archivo: File;
@@ -40,9 +41,7 @@ interface ArchivoElegido {
   imports: [Encabezado, Alerta, FormsModule, RouterLink, Ayuda, RevisionComprobantes],
   styles: `
     :host { display: flex; flex-direction: column; gap: 14px; }
-    .zona { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px; border: 2px dashed #cbd5e1; border-radius: 12px; background: #f8fafc; text-align: center; transition: border-color .15s, background .15s; }
-    .zona.encima { border-color: var(--color-acento); background: #eff6ff; }
-    .zona { justify-content: center; }
+    /* El cuadro es .mf-zona (styles.css), el mismo del Conversor. */
     .zona.con-archivos { align-items: stretch; justify-content: space-between; padding: 12px; gap: 12px; }
     .fx-elegidos { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
     .fx-elegidos li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-borde); border-radius: 8px; background: #fff; }
@@ -50,7 +49,7 @@ interface ArchivoElegido {
     .fx-agregar-mas, .fx-agregar-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .op { display: inline-block; min-width: 68px; padding: 0 8px; border-radius: 4px; font-size: .74rem; font-weight: 800; text-transform: uppercase; text-align: center; }
     .op-ventas { background: #e0f2fe; color: #075985; }
-    .op-compras { background: #fef3c7; color: #92400e; }
+    .op-compras { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .op-otro { background: #f1f5f9; color: #475569; }
     .fx-lista { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .82rem; }
     .fx-lista th { text-align: left; font-size: .74rem; font-weight: 700; color: #64748b; padding: 4px 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
@@ -82,7 +81,7 @@ interface ArchivoElegido {
     .fx-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--color-borde); }
     .fx-link { border: 0; background: none; padding: 0; color: var(--color-tenue); font-size: .85rem; text-decoration: underline; cursor: pointer; }
     .fx-link:hover { color: var(--color-acento); }
-    .fx-correcciones p { margin: 0; padding: 4px 8px; border-left: 3px solid #fca5a5; background: #fffafa; border-radius: 4px; }
+    .fx-correcciones p { margin: 0; padding: 4px 8px; border-left: 3px solid var(--color-error-borde); background: var(--color-error-suave); border-radius: 4px; }
   `,
   template: `
     <app-encabezado
@@ -94,14 +93,14 @@ interface ArchivoElegido {
     <div class="fx-grilla">
     <section class="mf-panel" aria-labelledby="t-elegir" data-tour="elegir">
       <div class="fx-cab">
-        <h2 id="t-elegir" class="m-0 text-lg font-bold">1. Elegí los archivos<app-ayuda texto="Los Excel «AUX - Control de facturas…» del control van directo. Las facturas en PDF, fotos, capturas, CSV o planillas propias se leen y las revisás antes de subirlas (de las fotos se lee el QR de ARCA y el texto con OCR)." /></h2>
-        <p class="mf-sub m-0 mt-1">Los Excel del control («AUX - Control de facturas…») o comprobantes sueltos: PDF, fotos (JPG, PNG), capturas, CSV o planillas. Pueden ser de varios clientes.</p>
+        <h2 id="t-elegir" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">1</span>Elegí los archivos<app-ayuda texto="Los Excel «AUX - Control de facturas…» del control van directo. Las facturas en PDF, CSV o planillas propias se leen y las revisás antes de subirlas. Las fotos, capturas y PDF escaneados van por «Conversor de facturas»." /></h2>
+        <p class="mf-sub m-0 mt-1">Los Excel del control («AUX - Control de facturas…») o comprobantes sueltos: PDF, CSV o planillas. Pueden ser de varios clientes.</p>
       </div>
 
       <div class="fx-cuerpo">
       <!-- Los elegidos quedan dentro del cuadro: se pueden soltar más encima -->
       <div
-        class="zona"
+        class="zona mf-zona"
         [class.con-archivos]="elegidos().length || precarga()"
         [class.encima]="encima()"
         (dragover)="$event.preventDefault(); encima.set(true)"
@@ -165,13 +164,14 @@ interface ArchivoElegido {
             </span>
           </div>
         } @else {
-          <span class="font-semibold">Arrastrá los archivos acá</span>
-          <span class="mf-tenue text-sm">Excel del control, PDF, fotos, CSV o planillas</span>
-          <span class="mf-tenue text-sm">o</span>
-          <label class="mf-btn mf-btn-suave cursor-pointer">
+          <svg class="mf-zona-icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg>
+          <strong class="mf-zona-titulo">Arrastrá los archivos acá</strong>
+          <span class="mf-zona-sub">o elegilos desde la computadora</span>
+          <label class="mf-btn mf-btn-suave mt-1 cursor-pointer">
             Elegir archivos
             <input type="file" [accept]="acepta" multiple class="sr-only" (change)="elegir($event)" />
           </label>
+          <span class="mf-zona-nota">Excel del control, PDF, CSV o planillas (sin fotos ni capturas)</span>
         }
       </div>
 
@@ -183,8 +183,8 @@ interface ArchivoElegido {
     <section class="mf-panel" aria-labelledby="t-resultado" data-tour="resultado">
       <div class="fx-cab-der">
         <div class="min-w-0 flex-1">
-          <h2 id="t-resultado" class="m-0 text-lg font-bold">2. Subilos a Xubio<app-ayuda texto="«Subir a Xubio» abre Xubio en esta PC, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar». Te avisa lo que contestó Xubio." /></h2>
-          <p class="mf-sub m-0 mt-1">{{ ventanaXubio() ? 'El bot los carga en Xubio por vos, o descargás el archivo para importarlo a mano.' : 'Descargás el archivo y lo importás en Xubio (Importar > Desde Mis Comprobantes).' }}</p>
+          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» abre Xubio en esta PC, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y frena antes de «Importar»: lo revisás y lo apretás vos." /></h2>
+          <p class="mf-sub m-0 mt-1">El bot los carga en Xubio por vos, o descargás el archivo para importarlo a mano.</p>
         </div>
         @if (precarga(); as p) {
           <a class="mf-btn mf-btn-suave mf-btn-chico" [routerLink]="['/ejecuciones', p.ejecucionId]" title="Volvé al control para tildar o destildar comprobantes">← Cambiar cuáles van</a>
@@ -277,14 +277,21 @@ interface ArchivoElegido {
                   <li class="fx-paso">
                     <span class="fx-num" aria-hidden="true">3</span>
                     <div class="min-w-0">
-                      <h3>Subilos<app-ayuda texto="Se abre Xubio en esta PC, el bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar». Si Xubio no confirma que importó, la ventana de Chrome queda abierta para que lo mires." /></h3>
+                      <h3>Subilos<app-ayuda texto="Se abre Xubio en esta PC, el bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y frena antes de «Importar». La ventana de Chrome queda abierta para que lo revises y aprietes «Importar»." /></h3>
                       <div class="fx-subir-lista">
                         @for (op of operacionesConZip(r); track op) {
                           @let clave = i + '-' + op;
                           @if (cargados()[clave]) {
-                            <span class="fx-hecho">✓ {{ op }} importado en Xubio</span>
+                            <span class="fx-hecho">✓ {{ op }} cargado en Xubio</span>
+                            @if (precargaDe(r); as p) {
+                              @if (anotados()[clave]) {
+                                <span class="mf-tenue text-sm">Anotado en el historial. <a class="mf-btn-link" [routerLink]="['/ejecuciones', p.ejecucionId]">Volver al control</a></span>
+                              } @else {
+                                <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="anotarSubido(p, op, clave, 'manual')" [disabled]="!perspectiva.canEdit()" title="Lo anota en el historial de ese mes">Ya apreté «Importar»</button>
+                              }
+                            }
                           } @else {
-                            <button type="button" class="mf-btn fx-subir inline-flex items-center gap-2" (click)="cargarEnXubio(r, i, op)" [disabled]="!!cargandoXubio() || !empresaDe(r, i) || !perspectiva.canEdit() || !ventanaXubio()" [attr.aria-busy]="cargandoXubio() === clave" [title]="ventanaXubio() ? (perspectiva.motivoBloqueo() ?? (empresaDe(r, i) ? '' : 'Elegí primero la empresa en Xubio')) : SIN_VENTANA">
+                            <button type="button" class="mf-btn fx-subir inline-flex items-center gap-2" (click)="cargarEnXubio(r, i, op)" [disabled]="!!cargandoXubio() || !empresaDe(r, i) || !perspectiva.canEdit()" [attr.aria-busy]="cargandoXubio() === clave" [title]="perspectiva.motivoBloqueo() ?? (empresaDe(r, i) ? '' : 'Elegí primero la empresa en Xubio')">
                               @if (cargandoXubio() === clave) {
                                 <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true"></span>
                                 Subiendo a Xubio…
@@ -297,7 +304,7 @@ interface ArchivoElegido {
                             <p class="m-0 text-sm" [style.color]="est.ok ? 'var(--color-ok-texto)' : 'var(--color-error)'">{{ est.texto }}</p>
                           }
                         }
-                        <span class="mf-tenue text-sm">{{ ventanaXubio() ? 'El bot aprieta «Importar» en Xubio: antes te pide que confirmes.' : SIN_VENTANA }}</span>
+                        <span class="mf-tenue text-sm">El bot carga el archivo en Xubio y frena antes de «Importar»: lo apretás vos.</span>
                       </div>
                     </div>
                   </li>
@@ -355,17 +362,15 @@ export class ConvertirPantalla {
   private readonly empresas = signal<Record<number, string>>({});
   /** «fila-operación» que se está subiendo, las que ya se cargaron (no se reenvían) y su mensaje. */
   protected readonly cargandoXubio = signal<string | null>(null);
-  /** En la página (servidor sin pantalla) no se puede abrir Xubio a la vista: se descarga el archivo. */
-  protected readonly ventanaXubio = signal(true);
-  protected readonly SIN_VENTANA =
-    'En la página web el bot no puede abrir Xubio en tu pantalla: tocá «Descargar archivo» y importalo en Xubio (Importar > Desde Mis Comprobantes).';
   protected readonly cargados = signal<Record<string, true>>({});
+  /** Los que ya quedaron como subidos en el historial del control. */
+  protected readonly anotados = signal<Record<string, true>>({});
   protected readonly estadoXubio = signal<Record<string, { ok: boolean; texto: string }>>({});
   /** «⬆ Subir a Xubio» desde un control: lo tildado ahí, ya convertido en el paso 2. */
   protected readonly precarga = signal<Precarga | null>(null);
   /** Lo que acepta el paso 1: los AUX del control y comprobantes sueltos. */
-  protected readonly acepta = '.xlsx,.xls,.csv,.pdf,.jpg,.jpeg,.png';
-  /** Comprobantes leídos de PDF, fotos, CSV y planillas, para revisar antes de prepararlos. */
+  protected readonly acepta = '.xlsx,.xls,.csv,.pdf';
+  /** Comprobantes leídos de PDF, CSV y planillas, para revisar antes de prepararlos. */
   protected readonly revision = signal<ComprobanteExtraido[]>([]);
   protected readonly informe = signal<ArchivoLeido[]>([]);
   protected readonly preparando = signal(false);
@@ -375,9 +380,10 @@ export class ConvertirPantalla {
   /** Hay algo que no es un AUX del control (por el nombre): se lee y se revisa antes. */
   protected readonly hayParaLeer = computed(() => this.elegidos().some((e) => !NOMBRE_AUX.test(e.archivo.name)));
 
+  private readonly ejecuciones = inject(EjecucionStore);
+
   constructor() {
     void this.clientes.cargar();
-    this.api.ajustes().then((a) => this.ventanaXubio.set(a.ventana_xubio !== false), () => undefined);
     const p = inject(ActivatedRoute).snapshot.queryParamMap.get('desde') === 'control' ? leerPrecarga() : null;
     if (p) {
       this.precarga.set(p);
@@ -385,19 +391,23 @@ export class ConvertirPantalla {
     }
   }
 
-  /** El AUX del control (sin los destildados) directo al paso 2, sin arrastrar archivos. */
+  /**
+   * Directo al paso 2, sin arrastrar archivos: el CSV que bajó ARCA en ese control, solo
+   * con las partidas faltantes (sin los destildados) y sin reescribirlas. Xubio no acepta
+   * un CSV rearmado por la app.
+   */
   private async convertirDesdeControl(p: Precarga): Promise<void> {
     this.convirtiendo.set(true);
     this.error.set(null);
     try {
-      const contenido = await base64De(await this.api.archivo(p.ejecucionId, p.indice, p.aux), p.aux);
-      const r = await this.api.convertirAux([{ nombre: p.aux, contenido, excluir: p.excluir }]);
+      const r = await this.api.csvXubio(p.ejecucionId, p.indice, p.operacion, p.excluir);
       if (this.precarga() !== p) return;
       this.resultados.set(r.resultados);
       this.cargados.set({});
+      this.anotados.set({});
       this.estadoXubio.set({});
     } catch (err) {
-      this.error.set(mensajeDeError(err, 'No se pudo leer el AUX del control. Elegilo a mano.'));
+      this.error.set(mensajeDeError(err, 'No se pudo armar el archivo con el CSV de ARCA de este control.'));
     } finally {
       this.convirtiendo.set(false);
     }
@@ -447,6 +457,16 @@ export class ConvertirPantalla {
     return (['Compras', 'Ventas'] as const).filter((op) => r.zips[op]);
   }
 
+  /** Deja esa operación como subida en el control del que vino, para verlo en el historial. */
+  protected async anotarSubido(p: Precarga, op: 'Ventas' | 'Compras', clave: string, como: 'xubio' | 'manual'): Promise<void> {
+    try {
+      await this.ejecuciones.marcarSubido(p.ejecucionId, p.indice, op, como);
+      this.anotados.update((m) => ({ ...m, [clave]: true }));
+    } catch (err) {
+      this.toast.aviso('No se anotó en el historial', mensajeDeError(err));
+    }
+  }
+
   /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)», aprieta «Importar» y avisa lo que dijo Xubio. */
   protected async cargarEnXubio(r: ResultadoConversion, i: number, op: 'Ventas' | 'Compras'): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
@@ -454,15 +474,15 @@ export class ConvertirPantalla {
     const zip = r.zips[op];
     const clave = `${i}-${op}`;
     if (!zip || !empresa || this.cargandoXubio() || this.cargados()[clave]) return;
-    // La única confirmación: el bot aprieta «Importar» en Xubio y eso no se deshace.
+    // El bot carga el archivo y frena antes de «Importar»: lo aprieta la persona en Xubio.
     const seguir = await this.alertas.confirmar(
-      `Importar ${op} en Xubio`,
-      `Se van a importar ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
-      'Importar en Xubio',
+      `Cargar ${op} en Xubio`,
+      `Se va a cargar el archivo con ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
+      'Cargar en Xubio',
       [
-        'El bot abre Xubio en esta PC, carga el archivo y aprieta «Importar».',
-        'No se puede deshacer: si ya los importaste, no lo hagas de nuevo (quedarían repetidos).',
-        'Si Xubio no confirma que importó, la ventana de Chrome queda abierta para que lo mires.',
+        'El bot abre Xubio en esta PC y carga el archivo en «Importar desde Mis Comprobantes (ARCA)».',
+        'Frena antes de «Importar»: revisalo en la ventana de Chrome y apretalo vos.',
+        'Si ya los importaste, no lo hagas de nuevo (quedarían repetidos).',
       ],
     );
     if (!seguir) return;
@@ -472,13 +492,23 @@ export class ConvertirPantalla {
       return resto;
     });
     try {
-      // Solo el .zip de esta operación (un único CSV en la raíz).
-      const res = await this.api.cargarEnXubio(empresa, op, zip.contenido);
+      // El .zip de esta operación; si vino del control, el de ARCA tal cual.
+      const res = await this.api.cargarEnXubio(empresa, op, zip.contenido, zip.original ? { nombre: zip.nombre } : undefined);
       const dijo = res.mensaje ? ` Xubio: «${res.mensaje}».` : '';
-      if (res.importado === true) {
+      if (res.frenado) {
+        // Freno: el archivo quedó cargado y «Importar» lo aprieta la persona. No se
+        // ofrece volver a cargarlo, para no duplicar si ya lo importó.
+        const ok = res.boton_importar_habilitado;
+        if (ok) this.cargados.update((m) => ({ ...m, [clave]: true }));
+        this.estadoXubio.update((m) => ({ ...m, [clave]: { ok, texto: `${op}: ${res.mensaje}` } }));
+        if (ok) this.toast.info('Archivo cargado en Xubio', `${op} · ${empresa}: revisalo y apretá «Importar» en Chrome.`);
+        else this.toast.aviso('Revisá en Xubio', `${op}: Xubio no habilitó «Importar».`);
+      } else if (res.importado === true) {
         this.cargados.update((m) => ({ ...m, [clave]: true }));
         this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: true, texto: `${op} importado en Xubio (${empresa}).${dijo}` } }));
         this.toast.ok('Importado en Xubio', `${op} · ${empresa}`);
+        const p = this.precargaDe(r);
+        if (p) void this.anotarSubido(p, op, clave, 'xubio');
       } else if (res.importado === null) {
         // Se apretó «Importar» pero no se reconoció la respuesta: no se ofrece repetir
         // sin mirar, porque podría duplicar los comprobantes.
@@ -526,7 +556,16 @@ export class ConvertirPantalla {
 
   private sumar(archivos: File[]): void {
     const validos = archivos.filter((a) => FORMATOS.test(a.name));
-    if (validos.length < archivos.length) this.error.set('Se aceptan Excel, CSV, PDF y fotos o capturas (JPG, PNG).');
+    const fuera = archivos.filter((a) => !validos.includes(a));
+    const motivo = !fuera.length
+      ? null
+      : fuera.some((a) => IMAGEN.test(a.name))
+        ? 'Acá no se leen fotos ni capturas: usá «Conversor de facturas». Se aceptan Excel, CSV y PDF.'
+        : 'Se aceptan Excel, CSV y PDF.';
+    // Con lo que vino del control a la vista, el cartel lo taparía: va como aviso.
+    if (motivo && this.precarga()) this.toast.aviso('Ese archivo no va acá', motivo);
+    else this.error.set(motivo);
+    if (!validos.length) return; // Lo que ya estaba cargado queda como estaba.
     const ya = new Set(this.elegidos().map((e) => e.archivo.name));
     const nuevos = validos.filter((a) => !ya.has(a.name)).map((archivo) => {
       const m = NOMBRE_AUX.exec(archivo.name);
@@ -635,12 +674,12 @@ export class ConvertirPantalla {
   }
 }
 
-const FORMATOS = /\.(xlsx|xls|csv|pdf|jpe?g|png)$/i;
+const FORMATOS = /\.(xlsx|xls|csv|pdf)$/i;
+const IMAGEN = /\.(jpe?g|png|webp|bmp|tiff?|heic|gif)$/i;
 
 /** Solo para la etiqueta: el servidor detecta la operación por el contenido. */
 export function etiquetaDe(nombre: string): string {
   if (/\.pdf$/i.test(nombre)) return 'PDF';
-  if (/\.(jpe?g|png)$/i.test(nombre)) return 'Imagen';
   if (/\.csv$/i.test(nombre)) return 'CSV';
   const n = nombre.toLowerCase();
   const ventas = /venta|emitid/.test(n);

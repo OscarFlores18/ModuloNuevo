@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta
 
 import pytest
-from datetime import datetime, timedelta
 
 from backend.app.bots.arca import limitar_a_hoy
 from backend.app.services import ejecuciones as ejecuciones_srv
@@ -98,6 +98,7 @@ def test_dia_que_el_mes_no_tiene_se_lleva_al_ultimo():
 
 def test_fecha_sin_formato_sigue_dando_error():
     import pytest
+
     from backend.app.services.ejecuciones import ErrorEjecucion, _validar_fecha
 
     for mala in ("2026-11-30", "30/13/2026", "00/11/2026", ""):

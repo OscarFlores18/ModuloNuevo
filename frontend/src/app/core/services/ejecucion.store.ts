@@ -1,3 +1,4 @@
+import { periodoLegibleDe } from '../fechas';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { AccionPausa, DetalleEjecucion, LineaLog, PedidoEjecucion, ResumenEjecucion, estaActiva, mensajeDeError } from '../models';
@@ -63,6 +64,16 @@ export class EjecucionStore {
     }
   }
 
+  /** «Ya los subí» (o deshacerlo): queda en el control y en el historial. */
+  async marcarSubido(id: string, indice: number, operacion: 'Ventas' | 'Compras', como: 'xubio' | 'manual' | null): Promise<void> {
+    const r = await this.api.marcarSubido(id, indice, operacion, como);
+    this.historial.update((l) => l.map((h) => (h.id === id ? r : h)));
+    const subido = r.operaciones?.find((o) => o.operacion === operacion && o.cliente === r.nombres?.[indice])?.subido ?? undefined;
+    this.actual.update((a) =>
+      a?.id !== id ? a : { ...a, detalle_clientes: a.detalle_clientes.map((c, i) => (i === indice ? { ...c, subidos: { ...c.subidos, [operacion]: subido } } : c)) },
+    );
+  }
+
   async iniciar(pedido: PedidoEjecucion): Promise<DetalleEjecucion> {
     this.enviando.set(true);
     try {
@@ -116,29 +127,40 @@ export class EjecucionStore {
     if (this.siguiendo === ej.id) this.mostrar(ej, true);
   }
 
-  /** Toast al terminar el control y, en la app de escritorio, parpadeo en la barra de tareas. */
+  /**
+   * Toast al terminar el control y, en la app de escritorio, si la ventana está atrás,
+   * notificación de Windows con el resumen y parpadeo en la barra de tareas.
+   */
   private avisarFin(ej: DetalleEjecucion): void {
     const { ok, con_errores } = ej.totales;
     const n = ej.clientes;
     const clientes = `${n} ${n === 1 ? 'cliente' : 'clientes'}`;
     let titulo: string;
+    let resumen: string;
     if (ej.estado === 'cancelada') {
       titulo = 'Control cancelado';
-      this.toast.info(titulo, `${ok} de ${clientes} llegaron a terminar.`);
+      resumen = `${ok} de ${clientes} llegaron a terminar.`;
+      this.toast.info(titulo, resumen);
     } else if (ej.estado === 'error' || (con_errores && !ok)) {
       titulo = 'El control terminó con errores';
-      this.toast.error(titulo, 'Mirá en «Qué hay que hacer» qué falló y volvé a correrlo.');
+      resumen = 'Mirá en «Qué hay que hacer» qué falló y volvé a correrlo.';
+      this.toast.error(titulo, resumen);
     } else if (con_errores) {
       titulo = 'Control terminado, con errores';
+      resumen = `${ok} de ${clientes} OK, ${con_errores} con errores o avisos.`;
       this.toast.aviso(titulo, `${ok} de ${clientes} OK. Los Excel bajados y el control quedaron en la carpeta de cada cliente.`);
     } else {
       titulo = 'Control terminado';
+      resumen = `${clientes} OK.`;
       this.toast.ok(titulo, `${clientes}: los Excel de ARCA y Xubio y el control quedaron en la carpeta de cada cliente.`);
     }
-    // App de escritorio (desktop.py expone `avisar`): si la ventana está atrás, parpadea.
-    const api = (globalThis as { pywebview?: { api?: { avisar?: (t: string) => unknown } } }).pywebview?.api;
+    const legible = ej.periodo ? periodoLegibleDe(ej.periodo) : '';
+    const periodo = legible ? `${legible.charAt(0).toUpperCase()}${legible.slice(1)} · ` : '';
+    // App de escritorio (desktop.py expone `avisar`): si la ventana está atrás,
+    // notificación de Windows y parpadeo en la barra de tareas.
+    const api = (globalThis as { pywebview?: { api?: { avisar?: (t: string, texto: string) => unknown } } }).pywebview?.api;
     try {
-      void api?.avisar?.(titulo);
+      void api?.avisar?.(titulo, periodo + resumen);
     } catch {
       // En el navegador no existe: alcanza con el toast.
     }
@@ -151,7 +173,31 @@ export class EjecucionStore {
     this.error.set(null);
   }
 
+  /**
+   * Una consulta a la vez: si «Continuar» o «Cancelar» piden una mientras otra está
+   * en vuelo, las dos pedían el mismo `log_desde` y el registro mostraba líneas repetidas.
+   */
+  private consultando = false;
+  private consultarDeNuevo = false;
+
   private async consultar(): Promise<void> {
+    if (this.consultando) {
+      this.consultarDeNuevo = true;
+      return;
+    }
+    this.consultando = true;
+    try {
+      await this.consultarUnaVez();
+    } finally {
+      this.consultando = false;
+    }
+    if (this.consultarDeNuevo) {
+      this.consultarDeNuevo = false;
+      void this.consultar();
+    }
+  }
+
+  private async consultarUnaVez(): Promise<void> {
     const id = this.siguiendo;
     if (!id) return;
     const previo = this.actual();

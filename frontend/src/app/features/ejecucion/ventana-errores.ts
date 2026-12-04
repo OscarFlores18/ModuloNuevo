@@ -1,6 +1,7 @@
 import Swal from 'sweetalert2';
+import { sinXubio } from './sin-xubio';
 import { formatearCuit } from '../../core/cuit.pipe';
-import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel } from '../../core/models';
+import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel, IvaAlicuota } from '../../core/models';
 import { claveCambio, claveFila, destildarPorDefecto, elegirParaAplicar, estaIncluida, incluir, paraAplicar } from './seleccion';
 import { aCorregir, cantidadComprobantes, ordenDe } from './tareas';
 
@@ -74,8 +75,11 @@ function esFaltante(e: Advertencia): boolean {
 /** Columnas comunes a ARCA y Xubio (cada planilla las llama distinto). */
 const COLUMNAS = ['Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social', 'Total'] as const;
 type Columna = (typeof COLUMNAS)[number];
-/** Además de las columnas que se ven: el total de ARCA ya en pesos (facturas en otra moneda). */
-type Dato = Columna | 'TotalPesos';
+/**
+ * Además de las columnas que se ven siempre: el total de ARCA ya en pesos (facturas en
+ * otra moneda) y el IVA del comprobante (columna de «Subir a Xubio»).
+ */
+type Dato = Columna | 'TotalPesos' | 'IVA';
 const ALIAS: Record<string, Dato> = {
   Fecha: 'Fecha',
   Tipo: 'Tipo',
@@ -88,6 +92,7 @@ const ALIAS: Record<string, Dato> = {
   'Imp. Total': 'Total',
   Total: 'Total',
   'Total en pesos': 'TotalPesos',
+  'Total IVA': 'IVA',
 };
 
 function esc(texto: unknown): string {
@@ -220,6 +225,7 @@ const NOTA_EN_ERROR: Record<string, string> = {
   tipo_distinto: 'Ver «Error»: tipo distinto',
   importe_distinto: 'Ver «Error»: importe distinto',
   cuit_distinto: 'Ver «Error»: CUIT distinto',
+  numero_distinto: 'Ver «Error»: número distinto',
 };
 
 /**
@@ -254,7 +260,52 @@ function notasDe(errores: readonly Advertencia[], cliente: string, operacion: st
 }
 
 function datosDeExcel(f: FilaFaltanteExcel): FilaVista['datos'] {
-  return { Fecha: f.fecha, Tipo: f.tipo, Comprobante: f.comprobante, CUIT: f.cuit, 'Razón social': f.razon, Total: f.total };
+  return { Fecha: f.fecha, Tipo: f.tipo, Comprobante: f.comprobante, CUIT: f.cuit, 'Razón social': f.razon, IVA: f.iva ?? null, Total: f.total };
+}
+
+/** El desglose de IVA de una fila completa de ARCA (columnas «IVA 21%», «IVA 10,5%»…). */
+function desgloseDeFila(fila: CeldaVista[]): IvaAlicuota[] {
+  const detalle: IvaAlicuota[] = [];
+  for (const c of fila) {
+    const m = COLUMNA_ALICUOTA.exec(c.columna);
+    const monto = m ? aNumero(c.valor) : null;
+    if (m && monto) detalle.push({ alicuota: `${m[1].replace('.', ',')}%`, monto });
+  }
+  return detalle;
+}
+
+/** «IVA 21%: 5.000,00 · IVA 27%: 2.120,00» (el tooltip de la columna IVA). */
+function textoDesglose(detalle: readonly IvaAlicuota[] | undefined): string {
+  const partes = (detalle ?? []).filter((d) => d.monto).map((d) => `IVA ${d.alicuota}: ${texto(Math.abs(d.monto))}`);
+  return partes.length ? partes.join(' · ') : 'Sin IVA discriminado';
+}
+
+/**
+ * El IVA de la fila, sin signo: la suma del desglose si lo hay (es lo que muestra el
+ * tooltip); si no, el número que vino (el backend ya lo suma), y si no, 0.
+ */
+function ivaDe(f: FilaVista): number {
+  const desglose = (f.ivaDetalle ?? []).reduce((s, d) => s + Math.abs(d.monto || 0), 0);
+  if (desglose) return Math.round(desglose * 100) / 100;
+  return Math.abs(aNumero(f.datos['IVA']) ?? 0);
+}
+
+/** Las notas de crédito restan en los totales de lo tildado. */
+function signoDe(tipo: CeldaVista['valor'] | undefined): 1 | -1 {
+  return /^NC\b/.test(abreviarTipo(texto(tipo))) ? -1 : 1;
+}
+
+type Montos = { iva: number; total: number };
+
+/** IVA y total de la fila con signo: las notas de crédito restan. */
+function montosConSigno(f: FilaVista): Montos {
+  const s = signoDe(f.datos['Tipo']);
+  return { iva: s * ivaDe(f), total: s * Math.abs(aNumero(f.datos['Total']) ?? 0) };
+}
+
+/** Un importe con signo para «Subir a Xubio»: en rojo si resta. */
+function celdaConSigno(n: number, extra = '', atributos = ''): string {
+  return `<td class="num${n < 0 ? ' ve-negativo' : ''}${extra}"${atributos}>${esc(texto(n))}</td>`;
 }
 
 /** Las filas de la hoja, listas para la tarjeta de «Qué hay que hacer» (con su observación). */
@@ -324,6 +375,8 @@ interface FilaVista {
   marcaEn?: 'Comprobante' | 'Tipo' | 'CUIT' | 'Total';
   /** Por qué no hay que hacer nada con esta fila (columna «Observación»). */
   nota?: { texto: string; tono: 'neutro' | 'azul' };
+  /** Las alícuotas que forman el IVA (tooltip de la columna IVA en «Subir a Xubio»). */
+  ivaDetalle?: IvaAlicuota[];
 }
 
 /** Un comprobante: su par ARCA/Xubio (o sus copias repetidas) y qué cambiar en Xubio. */
@@ -363,13 +416,44 @@ function leerHechas(ejecucionId?: string): Set<string> {
   }
 }
 
+/** De cuántos controles se recuerdan los tildes (los más viejos se borran). */
+const MAX_CONTROLES_HECHAS = 30;
+const ORDEN_HECHAS = 'cf-hallazgos-hechos-orden';
+
 function guardarHechas(ejecucionId: string | undefined, hechas: ReadonlySet<string>): void {
   if (!ejecucionId) return;
   try {
     localStorage.setItem(PREFIJO_HECHAS + ejecucionId, JSON.stringify([...hechas]));
+    recordarOrdenHechas(ejecucionId);
   } catch {
     // Sin localStorage los tildes duran hasta cerrar la ventana.
   }
+}
+
+/** Anota el control como el último usado y borra los tildes de los más viejos. */
+function recordarOrdenHechas(ejecucionId: string): void {
+  let orden: string[] = [];
+  try {
+    const crudo = JSON.parse(localStorage.getItem(ORDEN_HECHAS) ?? '[]');
+    if (Array.isArray(crudo)) orden = crudo.filter((x): x is string => typeof x === 'string');
+  } catch {
+    /* orden ilegible: se arma de nuevo */
+  }
+  // Los guardados antes de llevar el orden cuentan como los más viejos.
+  const conocidos = new Set(orden);
+  const sueltos: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const clave = localStorage.key(i);
+    if (clave?.startsWith(PREFIJO_HECHAS)) {
+      const id = clave.slice(PREFIJO_HECHAS.length);
+      if (!conocidos.has(id) && id !== ejecucionId) sueltos.push(id);
+    }
+  }
+  orden = [...sueltos, ...orden.filter((id) => id !== ejecucionId), ejecucionId];
+  while (orden.length > MAX_CONTROLES_HECHAS) {
+    localStorage.removeItem(PREFIJO_HECHAS + orden.shift());
+  }
+  localStorage.setItem(ORDEN_HECHAS, JSON.stringify(orden));
 }
 
 /** Clave estable de un comprobante dentro de un control (para el tilde de «hecho»). */
@@ -424,6 +508,8 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
   const conAplicar = !!marcado && marcado.conAplicar && grupos.some((g) => g.aplicar);
   const conHecho = !!marcado && !conSubir && !conAplicar && grupos.some((g) => g.clave);
   const conTilde = conHecho || conSubir || conAplicar;
+  // «Subir a Xubio»: el IVA antes del total (NC en negativo) y los totales de lo tildado al pie.
+  const conMontos = conSubir;
   const bloqueo = marcado && !marcado.canEdit ? ` disabled title="${BLOQUEADO}"` : '';
   const todas = grupos.every((g) => !g.subir || g.subir.incluida);
   const todosAplicar = grupos.some((g) => g.aplicar) && grupos.every((g) => !g.aplicar || g.aplicar.tildado);
@@ -437,6 +523,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<col class="c-cuit">',
     '<col>',
     conNota && '<col class="c-nota">',
+    conMontos && '<col class="c-total">',
     '<col class="c-total">',
     // El importe (con la diferencia) necesita más lugar que letra o tipo.
     conCorr && `<col class="c-corr${grupos.some((g) => g.clase === 'importe') ? ' c-corr-ancha' : ''}">`,
@@ -457,6 +544,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<th class="h-cuit">CUIT</th>',
     '<th>Razón social</th>',
     conNota && '<th>Observación</th>',
+    conMontos && '<th class="num">IVA</th>',
     '<th class="num">Total</th>',
     conCorr && '<th class="h-corr">Corrección en Xubio</th>',
   ]
@@ -482,7 +570,8 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
       <td class="cuit${marca('CUIT')}${copiar(cuitTexto)}">${esc(cuitTexto)}</td>
       <td class="razon" title="${esc(razon)}">${esc(razon)}</td>
       ${conNota ? `<td>${f.nota ? `<span class="ve-nota ve-nota-${f.nota.tono}">${esc(f.nota.texto)}</span>` : ''}</td>` : ''}
-      <td class="num${marca('Total')}">${esc(importe(f.datos['Total']))}</td>
+      ${conMontos ? celdaIva(f) : ''}
+      ${conMontos ? celdaConSigno(montosConSigno(f).total, marca('Total')) : `<td class="num${marca('Total')}">${esc(importe(f.datos['Total']))}</td>`}
       ${corr}
     </tr>`;
   };
@@ -502,7 +591,9 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
         if (conSubir) {
           if (!g.subir) return `<td class="hecho" rowspan="${g.filas.length}"></td>`;
           const { op, fila, incluida } = g.subir;
-          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${esLiquidacion(g) ? ' data-liquidacion' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
+          const m = montosConSigno(g.filas[0]);
+          const montos = ` data-iva="${m.iva}" data-total="${m.total}"`;
+          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${montos}${esLiquidacion(g) ? ' data-liquidacion' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
         }
         if (!g.clave) return `<td class="hecho" rowspan="${g.filas.length}"></td>`;
         return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-hecho="${esc(g.clave)}" aria-label="Cargado / resuelto"${hecha ? ' checked' : ''}${bloqueo}></td>`;
@@ -519,7 +610,87 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
       return `<tbody${atributos}>${filasHtml}</tbody>`;
     })
     .join('');
-  return `<div class="ve-grilla"><table${conCorr ? ' class="con-corr"' : ''}><colgroup>${cols}</colgroup><thead><tr>${cab}</tr></thead>${cuerpo}</table></div>`;
+  let pie = '';
+  if (conMontos) {
+    // Antes de IVA: tilde, origen, op., fecha, tipo, comprobante, CUIT, razón social y observación.
+    const antes = 1 + Number(conOrigen) + Number(conOp) + 5 + Number(conNota);
+    const ops = conOp ? [...new Set(filas.map((f) => f.op ?? ''))] : [''];
+    pie = `<tfoot>${ops
+      .map((op) => {
+        const sumas = sumarTildadas(grupos.filter((g) => g.subir?.incluida && (!op || g.subir.op === op)).map((g) => montosConSigno(g.filas[0])));
+        const etiqueta = op ? `Total tildadas ${esc(op)}` : 'Total tildadas';
+        return `<tr class="ve-totales" data-totales="${esc(op)}">
+          <td colspan="${antes}" class="ve-totales-etiqueta">${etiqueta} <span class="ve-totales-nota">(las NC restan)</span></td>
+          ${celdaConSigno(sumas.iva, '', ' data-suma="iva"')}
+          ${celdaConSigno(sumas.total, '', ' data-suma="total"')}
+          ${conCorr ? '<td></td>' : ''}
+        </tr>`;
+      })
+      .join('')}</tfoot>`;
+  }
+  return `<div class="ve-grilla"><table${conCorr ? ' class="con-corr"' : ''}><colgroup>${cols}</colgroup><thead><tr>${cab}</tr></thead>${cuerpo}${pie}</table></div>`;
+}
+
+/** La celda IVA: el importe (con signo), y al pasar el mouse cada alícuota (tooltip propio, sin `title`). */
+function celdaIva(f: FilaVista): string {
+  return celdaConSigno(montosConSigno(f).iva, ' ve-con-desglose', ` data-desglose="${esc(textoDesglose(f.ivaDetalle))}"`);
+}
+
+/**
+ * El tooltip de la columna IVA: uno solo, en el body (la grilla recorta lo que se sale),
+ * que aparece al instante sobre la celda. Devuelve cómo sacarlo al cerrar la ventana.
+ */
+function instalarTooltipIva(popup: HTMLElement): () => void {
+  const tip = document.createElement('div');
+  tip.className = 've-tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  const mostrar = (celda: HTMLElement) => {
+    tip.textContent = celda.dataset['desglose'] ?? '';
+    tip.hidden = false;
+    const r = celda.getBoundingClientRect();
+    const ancho = tip.offsetWidth;
+    const alto = tip.offsetHeight;
+    const izquierda = Math.max(8, Math.min(r.right - ancho, window.innerWidth - ancho - 8));
+    const arriba = r.top - alto - 6 >= 8 ? r.top - alto - 6 : r.bottom + 6;
+    tip.style.left = `${izquierda}px`;
+    tip.style.top = `${arriba}px`;
+  };
+  popup.addEventListener('mouseover', (ev) => {
+    const celda = (ev.target as HTMLElement).closest<HTMLElement>('[data-desglose]');
+    if (celda) mostrar(celda);
+  });
+  popup.addEventListener('mouseout', (ev) => {
+    const celda = (ev.target as HTMLElement).closest<HTMLElement>('[data-desglose]');
+    if (celda && !celda.contains(ev.relatedTarget as Node | null)) tip.hidden = true;
+  });
+  popup.addEventListener('scroll', () => (tip.hidden = true), true);
+  return () => tip.remove();
+}
+
+function sumarTildadas(montos: readonly Montos[]): Montos {
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const s = montos.reduce((a, m) => ({ iva: a.iva + m.iva, total: a.total + m.total }), { iva: 0, total: 0 });
+  return { iva: r(s.iva), total: r(s.total) };
+}
+
+/** Vuelve a sumar el pie de «Subir a Xubio» con lo que está tildado ahora. */
+function actualizarTotales(tabla: HTMLTableElement): void {
+  const cajas = [...tabla.querySelectorAll<HTMLInputElement>('input[data-incluir]')].filter((c) => c.checked);
+  for (const fila of tabla.querySelectorAll<HTMLElement>('tr[data-totales]')) {
+    const op = fila.dataset['totales'] ?? '';
+    const sumas = sumarTildadas(
+      cajas
+        .filter((c) => !op || c.dataset['op'] === op)
+        .map((c) => ({ iva: Number(c.dataset['iva']) || 0, total: Number(c.dataset['total']) || 0 })),
+    );
+    for (const celda of fila.querySelectorAll<HTMLElement>('[data-suma]')) {
+      const n = sumas[celda.dataset['suma'] as keyof typeof sumas];
+      celda.textContent = texto(n);
+      celda.classList.toggle('ve-negativo', n < 0);
+    }
+  }
 }
 
 function conLetra(comprobante: string, clase: 'error' | 'ok'): string {
@@ -540,17 +711,18 @@ function filasDe(e: Advertencia): FilaVista[] {
 
 // --- Bloque «Error»: los mal cargados en Xubio, de a pares ----------------------------
 
-type ClaseError = 'letra' | 'tipo' | 'importe' | 'cuit' | 'duplicado';
+type ClaseError = 'letra' | 'tipo' | 'importe' | 'cuit' | 'numero' | 'duplicado';
 
 const CLASE_ERROR: Partial<Record<Advertencia['tipo'], ClaseError>> = {
   letra_distinta: 'letra',
   tipo_distinto: 'tipo',
   importe_distinto: 'importe',
   cuit_distinto: 'cuit',
+  numero_distinto: 'numero',
   duplicado: 'duplicado',
 };
-const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'cuit', 'duplicado'];
-const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', cuit: 'CUIT', duplicado: 'Repetido' };
+const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'cuit', 'numero', 'duplicado'];
+const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', cuit: 'CUIT', numero: 'Número', duplicado: 'Repetido' };
 
 /** «Letra: A → C», con el valor de Xubio en rojo y el de ARCA en verde. `antes` y `despues` ya escapados. */
 function cambio(etiqueta: string, antes: string, despues: string, extra = ''): string {
@@ -598,13 +770,15 @@ function gruposError(e: Advertencia): Grupo[] {
       };
     });
   }
-  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : 'Total';
+  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : clase === 'numero' ? 'Comprobante' : 'Total';
   return paresDe(e).map(({ arca, xubio }) => {
     let correccion: string;
     if (clase === 'tipo') {
       correccion = cambio('Tipo', esc(abreviarTipo(texto(xubio['Tipo']))), esc(abreviarTipo(texto(arca['Tipo']))));
     } else if (clase === 'cuit') {
       correccion = cambio('CUIT', esc(cuit(xubio['CUIT'])), esc(cuit(arca['CUIT'])));
+    } else if (clase === 'numero') {
+      correccion = cambio('Número', esc(texto(xubio['Comprobante'])), esc(texto(arca['Comprobante'])));
     } else {
       const nx = aNumero(xubio['Total']);
       // En otra moneda se compara (y se corrige) con el total en pesos.
@@ -658,7 +832,8 @@ const NRO_COMPROBANTE = /([A-Za-z])[-\s]*(\d+)[-\s]*(\d+)/;
 
 /** El cambio de un par (letra, tipo, importe o CUIT); null si no se puede armar. */
 function cambioDe(e: Advertencia, g: Grupo): CambioPar | null {
-  if (!g.clase || g.clase === 'duplicado' || g.filas.length < 2 || !e.operacion) return null;
+  // El número distinto es una sospecha: se confirma con la factura, no se aplica solo.
+  if (!g.clase || g.clase === 'duplicado' || g.clase === 'numero' || g.filas.length < 2 || !e.operacion) return null;
   const campo: CampoCambio = g.clase;
   const arca = g.filas[0].datos;
   const xubio = g.filas[1].datos;
@@ -760,7 +935,7 @@ export function contarBloques(errores: readonly Advertencia[], sinLibro?: Faltan
 
 // --- Acciones ------------------------------------------------------------------------
 
-const BLOQUEADO = 'Bloqueado en la vista Empleado';
+const BLOQUEADO = 'Tu perfil solo permite ver y descargar';
 
 /** Lo que la ventana necesita para armar el mail de «Consultar al cliente». */
 export interface ContextoVentana {
@@ -772,7 +947,7 @@ export interface ContextoVentana {
   cuenta?: string;
   /** Con el backend en esta PC: le pide que apriete Ctrl+V en Gmail cuando se abra. */
   pegarEnGmail?: () => Promise<void>;
-  /** El día con el que se arma el saludo final (por defecto, hoy). */
+  /** El momento con el que se arman los saludos: la hora para el de arriba, el día para el final (por defecto, ahora). */
   hoy?: Date;
   /**
    * «Pedir que las carguen»: descarga el Excel de las partidas de ARCA no encontradas
@@ -781,6 +956,8 @@ export interface ContextoVentana {
   descargarExcelFaltantes?: (cliente: string, operacion: string | null) => Promise<void>;
   /** «Descargar hallazgos»: baja los avisos en un Excel (del cliente elegido, o de todos). */
   descargarHallazgos?: (cliente: string | null) => Promise<void>;
+  /** Clientes que no usan Xubio (MATERIALES): los textos hablan de su Libro IVA. */
+  libroPropio?: (cliente: string) => boolean;
 }
 
 /**
@@ -789,6 +966,13 @@ export interface ContextoVentana {
  * - `a_cargar`: el cliente las carga él mismo; se le dice cuáles.
  */
 export type AvisoCarga = 'cargadas' | 'a_cargar';
+
+/** El saludo de arriba según la hora: días hasta las 12:59, tardes hasta las 19:59, noches desde las 20 (y de madrugada). */
+export function saludoInicial(ahora: Date = new Date()): string {
+  const hora = ahora.getHours();
+  const momento = hora >= 5 && hora < 13 ? 'buenos días' : hora >= 13 && hora < 20 ? 'buenas tardes' : 'buenas noches';
+  return `Estimados ${momento}, ¿cómo están?`;
+}
 
 /** El saludo final según el día: lunes, comienzo de semana; viernes a domingo, fin de semana. */
 export function saludoFinal(hoy: Date = new Date()): string {
@@ -979,7 +1163,8 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
               'Enviamos detalles de facturas que están en Arca y que fueron cargadas a Xubio; falta cargar las percepciones. Por favor enviarlas en cuanto las tengan.',
               'También aclarar en la factura a qué centro de costo imputamos y, en el caso que fueron abonadas, aclarar de qué forma fueron canceladas.',
             ];
-  const saludo = 'Estimados buenos días, ¿cómo están?';
+  if (ctx.libroPropio?.(e.cliente)) pedido.splice(0, pedido.length, ...pedido.map(sinXubio));
+  const saludo = saludoInicial(ctx.hoy);
   const cierre = ['Quedamos a la espera, muchas gracias.', saludoFinal(ctx.hoy)];
   const { columnas, datos } = tabla ?? tablaMail((e.comprobantes as FilaConError[]).filter((f) => 'fila' in f && !f.motivo));
   const estilos = columnas.map(estiloTd);
@@ -1014,10 +1199,11 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
     .join('\n')
     .trimEnd();
 
-  const asunto =
+  const asuntoBase =
     aviso === 'a_cargar' && e.tipo !== 'total_no_cierra' && e.tipo !== 'faltante_en_arca'
       ? `Comprobantes de ${operacion} para cargar en Xubio · ${ctx.periodo} · ${e.cliente}`
       : `Consulta de comprobantes de ${operacion} · ${ctx.periodo} · ${e.cliente}`;
+  const asunto = ctx.libroPropio?.(e.cliente) ? sinXubio(asuntoBase) : asuntoBase;
   const para = (ctx.emails[e.cliente] ?? '').split(',').map((m) => m.trim()).filter(Boolean).join(',');
   const base = { cuenta: ctx.cuenta, para, asunto };
   const url = urlComposeGmail(base);
@@ -1090,7 +1276,7 @@ export function avisoMail(texto: string, tipo: 'ok' | 'error' = 'ok'): HTMLEleme
   aviso.style.cssText =
     'position:fixed;right:20px;bottom:20px;z-index:2000;max-width:min(420px,calc(100vw - 40px));padding:12px 16px;' +
     'border-radius:10px;font:600 14px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(15,23,42,.3);' +
-    `background:${tipo === 'ok' ? '#15803d' : '#b91c1c'}`;
+    `background:${tipo === 'ok' ? 'var(--color-ok)' : 'var(--color-error-texto)'}`;
   document.body.appendChild(aviso);
   setTimeout(() => aviso.remove(), 6000);
   return aviso;
@@ -1245,10 +1431,10 @@ function sinCruce(
     const ref = adv ?? faltanteDesdeExcel(cliente, op, 0);
     const notas = notasDe(items, cliente, op, lado);
     const origen = lado === 'arca' ? 'ARCA' : 'Xubio';
-    const fila = (datos: FilaVista['datos']): Grupo => {
+    const fila = (datos: FilaVista['datos'], ivaDetalle?: IvaAlicuota[]): Grupo => {
       const clave = claveComprobante(datos['CUIT'], datos['Comprobante']);
       const nota = notas.get(clave);
-      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota }];
+      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota, ivaDetalle }];
       // ARCA: el checkbox elige si va a Xubio. Libro IVA: el tilde de «revisado».
       return lado === 'arca'
         ? { filas, subir: { op, fila: clave, incluida: estaIncluida(ejecucionId, cliente, op, clave) } }
@@ -1256,10 +1442,10 @@ function sinCruce(
     };
     const filas = hojas.get(claveExcel(cliente, op));
     if (filas) {
-      grupos.push(...filas.map((f) => fila(datosDeExcel(f))));
+      grupos.push(...filas.map((f) => fila(datosDeExcel(f), f.iva_detalle)));
       porOp.set(op, { n: filas.length, adv });
     } else if (adv) {
-      grupos.push(...(adv.comprobantes as FilaConError[]).map((f) => fila(normalizar(f.fila))));
+      grupos.push(...(adv.comprobantes as FilaConError[]).map((f) => fila(normalizar(f.fila), desgloseDeFila(f.fila))));
       porOp.set(op, { n: adv.total, adv });
       hoja = adv.hoja;
     }
@@ -1289,17 +1475,22 @@ function bloqueSubir(
   const { ops, grupos, porOp, hoja } = sinCruce(items, cliente, hojas, 'arca', marcado.ejecucionId);
   if (!ops.length) return '';
   let n = 0;
-  const botones: string[] = [];
+  // Una fila de acciones por operación (con Ventas y Compras, cada una con su nombre adelante):
+  // subir, y avisarle al cliente que ya las cargamos (faltan percepciones, centro de costo y
+  // forma de pago) o, si las carga él, cuáles tiene que cargar.
+  const filasAcciones: string[] = [];
   for (const [op, { n: k, adv }] of porOp) {
     n += k;
     const a = adv ?? faltanteDesdeExcel(cliente, op, k);
     const tildadas = grupos.filter((g) => g.subir?.op === op && g.subir.incluida).length;
-    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, porOp.size > 1, tildadas));
-    // Avisarle al cliente: que ya las cargamos (faltan percepciones, centro de costo y
-    // forma de pago) o, si las carga él, cuáles tiene que cargar.
+    const botones: string[] = [];
+    if (conSubida) botones.push(botonSubir(a, registrar(a), canEdit, false, tildadas));
     if (adv && (adv.comprobantes as FilaConError[]).some((f) => 'fila' in f && !f.motivo)) {
-      const varias = porOp.size > 1;
-      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, varias, 'cargadas')}${botonMail(adv, canEdit, undefined, varias, 'a_cargar')}</span>`);
+      botones.push(`<span data-op-mail="${op}">${botonMail(adv, canEdit, undefined, false, 'cargadas')}${botonMail(adv, canEdit, undefined, false, 'a_cargar')}</span>`);
+    }
+    if (botones.length) {
+      const nombre = porOp.size > 1 ? `<span class="ve-op-nombre">${esc(op)}</span>` : '';
+      filasAcciones.push(`<div class="ve-op-acciones" role="group" aria-label="Acciones de ${esc(op)}">${nombre}${botones.join('')}</div>`);
     }
   }
   const tildadas = grupos.filter((g) => g.subir?.incluida).length;
@@ -1322,9 +1513,9 @@ function bloqueSubir(
           <span class="ve-titulo">Partidas de ARCA no encontradas en el ${esc(libroDe(ops))}${cantidadTexto(n)}</span>
           <span class="ve-que-hacer">${queHacer}</span>
         </span>
-        <span class="ve-derecha ve-derecha-subir"><span class="ve-metas">${meta}</span>${botones.length ? `<span class="ve-acciones ve-acciones-subir">${botones.join('')}</span>` : ''}</span>
+        <span class="ve-derecha"><span class="ve-metas">${meta}</span></span>
       </summary>
-      <div class="ve-cuerpo">${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
+      <div class="ve-cuerpo">${filasAcciones.length ? `<div class="ve-barra-subir">${filasAcciones.join('')}</div>` : ''}${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
     </details>`;
 }
 
@@ -1530,8 +1721,8 @@ const ESTILOS = `
     .ve-sub { margin: 0 0 14px; color: #64748b; font-size: 14.5px; font-weight: 600; }
 
     /* Solo si hay errores graves: el resultado no es confiable. */
-    .ve-grave-aviso { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid #fecaca; border-radius: 12px; background: #fef2f2; color: #7f1d1d; font-size: 14.5px; line-height: 1.4; }
-    .ve-grave-icono { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: #dc2626; color: #fff; font-weight: 900; }
+    .ve-grave-aviso { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--color-error-borde); border-radius: 12px; background: var(--color-error-suave); color: var(--color-error-texto); font-size: 14.5px; line-height: 1.4; }
+    .ve-grave-icono { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: #fff; border: 1.5px solid var(--color-error-borde); color: var(--color-error); font-weight: 900; }
 
     /* Resumen: una tarjeta por cliente, con Ventas y Compras adentro. */
     .ve-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 0 0 18px; padding: 0; list-style: none; }
@@ -1540,13 +1731,13 @@ const ESTILOS = `
     .ve-kpi-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 800; color: #0f172a; }
     .ve-kpi-mods { display: flex; flex-direction: column; gap: 12px; }
     /* Cada operación: etiqueta y el número grande. La raya: verde sin pendientes, ámbar con. */
-    .ve-kpi-mod { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 3px solid #16a34a; }
-    .ve-kpi-mod-mal { border-left-color: #f59e0b; }
+    .ve-kpi-mod { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 3px solid var(--color-ok); }
+    .ve-kpi-mod-mal { border-left-color: var(--color-aviso); }
     .ve-kpi-op { font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #475569; }
     .ve-kpi-num { font-size: 14px; color: #475569; line-height: 1.35; }
     .ve-kpi-num b { margin-right: 2px; font-size: 24px; color: #0f172a; font-variant-numeric: tabular-nums; }
     .ve-kpi-estado { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; }
-    .ve-kpi-ok .ve-kpi-estado { background: #e7f5ec; color: #166534; }
+    .ve-kpi-ok .ve-kpi-estado { background: var(--color-ok-suave); color: var(--color-ok-texto); }
     .ve-kpi-mal { border-color: #fcd9a0; }
     .ve-kpi-mal .ve-kpi-estado { background: #fdf0d9; color: #7a4f0f; }
     /* Tarjeta como filtro: clic para ver solo ese cliente, otro clic para ver todos. */
@@ -1584,10 +1775,10 @@ const ESTILOS = `
     .ve-chip:disabled { opacity: .45; cursor: not-allowed; }
     .ve-chip[hidden] { display: none; }
     /* «Error» solo aparece si hay: en rojo, para resolverlo primero. */
-    .ve-chip-error { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
-    .ve-chip-error:hover:not(:disabled) { border-color: #dc2626; background: #fee2e2; }
-    .ve-chip-error .ve-chip-num { background: #fee2e2; color: #b91c1c; }
-    .ve-chip-error[aria-pressed='true'] { background: #dc2626; border-color: #dc2626; color: #fff; }
+    .ve-chip-error { border-color: var(--color-error-borde); background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-chip-error:hover:not(:disabled) { border-color: var(--color-error); background: var(--color-error-suave); }
+    .ve-chip-error .ve-chip-num { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-chip-error[aria-pressed='true'] { background: var(--color-error); border-color: var(--color-error); color: #fff; }
     .ve-chip-num { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: #eef2f7; color: #334155; font-size: 12.5px; font-weight: 800; }
     .ve-chip[aria-pressed='true'] .ve-chip-num { background: rgba(255, 255, 255, 0.22); color: #fff; }
 
@@ -1618,17 +1809,22 @@ const ESTILOS = `
     .ve-acciones > [data-op-mail][hidden] { display: none; }
     /* «Subir a Xubio»: arriba lo que cuenta; abajo «Subir» a todo el ancho y, debajo,
        los dos mails al cliente lado a lado y del mismo ancho. */
-    .ve-derecha-subir { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
     .ve-metas { display: flex; justify-content: flex-end; gap: 10px; }
-    .ve-acciones-subir { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .ve-acciones-subir > .ve-boton-chico { grid-column: 1 / -1; }
-    .ve-acciones-subir > [data-op-mail] { display: contents; }
-    .ve-acciones-subir [data-op-mail] .ve-boton { padding: 8px 14px; }
+    /* «Subir a Xubio»: las acciones en una barra a todo el ancho, una fila compacta por
+       operación (antes iban apiladas a la derecha y no entraban). */
+    .ve-barra-subir { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+    .ve-op-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ve-op-acciones > [data-op-mail] { display: contents; }
+    .ve-op-nombre { min-width: 68px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #475569; }
+    .ve-barra-subir .ve-boton { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico) { background: #fff; border: 1px solid #c3cfe4; color: #1d4ed8 !important; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):hover:not(:disabled) { background: #eff6ff; border-color: #1d4ed8; }
+    .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: #f1f5f9; color: #94a3b8 !important; }
     .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 10px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
     .ve-boton:hover:not(:disabled) { background: #1d4ed8; }
     .ve-boton:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-    .ve-boton-chico { background: #15803d; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
-    .ve-boton-chico:hover:not(:disabled) { background: #166534; }
+    .ve-boton-chico { background: var(--color-ok); box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
+    .ve-boton-chico:hover:not(:disabled) { background: var(--color-ok-texto); }
     .ve-boton:disabled { background: #cbd5e1; color: #f8fafc !important; cursor: not-allowed; box-shadow: none; }
     .ve-plegar { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1px solid #dbe3ee; border-radius: 8px; background: #fff; font-size: 13.5px; font-weight: 700; color: #1d4ed8; white-space: nowrap; }
     .ve-error summary:hover .ve-plegar { border-color: #2563eb; background: #eff6ff; }
@@ -1637,28 +1833,29 @@ const ESTILOS = `
     .ve-cuerpo { padding: 0 18px 18px; }
 
     /* Jerarquía: color solo en lo que pide acción; lo informativo, neutro. */
-    .ve-grave { border-left: 5px solid #c53030; }
-    .ve-mal { border-left: 5px solid #dc2626; }
-    .ve-aviso { border-left: 5px solid #d97706; }
-    .ve-subir { border-left: 5px solid #2563eb; }
-    .ve-subir .ve-insignia { background: #dbeafe; color: #1d4ed8; }
-    .ve-info { border-left: 5px solid #cbd5e1; background: #fbfcfe; }
+    /* Línea fina de color a la izquierda y etiquetas tenues: avisan sin gritar. */
+    .ve-grave { border-left: 3px solid var(--color-error); }
+    .ve-mal { border-left: 3px solid var(--color-error); }
+    .ve-aviso { border-left: 3px solid var(--color-aviso); }
+    .ve-subir { border-left: 3px solid var(--color-acento); }
+    .ve-subir .ve-insignia { background: var(--color-info-suave); color: var(--color-acento-texto); }
+    .ve-info { border-left: 3px solid #cbd5e1; background: #fbfcfe; }
     .ve-info .ve-titulo { color: #334155; font-weight: 600; }
-    .ve-grave .ve-insignia { background: #c53030; color: #fff; }
-    .ve-mal .ve-insignia { background: #fde2e2; color: #9b2c2c; }
-    .ve-aviso .ve-insignia { background: #fdf0d9; color: #7a4f0f; }
+    .ve-grave .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); box-shadow: inset 0 0 0 1px var(--color-error-borde); }
+    .ve-mal .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-aviso .ve-insignia { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .ve-info .ve-insignia { background: #eef2f7; color: #475569; }
-    .ve-grave .ve-que-hacer, .ve-mal .ve-que-hacer { background: #fef2f2; color: #7f1d1d; }
-    .ve-grave .ve-que-hacer::before, .ve-mal .ve-que-hacer::before { background: #c53030; }
-    .ve-aviso .ve-que-hacer { background: #fffbeb; color: #78350f; }
-    .ve-aviso .ve-que-hacer::before { background: #b45309; }
+    .ve-grave .ve-que-hacer, .ve-mal .ve-que-hacer { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-grave .ve-que-hacer::before, .ve-mal .ve-que-hacer::before { background: var(--color-error-borde); color: var(--color-error-texto); }
+    .ve-aviso .ve-que-hacer { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+    .ve-aviso .ve-que-hacer::before { background: var(--color-aviso-borde); color: var(--color-aviso-texto); }
     /* Partidas de ARCA que hay que cargar: arriba y siempre abierta (no se pliega). */
     .ve-prioridad > summary { cursor: default; }
 
     .ve-vacio { margin: 0; padding: 12px 14px; border-radius: 10px; background: #fff; color: #475569; }
     .ve-resumen-info { margin: 0 0 10px; color: #334155; font-weight: 600; }
 
-    .ve-aviso-liq { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid #fcd34d; background: #fffbeb; color: #78350f; font-size: 14px; line-height: 1.5; }
+    .ve-aviso-liq { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--color-aviso-borde); background: var(--color-aviso-suave); color: var(--color-aviso-texto); font-size: 14px; line-height: 1.5; }
     .ve-detalle { margin: 0 0 12px; color: #475569; font-size: 14.5px; line-height: 1.55; }
     .ve-mas { margin: 8px 0 0; font-size: 13px; color: #64748b; }
 
@@ -1668,7 +1865,7 @@ const ESTILOS = `
     .ve-grilla table { border-collapse: collapse; width: 100%; table-layout: fixed; font: 13.5px 'Segoe UI', Arial, sans-serif; }
     .ve-grilla col.c-hecho { width: 42px; }
     .ve-grilla th.h-hecho, .ve-grilla td.hecho { text-align: center; padding-left: 0; padding-right: 0; vertical-align: middle; }
-    .ve-grilla td.hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: #15803d; }
+    .ve-grilla td.hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: var(--color-ok); }
     .ve-grilla td.hecho input:disabled { cursor: not-allowed; }
     /* Lo ya cargado / resuelto queda apagado (sigue a la vista). */
     .ve-grilla tbody.ve-hecha td:not(.hecho) { opacity: .45; text-decoration: line-through; text-decoration-color: #94a3b8; }
@@ -1677,16 +1874,16 @@ const ESTILOS = `
     .ve-grilla th.h-hecho input { width: 18px; height: 18px; margin: 0; cursor: pointer; accent-color: #2563eb; vertical-align: middle; }
     .ve-subir .ve-grilla td.hecho input { accent-color: #2563eb; }
     /* «Usar dato ARCA» / «Mantener Xubio», debajo de la corrección. */
-    .ve-grilla tbody.ve-elegido td { background: #f0fdf4; }
-    .ve-mal .ve-grilla td.hecho input { accent-color: #15803d; }
-    .ve-aplicar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #fecaca; }
+    .ve-grilla tbody.ve-elegido td { background: var(--color-ok-suave); }
+    .ve-mal .ve-grilla td.hecho input { accent-color: var(--color-ok); }
+    .ve-aplicar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-error-borde); }
     .ve-aplicar-estado { font-size: 14px; font-weight: 600; color: #475569; }
-    .ve-boton-aplicar { min-height: 42px; border: 0; border-radius: 10px; background: #15803d; color: #fff; font: inherit; font-size: 15px; font-weight: 700; padding: 8px 22px; cursor: pointer; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
-    .ve-boton-aplicar:hover:not(:disabled) { background: #166534; }
+    .ve-boton-aplicar { min-height: 42px; border: 0; border-radius: 10px; background: var(--color-ok); color: #fff; font: inherit; font-size: 15px; font-weight: 700; padding: 8px 22px; cursor: pointer; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
+    .ve-boton-aplicar:hover:not(:disabled) { background: var(--color-ok-texto); }
     .ve-boton-aplicar:disabled { background: #94a3b8; cursor: not-allowed; }
     .ve-grilla td.copiable { cursor: copy; }
     .ve-grilla td.copiable:hover { text-decoration: underline dotted; }
-    .ve-grilla td.ve-copiado { background: #dcfce7 !important; }
+    .ve-grilla td.ve-copiado { background: var(--color-ok-suave) !important; }
     .ve-grilla col.c-origen { width: 56px; }
     .ve-grilla col.c-op { width: 68px; }
     .ve-grilla col.c-fecha { width: 94px; }
@@ -1695,13 +1892,21 @@ const ESTILOS = `
     .ve-grilla col.c-cuit { width: 122px; }
     .ve-grilla col.c-nota { width: 162px; }
     .ve-grilla col.c-total { width: 118px; }
+    .ve-grilla td.ve-con-desglose { cursor: help; text-decoration: underline dotted #94a3b8; text-underline-offset: 3px; }
+    .ve-grilla td.ve-negativo { color: var(--color-error-texto); }
+    .ve-totales-nota { font-weight: 500; color: #64748b; }
+    /* Tooltip del IVA: aparece al instante (sin la demora del «title» del navegador). */
+    .ve-tip { position: fixed; z-index: 3000; max-width: 360px; padding: 6px 10px; border-radius: 6px; background: #0f172a; color: #fff; font: 600 12.5px 'Segoe UI', Arial, sans-serif; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 14px rgba(15, 23, 42, .25); }
+    .ve-tip[hidden] { display: none; }
+    .ve-grilla tfoot td { padding: 9px 10px; border-top: 2px solid #cbd5e1; background: #f8fafc; font-weight: 700; color: #0f172a; white-space: nowrap; }
+    .ve-grilla tfoot td.ve-totales-etiqueta { text-align: right; color: #475569; }
     .ve-grilla col.c-corr { width: 200px; }
     .ve-grilla col.c-corr-ancha { width: 312px; }
     .ve-grilla th { background: #f8fafc; color: #475569; font-size: 12.5px; font-weight: 700; text-align: left; padding: 9px 10px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ve-grilla th.num { text-align: right; }
     /* «Columnas no suman»: los títulos de ARCA van enteros (en dos renglones si hace falta). */
     .ve-grilla table.ve-suma th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
-    .ve-grilla th.h-corr { color: #9b2c2c; border-left: 1px solid #e2e8f0; }
+    .ve-grilla th.h-corr { color: var(--color-error-texto); border-left: 1px solid #e2e8f0; }
     .ve-grilla td { padding: 8px 10px; border-bottom: 1px solid #eef2f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ve-grilla tbody:last-child tr:last-child td { border-bottom: 0; }
     /* Cada par ARCA/Xubio es un mini-bloque: línea fina punteada adentro y
@@ -1719,14 +1924,14 @@ const ESTILOS = `
     .ve-grilla td.origen-arca { color: #1b2f57; }
     .ve-grilla td.origen-xubio { color: #217346; }
     .ve-grilla td.marca.error { background: #fdeaea; box-shadow: inset 0 0 0 1.5px #c53030; }
-    .ve-grilla td.marca.ok { background: #e7f5ec; box-shadow: inset 0 0 0 1.5px #15803d; }
+    .ve-grilla td.marca.ok { background: var(--color-ok-suave); box-shadow: inset 0 0 0 1.5px var(--color-ok); }
     .ve-grilla td.marca.aviso { background: #fff7e6; }
     /* La corrección en una sola línea (el importe con su diferencia incluido). */
-    .ve-grilla td.corr { white-space: nowrap; text-overflow: clip; vertical-align: middle; background: #fffafa; border-left: 1px solid #e2e8f0; font-size: 12.5px; font-weight: 600; line-height: 1.9; }
+    .ve-grilla td.corr { white-space: nowrap; text-overflow: clip; vertical-align: middle; background: var(--color-error-suave); border-left: 1px solid #e2e8f0; font-size: 12.5px; font-weight: 600; line-height: 1.9; }
     .ve-corr-et { color: #475569; }
     .ve-valor { display: inline-block; padding: 0 6px; border-radius: 4px; color: #fff; font-weight: 700; font-size: 12px; line-height: 1.6; white-space: nowrap; }
     .ve-valor-error { background: #c53030; }
-    .ve-valor-ok { background: #15803d; }
+    .ve-valor-ok { background: var(--color-ok); }
     .ve-flecha { font-weight: 800; color: #475569; }
     .ve-diferencia { color: #64748b; font-weight: 600; white-space: nowrap; }
     .ve-nota { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; font-size: 12.5px; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
@@ -1734,7 +1939,7 @@ const ESTILOS = `
     .ve-nota-azul { background: #e8eef9; color: #1d4ed8; }
     .letra { display: inline-block; min-width: 16px; text-align: center; border-radius: 3px; color: #fff; font-weight: 700; padding: 0 3px; }
     .letra-error { background: #c53030; }
-    .letra-ok { background: #15803d; }
+    .letra-ok { background: var(--color-ok); }
 
     /* Ventanas medianas: en la tabla de errores (con «Corrección en Xubio») la CUIT
        cede su lugar a la razón social (está en el Excel). */
@@ -1969,9 +2174,13 @@ export function mostrarVentanaDeErrores(
     )
     .join('');
 
+  // Todos los clientes de la ventana sin Xubio (MATERIALES): se habla de su Libro IVA.
+  const textos = porCliente.size && ctx.libroPropio && [...porCliente.keys()].every(ctx.libroPropio) ? sinXubio : (t: string) => t;
+  let sacarTooltipIva = () => {};
   return Swal.fire({
     title: hayAlgo ? 'Hallazgos del control' : 'Control sin hallazgos',
-    html: `${ESTILOS}
+    willClose: () => sacarTooltipIva(),
+    html: textos(`${ESTILOS}
       <div class="ve">
         ${
           sub || (hayAlgo && ctx.descargarHallazgos)
@@ -1992,7 +2201,7 @@ export function mostrarVentanaDeErrores(
         ${barra}
         ${vacio}
         ${lista}
-      </div>`,
+      </div>`),
     width: 'min(1080px, 96vw)',
     customClass: { popup: 've-popup' },
     confirmButtonText: 'Cerrar',
@@ -2001,6 +2210,7 @@ export function mostrarVentanaDeErrores(
     confirmButtonColor: '#2563eb',
     focusConfirm: true,
     didOpen: (popup) => {
+      sacarTooltipIva = instalarTooltipIva(popup);
       // «Subir a Xubio»: cierra la ventana y sube.
       for (const b of popup.querySelectorAll<HTMLButtonElement>('button[data-subir]')) {
         b.addEventListener('click', (ev) => {
@@ -2145,6 +2355,7 @@ export function mostrarVentanaDeErrores(
         const tildadas = cajas.filter((c) => c.checked).length;
         const cuenta = grupo.querySelector('[data-cuenta]');
         if (cuenta) cuenta.textContent = `${tildadas} de ${cajas.length} para subir`;
+        for (const tabla of grupo.querySelectorAll<HTMLTableElement>('table')) actualizarTotales(tabla);
         const todas = grupo.querySelector<HTMLInputElement>('input[data-incluir-todas]');
         if (todas) {
           todas.checked = tildadas === cajas.length;

@@ -12,8 +12,8 @@ Las sesiones de ARCA y Xubio se comparten entre clientes y pasos: un solo login
 por credencial. ARCA se mantiene viva con pings al portal y se renueva sola si
 vence por inactividad (ver `bots/sesiones.py` y `bots/arca.py`).
 
-Hay una sola ejecución a la vez: los bots usan Chrome (oculto por defecto) en la
-computadora del servidor; con MODULONUEVO_HEADLESS=0 se ve la ventana.
+Hay una sola ejecución a la vez: los bots usan Chrome en la
+computadora del servidor, ocultos; con MODULONUEVO_HEADLESS=0 se ven.
 """
 
 from __future__ import annotations
@@ -21,24 +21,34 @@ from __future__ import annotations
 import calendar
 import io
 import json
+import os
 import re
 import shutil
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
 import uuid
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from ..auditor import procesar_cruce
 from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
 from ..bots.sesiones import GestorSesiones
-from ..core import config
+from ..bots.xubio_common import es_url_de_xubio
+from ..core import base_datos, config
+from ..core.controles import (
+    descartar_si_vacia,
+    nueva_carpeta_control,
+    numero_de_carpeta,
+)
 from ..core.errors import (
     ArchivoEnUso,
+    ArchivoNoEncontrado,
     BotError,
     Cancelado,
     ConfigInvalida,
@@ -48,17 +58,18 @@ from ..core.errors import (
     LoginError,
     SesionVencida,
 )
-from ..bots.xubio_common import es_url_de_xubio
-from ..core.controles import descartar_si_vacia, nueva_carpeta_control, numero_de_carpeta
-from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
-from ..core.mensajes_bot import mensaje_legible, portal_de_paso
 from ..core.logging import get_logger
+from ..core.mensajes_bot import mensaje_legible, portal_de_paso
+from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
 from ..core.saneo import sanear
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
+from . import libros_propios
 from .credenciales import ServicioCredenciales
 
 # Controles que se recuerdan (en memoria y en DATA_DIR/ejecuciones/<id>.json).
 MAX_HISTORIAL = 100
+# En la versión web la base no borra ninguno; este es el tope de los que se muestran.
+MAX_HISTORIAL_WEB = 300
 # Del registro técnico se guarda en disco solo el final (alcanza para ver qué falló).
 MAX_LINEAS_LOG_GUARDADAS = 500
 MAX_LINEAS_LOG = 5000
@@ -129,6 +140,8 @@ class ClienteEnCurso:
     # «Aplicar cambios»: por operación, el Libro IVA corregido, el AUX re-chequeado
     # y los cambios aplicados hasta ahora.
     corregidos: dict = field(default_factory=dict)
+    # Por operación: cuándo se cargaron sus faltantes y cómo («xubio» el bot, «manual»).
+    subidos: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -221,6 +234,7 @@ class Ejecucion:
             "clientes": len(self.clientes),
             "nombres": [c.nombre for c in self.clientes],
             "totales": totales,
+            "operaciones": estado_operaciones(self),
         }
 
     def detalle(self, log_desde: int = 0) -> dict:
@@ -242,6 +256,7 @@ class Ejecucion:
                     "archivos": c.archivos,
                     "xubio_url": c.xubio_url,
                     "corregidos": c.corregidos,
+                    "subidos": c.subidos,
                     "pasos": [p.__dict__ for p in c.pasos],
                 }
                 for c in self.clientes
@@ -271,6 +286,7 @@ class Ejecucion:
                     "archivos": c.archivos,
                     "xubio_url": c.xubio_url,
                     "corregidos": c.corregidos,
+                    "subidos": c.subidos,
                     "pasos": [p.__dict__ for p in c.pasos],
                 }
                 for c in self.clientes
@@ -279,7 +295,7 @@ class Ejecucion:
         }
 
     @classmethod
-    def desde_guardado(cls, datos: dict) -> "Ejecucion":
+    def desde_guardado(cls, datos: dict) -> Ejecucion:
         ej = cls(
             id=str(datos["id"]),
             usuario=str(datos.get("usuario") or ""),
@@ -298,6 +314,7 @@ class Ejecucion:
                     archivos=list(c.get("archivos") or []),
                     xubio_url=c.get("xubio_url"),
                     corregidos=dict(c.get("corregidos") or {}),
+                    subidos=dict(c.get("subidos") or {}),
                 )
                 for c in datos.get("clientes") or []
             ],
@@ -325,11 +342,93 @@ class Ejecucion:
         return ej
 
 
+# Hallazgos que llegan de a pares de filas (ARCA y Libro IVA) por cada comprobante.
+_DE_PARES = {"tipo_distinto", "cuit_distinto", "numero_distinto", "importe_distinto"}
+
+
+def _cuantos(a: dict) -> int:
+    """Comprobantes a tocar de un hallazgo (igual que `aCorregir` en el front)."""
+    total = int(a.get("total") or 0)
+    if a.get("tipo") in _DE_PARES:
+        return (total + 1) // 2
+    n = a.get("a_corregir")
+    return total if n is None else int(n)
+
+
+def _es_de(a: dict, op: str, otra: str) -> bool:
+    """El hallazgo toca a esa operación. Los pasos que fallaron no la traen: sale de
+    su título («ARCA · Compras: falló»; el de Xubio es de las dos)."""
+    if a.get("operacion"):
+        return a["operacion"] == op
+    paso = str(a.get("titulo") or "").rsplit(":", 1)[0]
+    return op in paso or otra not in paso
+
+
+def estado_operaciones(ej: Ejecucion) -> list[dict]:
+    """Por cliente y operación, en qué quedó el control: lo que el historial por mes
+    necesita para decir si ese mes ya se controló y si se cargaron los faltantes.
+
+    ``termino`` es True solo si la auditoría de esa operación llegó al final.
+    """
+    if not (ej.parametros.get("pasos") or {}).get("auditoria", True):
+        return []  # sin auditoría solo se bajaron archivos: no es un control
+    hechas = {(r.get("cliente"), r.get("operacion")) for r in ej.resumenes}
+    propios = ej.parametros.get("libro_propio") or []
+    filas: list[dict] = []
+    for indice, c in enumerate(ej.clientes):
+        p = parametros_de(ej.parametros, c.nombre)
+        for op, otra in (("Compras", "Ventas"), ("Ventas", "Compras")):
+            if not p.get(op.lower()):
+                continue
+            n = {"faltan": 0, "corregir": 0, "consultar": 0, "graves": 0}
+            for a in ej.advertencias:
+                if a.get("cliente") != c.nombre or a.get("gravedad") == "info" or not _es_de(a, op, otra):
+                    continue
+                tipo = a.get("tipo")
+                if tipo in ("paso_error", "arca_vacio", "xubio_vacio"):
+                    n["graves"] += 1
+                elif tipo == "faltante_en_xubio":
+                    n["faltan"] += _cuantos(a)
+                elif tipo in ("faltante_en_arca", "total_no_cierra"):
+                    n["consultar"] += _cuantos(a)
+                else:
+                    n["corregir"] += _cuantos(a)
+            filas.append({
+                "cliente": c.nombre,
+                "operacion": op,
+                "desde": p["desde"],
+                "hasta": p["hasta"],
+                "termino": (c.nombre, op) in hechas,
+                **n,
+                "libro_propio": c.nombre in propios,
+                "subido": c.subidos.get(op),
+            })
+    return filas
+
+
+def marcar_subido(ej: Ejecucion, indice: int, operacion: str, como: str | None) -> dict:
+    """Anota (o borra, con `como` vacío) que los faltantes de esa operación ya se
+    cargaron. No toca los hallazgos: que estén bien lo dice el próximo control."""
+    if ej.estado not in ESTADOS_FINALES:
+        raise ErrorEjecucion("El control todavía está corriendo.", 409)
+    if not 0 <= indice < len(ej.clientes):
+        raise ErrorEjecucion("Ese cliente no es de esta ejecución.", 404)
+    cli = ej.clientes[indice]
+    if not parametros_de(ej.parametros, cli.nombre).get(operacion.lower()):
+        raise ErrorEjecucion(f"En este control no se hicieron {operacion}.", 422)
+    otras = {k: v for k, v in cli.subidos.items() if k != operacion}
+    cli.subidos = {**otras, operacion: {"fecha": _ahora(), "como": como}} if como else otras
+    _guardar(ej)
+    return ej.resumen()
+
+
 # --- Registro de ejecuciones -------------------------------------------------
 
 _ejecuciones: dict[str, Ejecucion] = {}
 _orden: list[str] = []
 _lock = threading.Lock()
+# Toma todo `iniciar`: entre ver que no hay uno activo y registrar el nuevo.
+_lock_inicio = threading.Lock()
 # La carpeta de la que ya se leyó el historial (cambia en los tests).
 _historial_de: Path | None = None
 
@@ -344,35 +443,117 @@ def _cargar_historial() -> None:
     carpeta = _carpeta_historial()
     if _historial_de == carpeta:
         return
+    if base_datos.activa():
+        textos = base_datos.leer_controles(MAX_HISTORIAL_WEB)
+    else:
+        textos = []
+        for archivo in carpeta.glob("*.json") if carpeta.is_dir() else ():
+            try:
+                textos.append(archivo.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
     _historial_de = carpeta
-    if not carpeta.is_dir():
-        return
-    for archivo in carpeta.glob("*.json"):
+    for texto in textos:
         try:
-            ej = Ejecucion.desde_guardado(json.loads(archivo.read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # un archivo roto no impide ver el resto
+            ej = Ejecucion.desde_guardado(json.loads(texto))
+        except (ValueError, KeyError, TypeError):
+            continue  # uno roto no impide ver el resto
         _ejecuciones.setdefault(ej.id, ej)
+        if base_datos.activa():
+            _reservar_carpetas(ej)
     _orden[:] = sorted(_ejecuciones, key=lambda i: _ejecuciones[i].creada)
     _recortar()
 
 
 def _recortar() -> None:
     """Olvida los controles terminados más viejos (y su archivo). Con `_lock` tomado."""
-    while len(_orden) > MAX_HISTORIAL:
+    while len(_orden) > (MAX_HISTORIAL_WEB if base_datos.activa() else MAX_HISTORIAL):
         viejo = _orden[0]
         if _ejecuciones[viejo].estado not in ESTADOS_FINALES:
             break
         _orden.pop(0)
         del _ejecuciones[viejo]
+        if base_datos.activa():
+            continue  # deja de mostrarse, pero queda en la base
         try:
             (_carpeta_historial() / f"{viejo}.json").unlink(missing_ok=True)
         except OSError:
             pass
 
 
+# --- Versión web: el control y sus archivos viven en la base --------------------
+
+# Ocupa el lugar de una carpeta cuyos archivos están en la base: sin eso, después de
+# un deploy el próximo control del mes volvía a ser el «1er control», en la misma carpeta.
+_MARCA = ".en-la-base"
+
+
+def _carpeta_web(cli: ClienteEnCurso) -> Path | None:
+    """La carpeta del cliente, solo si está adentro de la de salidas del servidor."""
+    if not cli.carpeta:
+        return None
+    carpeta = Path(cli.carpeta).resolve()
+    return carpeta if carpeta.is_relative_to(Path(config.OUTPUT_DIR).resolve()) else None
+
+
+def _reservar_carpetas(ej: Ejecucion) -> None:
+    for cli in ej.clientes:
+        carpeta = _carpeta_web(cli)
+        if carpeta and cli.archivos and not carpeta.exists():
+            try:
+                carpeta.mkdir(parents=True)
+                (carpeta / _MARCA).touch()
+                cuando = datetime.fromisoformat(ej.terminada or ej.creada).timestamp()
+                os.utime(carpeta / _MARCA, (cuando, cuando))
+                os.utime(carpeta, (cuando, cuando))
+            except (OSError, ValueError):
+                _log_tecnico.warning("No se pudo reservar %s", carpeta, exc_info=True)
+
+
+def _reponer_archivos(ej: Ejecucion) -> None:
+    """Vuelve a poner en el disco los Excel que se borraron con un deploy."""
+    if ej.estado not in ESTADOS_FINALES:
+        return
+    carpetas = {i: c for i, cli in enumerate(ej.clientes) if (c := _carpeta_web(cli))}
+    faltan = {
+        (i, a["nombre"])
+        for i, carpeta in carpetas.items()
+        for a in ej.clientes[i].archivos
+        if Path(a["nombre"]).name == a["nombre"] and not (carpeta / a["nombre"]).is_file()
+    }
+    if not faltan:
+        return
+    for (i, nombre), datos in base_datos.leer_archivos(ej.id, faltan).items():
+        carpetas[i].mkdir(parents=True, exist_ok=True)
+        (carpetas[i] / nombre).write_bytes(datos)
+
+
+def _guardar_en_base(ej: Ejecucion) -> None:
+    archivos = {
+        (i, a["nombre"]): carpeta / a["nombre"]
+        for i, cli in enumerate(ej.clientes)
+        if (carpeta := _carpeta_web(cli))
+        for a in cli.archivos
+    }
+    datos = json.dumps(ej.a_guardar(), ensure_ascii=False, default=str)
+    for espera in (1, 3, None):
+        try:
+            base_datos.guardar_control(ej.id, ej.creada, ej.estado, ej.usuario, datos, archivos)
+            base_datos.guardar_datos()  # lo que el control haya guardado en DATA_DIR
+            return
+        except Exception:
+            _log_tecnico.exception("[%s] No se pudo guardar el control en la base", ej.id)
+            if espera is None:
+                ej.registrar("[AVISO] El control no se pudo guardar en la base de datos: descargá los archivos ahora.", "aviso")
+                return
+            time.sleep(espera)
+
+
 def _guardar(ej: Ejecucion) -> None:
     """Escribe el control terminado en disco. Si falla, el historial sigue en memoria."""
+    if base_datos.activa():
+        _guardar_en_base(ej)
+        return
     carpeta = _carpeta_historial()
     try:
         carpeta.mkdir(parents=True, exist_ok=True)
@@ -395,8 +576,10 @@ def obtener(ejecucion_id: str) -> Ejecucion:
     with _lock:
         _cargar_historial()
         e = _ejecuciones.get(ejecucion_id)
-    if e is None:
-        raise ErrorEjecucion("No existe esa ejecución.", 404)
+        if e is None:
+            raise ErrorEjecucion("No existe esa ejecución.", 404)
+        if base_datos.activa():
+            _reponer_archivos(e)
     return e
 
 
@@ -410,6 +593,8 @@ def eliminar(ejecucion_id: str) -> None:
             raise ErrorEjecucion("No existe esa ejecución.", 404)
         if ej.estado not in ESTADOS_FINALES:
             raise ErrorEjecucion("Ese control está corriendo: cancelalo o esperá a que termine para borrarlo.", 409)
+        if base_datos.activa():
+            base_datos.borrar_control(ejecucion_id)
         del _ejecuciones[ejecucion_id]
         if ejecucion_id in _orden:
             _orden.remove(ejecucion_id)
@@ -428,16 +613,50 @@ def activa() -> Ejecucion | None:
     return None
 
 
-def _pasos_para(p: dict) -> list[Paso]:
+def _pasos_para(p: dict, libro_propio: bool = False) -> list[Paso]:
     ops = [("ventas", "Ventas"), ("compras", "Compras")]
     pasos: list[Paso] = []
     if p["pasos"]["arca"]:
         pasos += [Paso(f"arca_{o}", f"ARCA · {e}") for o, e in ops if p[o]]
-    if p["pasos"]["xubio"]:
-        pasos.append(Paso("xubio", "Xubio · " + " y ".join(e for o, e in ops if p[o])))
+    elegidas = " y ".join(e for o, e in ops if p[o])
+    if libro_propio and (p["pasos"]["xubio"] or p["pasos"]["auditoria"]):
+        # Sin Xubio: el paso «xubio» trae el Libro IVA que se cargó a mano.
+        pasos.append(Paso("xubio", "Libro IVA del sistema · " + elegidas))
+    elif p["pasos"]["xubio"] and not libro_propio:
+        pasos.append(Paso("xubio", "Xubio · " + elegidas))
     if p["pasos"]["auditoria"]:
         pasos += [Paso(f"auditoria_{o}", f"Auditoría · {e}") for o, e in ops if p[o]]
     return pasos
+
+
+CAMPOS_POR_CLIENTE = ("desde", "hasta", "ventas", "compras")
+
+
+def parametros_de(parametros: dict, cliente: str) -> dict:
+    """Los parámetros con los que corre ese cliente: los generales y, encima, su
+    período u operaciones propios (``por_cliente``)."""
+    propio = (parametros.get("por_cliente") or {}).get(cliente) or {}
+    return {**parametros, **{k: v for k, v in propio.items() if k in CAMPOS_POR_CLIENTE}}
+
+
+def _periodo(texto_desde: str, texto_hasta: str, quien: str, ajustes: list[str], avisos: list[str]) -> tuple[str, str]:
+    """Valida un período y lo devuelve como texto DD/MM/AAAA. Si termina después de
+    hoy, se recorta a hoy (ARCA no acepta fechas futuras) y queda el aviso."""
+    sufijo = f" ({quien})" if quien else ""
+    desde = _validar_fecha(texto_desde, "Desde" + sufijo, ajustes)
+    hasta = _validar_fecha(texto_hasta, "Hasta" + sufijo, ajustes)
+    if hasta < desde:
+        raise ErrorEjecucion(f"La fecha «Hasta»{sufijo} es anterior a «Desde».", 422)
+    hoy = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if desde > hoy:
+        raise ErrorEjecucion(f"El período{sufijo} empieza el {desde:%d/%m/%Y}, que todavía no llegó.", 422)
+    if hasta > hoy:
+        avisos.append(
+            f"El período{sufijo} pedía hasta el {hasta:%d/%m/%Y}, que todavía no "
+            f"llegó: se controla hasta hoy, {hoy:%d/%m/%Y}."
+        )
+        hasta = hoy
+    return desde.strftime("%d/%m/%Y"), hasta.strftime("%d/%m/%Y")
 
 
 def _validar_fecha(texto: str, etiqueta: str, ajustes: list[str] | None = None) -> datetime:
@@ -469,6 +688,17 @@ def iniciar(
     credenciales_repo: CredencialesXubioRepository,
 ) -> Ejecucion:
     """Valida el pedido y arranca el hilo. Devuelve la ejecución nueva."""
+    # Dos pedidos juntos (doble clic) no pueden pasar los dos el «no hay otro en curso».
+    with _lock_inicio:
+        return _iniciar(usuario, pedido, clientes_repo, credenciales_repo)
+
+
+def _iniciar(
+    usuario: str,
+    pedido: dict,
+    clientes_repo: ClientesRepository,
+    credenciales_repo: CredencialesXubioRepository,
+) -> Ejecucion:
     if activa() is not None:
         raise ErrorEjecucion(
             "Ya hay un control en curso. Esperá a que termine o cancelalo.", 409
@@ -485,23 +715,40 @@ def iniciar(
         )
 
     ajustes_fecha: list[str] = []
-    desde = _validar_fecha(pedido.get("desde", ""), "Desde", ajustes_fecha)
-    hasta = _validar_fecha(pedido.get("hasta", ""), "Hasta", ajustes_fecha)
-    if hasta < desde:
-        raise ErrorEjecucion("La fecha «Hasta» es anterior a «Desde».", 422)
+    avisos_fecha: list[str] = []
     # ARCA no acepta fechas futuras: si el mes no terminó (ej. hoy es 26 y se
     # pidió hasta el 30), se toma la fecha más alta posible, que es hoy.
-    hoy = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    if desde > hoy:
-        raise ErrorEjecucion(
-            f"El período empieza el {desde:%d/%m/%Y}, que todavía no llegó.", 422
-        )
-    hasta_pedido = hasta
-    hasta = min(hasta, hoy)
-
+    desde, hasta = _periodo(pedido.get("desde", ""), pedido.get("hasta", ""), "", ajustes_fecha, avisos_fecha)
     ventas, compras = bool(pedido.get("ventas")), bool(pedido.get("compras"))
-    if not (ventas or compras):
-        raise ErrorEjecucion("Elegí Ventas, Compras o las dos.", 422)
+
+    # Cada cliente puede tener su período o sus operaciones (uno solo Ventas, otro
+    # hasta el 24): se guarda solo lo que cambia respecto del pedido general.
+    por_cliente: dict[str, dict] = {}
+    for nombre, propio in (pedido.get("por_cliente") or {}).items():
+        if nombre not in nombres or not isinstance(propio, dict):
+            continue
+        ajuste: dict = {}
+        if propio.get("desde") or propio.get("hasta"):
+            d, h = _periodo(propio.get("desde") or desde, propio.get("hasta") or hasta, nombre, ajustes_fecha, avisos_fecha)
+            if (d, h) != (desde, hasta):
+                ajuste.update(desde=d, hasta=h)
+        for op, general in (("ventas", ventas), ("compras", compras)):
+            if op in propio and bool(propio[op]) != general:
+                ajuste[op] = bool(propio[op])
+        if ajuste:
+            por_cliente[nombre] = ajuste
+
+    def ops_de(nombre: str) -> tuple[bool, bool]:
+        a = por_cliente.get(nombre, {})
+        return a.get("ventas", ventas), a.get("compras", compras)
+
+    sin_ops = [n for n in nombres if not any(ops_de(n))]
+    if sin_ops:
+        raise ErrorEjecucion(
+            "Elegí Ventas, Compras o las dos"
+            + (f" para {', '.join(sin_ops)}." if len(sin_ops) < len(nombres) else "."),
+            422,
+        )
 
     pasos = pedido.get("pasos") or {}
     pasos = {k: bool(pasos.get(k)) for k in ("arca", "xubio", "auditoria")}
@@ -521,9 +768,31 @@ def iniciar(
             f"La carpeta «{carpeta}» no existe en la computadora del servidor.", 422
         )
 
+    # Clientes sin Xubio (MATERIALES SAN FERNANDO): el Libro IVA lo cargan a mano.
+    propios = [n for n in nombres if config_clientes[n].get("libro_propio")]
+    libros: dict[str, dict[str, str]] = {}
+    if propios and (pasos["xubio"] or pasos["auditoria"]):
+        pedidos = pedido.get("libros") or {}
+        for nombre in propios:
+            v, c = ops_de(nombre)
+            for op, elegida in (("Ventas", v), ("Compras", c)):
+                if not elegida:
+                    continue
+                ident = str((pedidos.get(nombre) or {}).get(op) or "")
+                if not ident:
+                    raise ErrorEjecucion(
+                        f"{nombre} no usa Xubio: cargá su Libro IVA de {op} (el Excel de su sistema) antes de empezar.",
+                        422,
+                    )
+                if libros_propios.ruta(ident) is None:
+                    raise ErrorEjecucion(
+                        f"El Libro IVA de {op} que se cargó para {nombre} ya no está: volvé a cargarlo.", 422
+                    )
+                libros.setdefault(nombre, {})[op] = ident
+
     servicio = ServicioCredenciales(clientes_repo, credenciales_repo)
     xubio_usuario = xubio_clave = ""
-    if pasos["xubio"]:
+    if pasos["xubio"] and any(n not in propios for n in nombres):
         x = pedido.get("xubio") or {}
         try:
             credenciales_xubio = servicio.xubio(
@@ -539,33 +808,34 @@ def iniciar(
         )
 
     parametros = {
-        "desde": desde.strftime("%d/%m/%Y"),
-        "hasta": hasta.strftime("%d/%m/%Y"),
+        "desde": desde,
+        "hasta": hasta,
         "ventas": ventas,
         "compras": compras,
+        "por_cliente": por_cliente,
         "pasos": pasos,
         "carpeta": str(carpeta),
         "xubio_usuario": xubio_usuario,
+        "libro_propio": propios,
+        "libros": libros,
     }
     ej = Ejecucion(
         id=uuid.uuid4().hex[:12],
         usuario=usuario,
         parametros=parametros,
-        clientes=[ClienteEnCurso(n, _pasos_para(parametros)) for n in nombres],
+        clientes=[ClienteEnCurso(n, _pasos_para(parametros_de(parametros, n), n in propios)) for n in nombres],
     )
     for ajuste in ajustes_fecha:
         ej.registrar(f"[AVISO] {ajuste}", "aviso")
-    if hasta < hasta_pedido:
-        ej.registrar(
-            f"[AVISO] El período pedía hasta el {hasta_pedido:%d/%m/%Y}, que todavía no "
-            f"llegó: se controla hasta hoy, {hasta:%d/%m/%Y}.",
-            "aviso",
-        )
+    for aviso in avisos_fecha:
+        ej.registrar(f"[AVISO] {aviso}", "aviso")
     with _lock:
         _cargar_historial()
         _ejecuciones[ej.id] = ej
         _orden.append(ej.id)
         _recortar()
+    if base_datos.activa():
+        _guardar(ej)  # si el servidor se reinicia en el medio, queda que se cortó
 
     hilo = threading.Thread(
         target=_correr,
@@ -602,7 +872,7 @@ def cancelar(ej: Ejecucion) -> None:
 
 
 def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
-    """Los Excel/CSV de la carpeta. Con `desde_ts`, solo los escritos desde ese
+    """Los Excel/CSV de la carpeta (y el .zip con el CSV que exporta ARCA). Con `desde_ts`, solo los escritos desde ese
     momento: la carpeta <Cliente>/<mmaaaa> la comparten todos los controles de ese
     mes, y sin el filtro se mezclaban archivos de otros controles (otras fechas,
     o Compras en un control de solo Ventas)."""
@@ -610,13 +880,13 @@ def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
         return []
     archivos = []
     for a in sorted(carpeta.iterdir(), key=lambda x: x.name.casefold()):
-        if a.is_file() and a.suffix.lower() in (".xlsx", ".xls", ".csv") and not a.name.startswith("~$"):
+        if a.is_file() and a.suffix.lower() in (".xlsx", ".xls", ".csv", ".zip") and not a.name.startswith("~$"):
             st = a.stat()
             if desde_ts is not None and st.st_mtime < desde_ts - 1:
                 continue
             tipo = (
                 "auditoria"
-                if a.name.startswith("AUX - ")
+                if a.name.startswith(("AUX - ", "Control de facturas "))
                 else "arca"
                 if a.name.startswith("Mis comprobantes")
                 else "xubio"
@@ -735,6 +1005,16 @@ def _pasos_a_reintentar(ej: Ejecucion, cli: ClienteEnCurso) -> list[Paso]:
     ]
 
 
+def _esperar_o_cancelar(ej: Ejecucion, segundos: float) -> bool:
+    """Espera antes de un reintento; False si en el medio se canceló el control."""
+    fin = time.monotonic() + max(0.0, segundos)
+    while time.monotonic() < fin:
+        if ej.cancelar_pedido:
+            return False
+        time.sleep(min(0.5, max(0.0, fin - time.monotonic())))
+    return not ej.cancelar_pedido
+
+
 def _pausa(ej: Ejecucion, cliente: str) -> str:
     if not ej.preguntar:
         return "continuar"
@@ -818,20 +1098,33 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             def toca(paso: Paso) -> bool:
                 return not reintento or paso.estado in ("pendiente", "error")
 
+            # Su período y sus operaciones (pueden ser distintos a los del resto).
+            p = parametros_de(ej.parametros, cli.nombre)
+            _, mes, anio = p["desde"].split("/")
+
             ej.cliente_actual = indice
             cli.estado = "en_curso"
             if reintento:
                 ej.registrar(f"[REINTENTO {indice + 1}/{len(ej.clientes)}] {cli.nombre}")
             else:
                 ej.registrar(f"[{indice + 1}/{len(ej.clientes)}] PROCESANDO: {cli.nombre}")
+            if cli.nombre in (ej.parametros.get("por_cliente") or {}):
+                ops = " y ".join(o for o, si in (("Ventas", p["ventas"]), ("Compras", p["compras"])) if si)
+                ej.registrar(f" -> Período propio: {p['desde']} al {p['hasta']} · {ops}")
 
+            # Si la credencial de este cliente no se puede leer (clave que no se
+            # descifra, cliente borrado), fallan sus pasos de ARCA y el control
+            # sigue con los demás clientes en vez de cortarse entero.
+            error_credencial: BaseException | None = None
+            cuit_login = clave_arca = cuit_repres = ""
             if any(paso.id.startswith("arca_") and toca(paso) for paso in cli.pasos):
-                cred = servicio.arca(cli.nombre)
-                cuit_login = cred.cuit_login
-                clave_arca = cred.clave
-                cuit_repres = cred.cuit_representado
-            else:
-                cuit_login = clave_arca = cuit_repres = ""
+                try:
+                    cred = servicio.arca(cli.nombre)
+                    cuit_login = cred.cuit_login
+                    clave_arca = cred.clave
+                    cuit_repres = cred.cuit_representado
+                except Exception as exc:
+                    error_credencial = exc
 
             # Cada control tiene su carpeta: Control de facturas/1er control, 2do...
             # El reintento usa la misma (si no se borró por quedar vacía).
@@ -846,6 +1139,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             inicio_cliente = inicios.setdefault(indice, time.time())
 
             servicio_arca = None
+            # Libros de Xubio («Ventas»/«Compras») que no se pudieron bajar.
+            xubio_fallidos: set[str] = set()
 
             def hacer_arca(sesion, tipo, _cuit_repres=cuit_repres, _cli=cli.nombre):
                 nonlocal servicio_arca
@@ -869,9 +1164,14 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             _cli,
                             str(carpeta),
                             bajar_excel=True,
-                            bajar_csv=False,
+                            # El CSV de ARCA es el que se sube a Xubio («Subir a
+                            # Xubio» deja solo las filas faltantes, sin reescribirlas).
+                            # Los clientes sin Xubio (MATERIALES) no lo usan.
+                            bajar_csv=_cli not in p.get("libro_propio", []),
                         )
-                    except (SesionVencida, FiltroNoDisponible) as exc:
+                    except (SesionVencida, FiltroNoDisponible, PlaywrightTimeout) as exc:
+                        # PlaywrightTimeout: ARCA lento (no abrió la pestaña o no
+                        # respondió un clic): se reabre Mis Comprobantes como con el filtro.
                         if intento == 2:
                             raise
                         try:
@@ -887,9 +1187,11 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             sesion.renovar()
                         else:
                             ej.registrar(
-                                "      [AVISO]: ARCA quedó en una pantalla sin filtro de fechas. "
+                                "      [AVISO]: ARCA está tardando en responder. "
                                 "Se vuelve a abrir Mis Comprobantes y se reintenta..."
                             )
+                            # Un respiro: con ARCA lento, reabrir al instante vuelve a fallar.
+                            time.sleep(config.ARCA_ESPERA_REINTENTO_S)
                 return None
 
             def correr_pasos_arca(gestor, _pasos=[x for x in cli.pasos if x.id.startswith("arca_") and toca(x)]):
@@ -904,6 +1206,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         tipo = "Emitidos" if paso.id == "arca_ventas" else "Recibidos"
 
                         def hacer_paso_arca(_tipo=tipo):
+                            if error_credencial is not None:
+                                raise error_credencial
                             sesion = gestor.arca(cuit_login, clave_arca)
                             return hacer_arca(sesion, _tipo)
 
@@ -925,12 +1229,34 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         continue
                     ej.registrar(f" -> {paso.etiqueta}")
 
+                    def hacer_libro_propio(_cli=cli.nombre, _carpeta=carpeta):
+                        """Copia el Libro IVA cargado a mano con el nombre que espera la auditoría."""
+                        nombre_seguro = "".join(c for c in _cli if c.isalnum() or c in "._- ").strip()
+                        desde, hasta = p["desde"].replace("/", "-"), p["hasta"].replace("/", "-")
+                        for op, elegida in (("Ventas", p["ventas"]), ("Compras", p["compras"])):
+                            if not elegida:
+                                continue
+                            origen = libros_propios.ruta((p.get("libros", {}).get(_cli) or {}).get(op, ""))
+                            if origen is None:
+                                raise ArchivoNoEncontrado(
+                                    f"Falta el Libro IVA de {op} de {_cli}: cargalo en Nuevo control y volvé a correrlo.",
+                                    detalle={"cliente": _cli, "paso": "xubio"},
+                                )
+                            destino = Path(_carpeta) / f"IVA {op.upper()} - {nombre_seguro} - {desde} al {hasta}.xlsx"
+                            shutil.copyfile(origen, destino)
+                            ej.registrar(
+                                f"      [OK]: Libro IVA {op} del sistema del cliente "
+                                f"(«{libros_propios.nombre_original((p['libros'][_cli])[op]) or origen.name}»)."
+                            )
+
                     def hacer_xubio():
+                        if cli.nombre in p.get("libro_propio", []):
+                            return hacer_libro_propio()
                         sesion = gestor.xubio(p["xubio_usuario"], xubio_clave)
                         url = sesion.cambiar_empresa(cli.nombre)
                         if isinstance(url, str) and es_url_de_xubio(url):
                             cli.xubio_url = url
-                        return sesion.descargar(
+                        resultado = sesion.descargar(
                             cli.nombre,
                             p["desde"],
                             p["hasta"],
@@ -938,6 +1264,13 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                             p["compras"],
                             str(carpeta),
                         )
+                        # El bot anota la falla de un libro y sigue con el otro:
+                        # se guarda cuál falló para no auditar contra un libro vacío.
+                        for e in getattr(resultado, "errores", None) or []:
+                            tipo_fallido = (e.get("detalle") or {}).get("tipo")
+                            if tipo_fallido:
+                                xubio_fallidos.add(tipo_fallido)
+                        return resultado
 
                     if _correr_paso(ej, paso, hacer_xubio) is not None:
                         gestor.descartar_xubio()
@@ -961,12 +1294,17 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     continue
                 operacion = "Ventas" if paso.id == "auditoria_ventas" else "Compras"
                 # Sin la descarga de ARCA o de Xubio no hay nada que cruzar: el
-                # paso queda omitido en vez de sumar un segundo error.
+                # paso queda omitido en vez de cruzar contra un libro vacío (eso
+                # daría todo como faltante). Cuenta también el «aviso»: el bot
+                # registró un error aunque no haya cortado.
                 fallidos = [
                     x.etiqueta
                     for x in cli.pasos
-                    if x.id in (f"arca_{operacion.lower()}", "xubio") and x.estado == "error"
+                    if (x.id == f"arca_{operacion.lower()}" and x.estado in ("error", "aviso"))
+                    or (x.id == "xubio" and x.estado == "error")
                 ]
+                if operacion in xubio_fallidos:
+                    fallidos.append(f"Xubio (Libro IVA {operacion})")
                 if fallidos:
                     paso.estado = "omitido"
                     paso.mensaje = f"No se cruzó: falló {' y '.join(fallidos)}."
@@ -1035,21 +1373,34 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     ej.preguntar = False
 
         # Reintento: lo que falló por ARCA o Xubio (sesión vencida, corte de
-        # internet, sitio lento) casi siempre anda en un segundo intento. Se
-        # vuelve a correr una vez, solo los pasos que fallaron.
-        a_reintentar = [
-            (indice, cli) for indice, cli in enumerate(ej.clientes) if _pasos_a_reintentar(ej, cli)
-        ]
-        if a_reintentar and not ej.cancelar_pedido:
+        # internet, sitio lento) casi siempre anda en otro intento. Se vuelve a
+        # probar solo lo que falló, hasta REINTENTOS_VUELTAS veces, con una espera
+        # antes de cada vuelta (el sitio suele estar lento un rato). El registro
+        # dice qué falló, en qué intento va y si se arregló.
+        vueltas = max(0, config.REINTENTOS_VUELTAS)
+        for vuelta in range(1, vueltas + 1):
+            a_reintentar = [
+                (indice, cli) for indice, cli in enumerate(ej.clientes) if _pasos_a_reintentar(ej, cli)
+            ]
+            if not a_reintentar or ej.cancelar_pedido:
+                break
+            espera = config.REINTENTO_ESPERA_S * vuelta
             ej.registrar(
-                f"[REINTENTO] {len(a_reintentar)} cliente(s) con fallas de ARCA o Xubio: "
-                "se vuelven a probar los pasos que fallaron.",
+                f"[REINTENTO] Intento {vuelta + 1} de {vueltas + 1}: {len(a_reintentar)} "
+                f"cliente(s) con fallas de ARCA o Xubio. Se vuelven a probar los pasos que "
+                f"fallaron{f' en {espera:g} s' if espera else ''}.",
                 "aviso",
             )
+            for _indice, cli in a_reintentar:
+                for x in _pasos_a_reintentar(ej, cli):
+                    ej.registrar(f"   · {cli.nombre} · {x.etiqueta}: {x.mensaje or 'falló'}", "aviso")
+            if not _esperar_o_cancelar(ej, espera):
+                break
             for indice, cli in a_reintentar:
                 if ej.cancelar_pedido:
                     break
                 fallidos = _pasos_a_reintentar(ej, cli)
+                etiquetas = [x.etiqueta for x in fallidos]
                 for x in fallidos:
                     x.estado, x.mensaje, x.inicio, x.fin = "pendiente", "", None, None
                 # Las auditorías que no se pudieron hacer por esas fallas, también.
@@ -1066,6 +1417,20 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     if not (a.get("cliente") == cli.nombre and a.get("tipo") == "paso_error")
                 ]
                 procesar_cliente(indice, cli, reintento=True)
+                siguen = [x for x in cli.pasos if x.etiqueta in etiquetas and x.estado == "error"]
+                if not siguen:
+                    ej.registrar(
+                        f"[REINTENTO OK] {cli.nombre}: {', '.join(etiquetas)} se arregló en el intento {vuelta + 1}.",
+                        "ok",
+                    )
+                elif vuelta == vueltas or any(id(x) in ej._no_reintentar for x in siguen):
+                    for x in siguen:
+                        x.mensaje = f"{x.mensaje} (se probó {vuelta + 1} veces)".strip()
+                    ej.registrar(
+                        f"[REINTENTO] {cli.nombre}: {', '.join(x.etiqueta for x in siguen)} sigue fallando "
+                        f"después de {vuelta + 1} intentos. Hay que revisarlo a mano.",
+                        "error",
+                    )
 
         if ej.cancelar_pedido:
             for c in ej.clientes:
@@ -1161,7 +1526,7 @@ def zip_de_archivos(ej: Ejecucion, indice: int) -> tuple[str, bytes]:
     """«Descargar todos» sin ventanas (servidor): un .zip con
     <Cliente>/<mmaaaa>/Control de facturas/<N° control>/…"""
     origen, plan = plan_de_archivos(ej, indice)
-    _, mes, anio = ej.parametros["desde"].split("/")
+    _, mes, anio = parametros_de(ej.parametros, ej.clientes[indice].nombre)["desde"].split("/")
     raiz = Path(nombre_carpeta(ej.clientes[indice].nombre), f"{mes}{anio}")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
@@ -1182,8 +1547,9 @@ def exportar_archivos(
 ) -> dict:
     """Copia los archivos del cliente con el formato de la app de escritorio y DRLiqui.
 
-    - Con carpeta elegida (por ejemplo, la del cliente que ya existe):
-      `<elegida>/<mmaaaa>/Control de facturas/`.
+    - Con carpeta elegida: se crea adentro la del cliente, igual que en Descargas:
+      `<elegida>/<Cliente>/<mmaaaa>/Control de facturas/`. Si lo elegido ya es la
+      carpeta del cliente (se llama igual), no se repite: `<elegida>/<mmaaaa>/…`.
     - Sin carpeta elegida: se crea la del cliente en Descargas:
       `<Descargas>/<Cliente>/<mmaaaa>/Control de facturas/`. Si vuelve Descargas
       misma (la ventana abre ahí y se tocó «Seleccionar carpeta» sin entrar a
@@ -1194,7 +1560,7 @@ def exportar_archivos(
     los demás se copian igual y ese queda en `fallas`.
     """
     origen, plan = plan_de_archivos(ej, indice)
-    _, mes, anio = ej.parametros["desde"].split("/")
+    _, mes, anio = parametros_de(ej.parametros, ej.clientes[indice].nombre)["desde"].split("/")
     base = Path(base_por_defecto or Path.home() / "Downloads")
     if destino is not None and _misma_carpeta(destino, base):
         destino = None
@@ -1202,7 +1568,11 @@ def exportar_archivos(
         if destino is not None:
             if not Path(destino).is_dir():
                 raise ErrorEjecucion(f"La carpeta «{destino}» no existe.", 422)
-            carpeta = Path(destino) / f"{mes}{anio}"
+            del_cliente = nombre_carpeta(ej.clientes[indice].nombre)
+            raiz = Path(destino)
+            if raiz.name.casefold() != del_cliente.casefold():
+                raiz = raiz / del_cliente
+            carpeta = raiz / f"{mes}{anio}"
             carpeta.mkdir(parents=True, exist_ok=True)
         else:
             # carpeta_cliente ya incluye «Control de facturas»; el plan la agrega.
@@ -1242,12 +1612,43 @@ def es_corregido(nombre: str) -> bool:
     return Path(nombre).stem.endswith(SUFIJO_CORREGIDO)
 
 
-def _archivo_de(cli: ClienteEnCurso, patron: str) -> str | None:
-    """El archivo original (no el corregido) del cliente que empieza con ``patron``."""
+def _archivo_de(cli: ClienteEnCurso, patron: str, extensiones: tuple[str, ...] = (".xlsx", ".xls")) -> str | None:
+    """El archivo original (no el corregido) del cliente que empieza con ``patron``.
+    Por defecto solo Excel: ARCA deja también su CSV con el mismo nombre."""
     for a in cli.archivos:
-        if a["nombre"].lower().startswith(patron.lower()) and not es_corregido(a["nombre"]):
-            return a["nombre"]
+        nombre = a["nombre"]
+        if (
+            nombre.lower().startswith(patron.lower())
+            and nombre.lower().endswith(extensiones)
+            and not es_corregido(nombre)
+        ):
+            return nombre
     return None
+
+
+def originales_arca_de(ej: Ejecucion, indice: int, operacion: str) -> list[Path]:
+    """Lo que exportó ARCA con «CSV» en este control para la operación (un .zip por
+    tramo del período), tal cual lo bajó: es lo que se sube a Xubio."""
+    if not 0 <= indice < len(ej.clientes):
+        raise ErrorEjecucion("Ese cliente no es de esta ejecución.", 404)
+    cli = ej.clientes[indice]
+    tipo = "emitidos" if operacion == "Ventas" else "recibidos"
+    nombres = [
+        a["nombre"] for a in cli.archivos
+        if a["nombre"].lower().startswith(f"comprobantes_consulta_csv_{tipo}")
+    ]
+    if not nombres:
+        # Controles de ayer: el .zip de ARCA quedó guardado como «Mis comprobantes - … .csv».
+        viejo = _archivo_de(cli, f"Mis comprobantes - {tipo.capitalize()} - ", (".csv",))
+        if viejo and ruta_archivo(ej, indice, viejo).read_bytes()[:2] == b"PK":
+            nombres = [viejo]
+    if not nombres:
+        raise ErrorEjecucion(
+            f"Este control no tiene el archivo CSV de ARCA de {operacion}. Volvé a correr el "
+            "control para subirlo a Xubio.",
+            404,
+        )
+    return [ruta_archivo(ej, indice, n) for n in nombres]
 
 
 def aplicar_cambios(ej: Ejecucion, cambios: list[dict]) -> dict:
@@ -1307,7 +1708,7 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
     libro = _archivo_de(cli, f"IVA {operacion.upper()} - ")
     tipo_arca = "Emitidos" if operacion == "Ventas" else "Recibidos"
     arca = _archivo_de(cli, f"Mis comprobantes - {tipo_arca} - ")
-    aux = _archivo_de(cli, f"AUX - Control de facturas {operacion} ")
+    aux = _archivo_de(cli, f"AUX - Control de facturas {operacion} ") or _archivo_de(cli, f"Control de facturas {operacion} ")
     if not libro or not arca or not aux:
         faltan = [n for n, v in (("Libro IVA", libro), ("ARCA", arca), ("AUX", aux)) if not v]
         raise ErrorEjecucion(
@@ -1350,8 +1751,8 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
         procesar_cruce(
             cli.nombre,
             operacion,
-            ej.parametros["desde"],
-            ej.parametros["hasta"],
+            parametros_de(ej.parametros, cli.nombre)["desde"],
+            parametros_de(ej.parametros, cli.nombre)["hasta"],
             str(carpeta),
             ruta_arca_manual=str(carpeta / arca),
             ruta_xubio_manual=str(ruta_libro),

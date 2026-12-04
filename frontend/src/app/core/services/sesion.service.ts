@@ -1,23 +1,19 @@
 import { HttpClient, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { firstValueFrom, timeout } from 'rxjs';
+import { catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { Rol, Usuario } from '../models';
 
 /**
- * Quién usa la app. No hay ingreso propio: la identidad y el nivel de acceso los
- * da ContadorWeb (la página principal), como con los módulos de Retenciones y Planes de pago.
+ * Quién usa la app. Lo dice el servidor en /api/sesion/modo:
  *
- * ContadorWeb abre el módulo con `?pase=<pase firmado>`. Al arrancar, el pase se
- * canjea en /api/sesion/entrar por un token de sesión (queda en esta pestaña) que
- * va en `Authorization: Bearer` en cada pedido. El backend traduce el nivel de
- * ContadorWeb a los roles de acá: Administrador General / Administrador ->
- * supervisor; un nivel con «Impuestos/Control de facturas» -> empleado.
- *
- * Modo local (backend sin CONTROL_FCT_MODULO_SECRETO): sin ContadorWeb, la
- * identidad sale de un usuario de prueba elegido en el menú, que se manda en
- * encabezados X-Usuario-Id / -Nombre / -Nivel / -Modulos.
+ * - En la web hay que ingresar, con usuario y contraseña (/api/sesion/ingresar) o
+ *   desde ContadorWeb, que abre el módulo con `?pase=<pase firmado>` y acá se canjea
+ *   en /api/sesion/entrar. Las dos dan un token de sesión (queda en esta pestaña) que
+ *   va en `Authorization: Bearer` en cada pedido. Ver backend/app/core/ingreso.py.
+ * - En la PC (app de escritorio) no hay ingreso: la identidad es un usuario de prueba
+ *   que puede todo y se manda en encabezados X-Usuario-*.
  */
 
 /** Un usuario de prueba con su nivel de ContadorWeb. */
@@ -28,11 +24,11 @@ export interface UsuarioDePrueba extends Usuario {
 
 export const MODULO_CONTROL = 'Impuestos/Control de facturas';
 
-/** Los niveles de ContadorWeb: el supervisor edita clientes, el usuario solo ejecuta controles. */
+/** Los niveles de ContadorWeb: los administradores hacen todo, el usuario solo mira y descarga. */
 export const USUARIOS_DE_PRUEBA: readonly UsuarioDePrueba[] = [
-  { id: 'prueba-general', nombre: 'Administrador General de prueba', roles: ['supervisor'], nivel: '200', nivel_nombre: 'Administrador General', modulos: ['*'] },
-  { id: 'prueba-admin', nombre: 'Administrador de prueba', roles: ['supervisor'], nivel: '100', nivel_nombre: 'Administrador', modulos: ['*'] },
-  { id: 'prueba-usuario', nombre: 'Usuario de prueba', roles: ['empleado'], nivel: '10', nivel_nombre: 'Usuario', modulos: [MODULO_CONTROL] },
+  { id: 'prueba-general', nombre: 'Administrador General de prueba', roles: ['opera', 'mira'], nivel: '200', nivel_nombre: 'Administrador General', modulos: ['*'] },
+  { id: 'prueba-admin', nombre: 'Administrador de prueba', roles: ['opera', 'mira'], nivel: '100', nivel_nombre: 'Administrador', modulos: ['*'] },
+  { id: 'prueba-usuario', nombre: 'Usuario de prueba', roles: ['mira'], nivel: '10', nivel_nombre: 'Usuario', modulos: [MODULO_CONTROL] },
 ];
 
 /**
@@ -88,13 +84,19 @@ export class SesionService {
   private readonly token = signal<Token | null>(tokenGuardado());
   /** Lo que confirmó el backend (/api/yo): es lo que usan las pantallas. */
   readonly usuario = signal<Usuario | null>(null);
+  /** El servidor pide ingresar (la versión web) y todavía no se ingresó. */
+  readonly necesitaIngresar = signal(false);
+  /** También se puede entrar desde ContadorWeb. */
+  readonly contadorweb = signal(false);
+  private conLogin = false;
   /** Por qué no hay sesión (pase vencido, sin acceso...): se muestra en lugar de las pantallas. */
   readonly sinSesion = signal<string | null>(null);
 
   /** true = la sesión viene de ContadorWeb (no se muestran los usuarios de prueba). */
   readonly conectado = computed(() => this.usuario()?.conectado ?? false);
-  /** Da de alta, edita y borra clientes (guardan claves fiscales). */
-  readonly esSupervisor = computed(() => this.tiene('supervisor'));
+  /** Corre controles, sube a Xubio y edita clientes. Sin esto, solo ve y descarga. */
+  readonly puedeOperar = computed(() => this.tiene('opera'));
+  readonly administra = computed(() => this.tiene('administra'));
 
   tiene(rol: Rol): boolean {
     return this.usuario()?.roles.includes(rol) ?? false;
@@ -104,6 +106,13 @@ export class SesionService {
   async iniciar(): Promise<void> {
     if (!this.navegador) return;
     const pase = this.sacarPaseDeLaDireccion();
+    try {
+      const modo = await firstValueFrom(this.http.get<{ login: boolean; contadorweb: boolean }>(`${environment.apiUrl}/sesion/modo`).pipe(timeout(ESPERA_MS)));
+      this.conLogin = modo.login;
+      this.contadorweb.set(modo.contadorweb);
+    } catch {
+      // Sin backend todavía: lo que sigue avisa.
+    }
     if (pase) {
       try {
         const r = await firstValueFrom(this.http.post<Token & { usuario: Usuario }>(`${environment.apiUrl}/sesion/entrar`, { pase }).pipe(timeout(ESPERA_MS)));
@@ -112,8 +121,13 @@ export class SesionService {
         this.guardarToken(null);
         this.usuario.set(null);
         this.sinSesion.set(mensajeDe(e, 'No se pudo abrir la sesión de ContadorWeb. Volvé a abrir Control de facturas desde el menú.'));
+        this.necesitaIngresar.set(this.conLogin);
         return;
       }
+    }
+    if (this.conLogin && !this.token()) {
+      this.necesitaIngresar.set(true);
+      return;
     }
     try {
       this.usuario.set(await firstValueFrom(this.http.get<Usuario>(`${environment.apiUrl}/yo`).pipe(timeout(ESPERA_MS))));
@@ -123,11 +137,43 @@ export class SesionService {
         if (e.status === 401) this.guardarToken(null);
         this.usuario.set(null);
         this.sinSesion.set(mensajeDe(e, 'Entrá a Control de facturas desde ContadorWeb.'));
+        this.necesitaIngresar.set(this.conLogin);
       } else {
         // Sin backend todavía: se muestra la identidad elegida igual; los pedidos avisan el error.
         this.usuario.set(this.token() ? null : this.identidadElegida());
       }
     }
+  }
+
+  /** Usuario y contraseña. Devuelve qué falló, o null si entró (y vuelve a cargar la página con la sesión). */
+  async ingresar(usuario: string, clave: string): Promise<string | null> {
+    try {
+      const r = await firstValueFrom(this.http.post<Token>(`${environment.apiUrl}/sesion/ingresar`, { usuario, clave }));
+      this.guardarToken({ token: r.token, expira: r.expira });
+    } catch (e) {
+      return mensajeDe(e, 'No se pudo ingresar. Revisá la conexión y probá de nuevo.');
+    }
+    window.location.reload();
+    return null;
+  }
+
+  /** «Salir»: la sesión deja de valer también en el servidor. */
+  async salir(): Promise<void> {
+    try {
+      await firstValueFrom(this.http.post(`${environment.apiUrl}/sesion/salir`, {}).pipe(timeout(ESPERA_MS)));
+    } catch {
+      // Igual se olvida acá; en el servidor vence sola.
+    }
+    this.guardarToken(null);
+    window.location.reload();
+  }
+
+  /** El servidor contestó que la sesión ya no vale (venció o la cerró el administrador). */
+  seVencio(mensaje: string): void {
+    if (this.necesitaIngresar()) return;
+    this.guardarToken(null);
+    this.sinSesion.set(mensaje);
+    this.necesitaIngresar.set(true);
   }
 
   /** Lo que lleva cada pedido a la API: el token de ContadorWeb o, en modo local, el usuario de prueba. */
@@ -170,6 +216,14 @@ function mensajeDe(e: unknown, porDefecto: string): string {
 
 /** Le agrega la identidad a cada pedido a la API. */
 export const sesionInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(environment.apiUrl) || req.url.endsWith('/sesion/entrar')) return next(req);
-  return next(req.clone({ setHeaders: inject(SesionService).encabezados() }));
+  if (!req.url.startsWith(environment.apiUrl) || /\/sesion\/(entrar|ingresar|modo)$/.test(req.url)) return next(req);
+  const sesion = inject(SesionService);
+  return next(req.clone({ setHeaders: sesion.encabezados() })).pipe(
+    catchError((e: unknown) => {
+      if (e instanceof HttpErrorResponse && e.status === 401 && e.error?.detail?.code === 'sin_sesion') {
+        sesion.seVencio(mensajeDe(e, 'Tu sesión terminó. Volvé a ingresar.'));
+      }
+      return throwError(() => e);
+    }),
+  );
 };
