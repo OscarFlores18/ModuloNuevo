@@ -414,7 +414,8 @@ def libro_sin_arca(fuente, operacion: str) -> list[dict]:
 def _filas_sin_arca(ws, operacion: str) -> list[dict]:
     from openpyxl.utils import column_index_from_string
 
-    indice ={_norm(c.value): i for i, c in enumerate(ws[1]) if not _vacio(c.value)}
+    indice = {_norm(c.value): i for i, c in enumerate(ws[1]) if not _vacio(c.value)}
+    titulos = {str(c.value).strip(): i for i, c in enumerate(ws[1]) if not _vacio(c.value)}
 
     def col(*nombres: str) -> int | None:
         return next((indice[_norm(n)] for n in nombres if _norm(n) in indice), None)
@@ -445,12 +446,21 @@ def _filas_sin_arca(ws, operacion: str) -> list[dict]:
         fecha = _fecha(v(c_fecha))
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
             fecha = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[0:4]}"
+        # Los importes, para el mail al cliente (mismas columnas que «Mis Comprobantes»).
+        con_titulos = pd.Series({t: v(i) for t, i in titulos.items()})
+        iva, iva_detalle = _iva(con_titulos)
         filas.append({
             "fecha": fecha,
             "tipo": "" if _vacio(v(c_tipo)) else str(v(c_tipo)).strip(),
             "comprobante": "" if _vacio(valores[0]) else str(valores[0]).strip(),
             "cuit": re.sub(r"\D", "", str(v(c_cuit) or "")),
             "razon": "" if _vacio(v(c_razon)) else str(v(c_razon)).strip(),
+            "neto": _numero(v(col("Neto Gravado Total"))),
+            "no_gravado": _numero(v(col("Neto No Gravado"))),
+            "exento": _numero(v(col("Op. Exentas"))),
+            "otros": _numero(v(col("Otros Tributos"))),
+            "iva": iva,
+            "iva_detalle": iva_detalle,
             "total": _numero(total),
         })
     return filas

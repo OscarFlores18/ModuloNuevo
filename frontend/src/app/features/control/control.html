@@ -110,7 +110,7 @@
       @if (propios().length) {
         <section class="mf-panel !py-3" aria-labelledby="t-libros" data-tour="libros" (dragover)="$event.preventDefault()" (drop)="$event.preventDefault()">
           <div class="mf-panel-titulo !mb-2">
-            <h2 id="t-libros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">2</span>Libro IVA del sistema<app-ayuda texto="Estos clientes no usan Xubio: cargá o arrastrá el Excel del Libro IVA que exporta su sistema: el de Compras, el de Ventas o los dos juntos. Cuál es cada uno sale del nombre o de los comprobantes, y el período, del nombre («Libro IVA COMPRAS-msf-202611-al 24112026»). El bot baja ARCA y la auditoría lo cruza con este libro, como el programa de Control de Materiales." /></h2>
+            <h2 id="t-libros" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">2</span>Libro IVA del sistema<app-ayuda lado="izquierda" texto="Estos clientes no usan Xubio: cargá o arrastrá el Excel del Libro IVA que exporta su sistema: el de Compras, el de Ventas o los dos juntos. Cuál es cada uno sale del nombre o de los comprobantes, y el período, del nombre («Libro IVA COMPRAS-msf-202611-al 24112026»). El bot baja ARCA y la auditoría lo cruza con este libro, como el programa de Control de Materiales." /></h2>
           </div>
           <div class="flex flex-col gap-3">
             @for (c of propios(); track c.nombre) {
@@ -263,7 +263,7 @@
       @if (necesitaXubio()) {
       <section class="mf-panel !py-3" aria-labelledby="t-xubio" formGroupName="xubio" data-tour="xubio">
         <div class="mf-panel-titulo !mb-2">
-          <h2 id="t-xubio" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">{{ propios().length ? 4 : 3 }}</span>Cuenta de Xubio<app-ayuda texto="El usuario del estudio en Xubio. El bot entra con esa cuenta y elige la empresa por el nombre del cliente." /></h2>
+          <h2 id="t-xubio" class="!text-lg"><span class="mf-paso-num" aria-hidden="true">{{ propios().length ? 4 : 3 }}</span>Cuenta de Xubio<app-ayuda lado="izquierda" texto="El usuario del estudio en Xubio. El bot entra con esa cuenta y elige la empresa por el nombre del cliente." /></h2>
         </div>
         @if (guardadaXubio() && !cambiandoClave()) {
           <div class="nc-xubio-lista" role="status">

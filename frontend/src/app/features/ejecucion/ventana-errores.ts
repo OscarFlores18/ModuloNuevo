@@ -243,6 +243,17 @@ interface FilaVista {
   nota?: NotaFila;
   /** Las alícuotas que forman el IVA (tooltip de la columna IVA en «Subir a Xubio»). */
   ivaDetalle?: IvaAlicuota[];
+  /** Neto, no gravado, exento, IVA y otros tributos de la fila del Excel (tabla del mail de «A revisar»). */
+  importes?: ImportesFila;
+}
+
+/** Los importes de una partida del Libro IVA, tal como están en el Excel del control. */
+interface ImportesFila {
+  neto: number | null;
+  noGravado: number | null;
+  exento: number | null;
+  iva: number | null;
+  otros: number | null;
 }
 
 /** Un comprobante: su par ARCA/Xubio (o sus copias repetidas) y qué cambiar en Xubio. */
@@ -898,7 +909,7 @@ const mailsArmados = new Map<string, MailArmado>();
 const adjuntos = new Map<string, { cliente: string; operacion: string | null }>();
 
 /** Columnas de importe: «62.502,25»; en cero, vacías o nulas (Factura C) «-». */
-const COLUMNAS_IMPORTE = /neto|exent|iva|total|suma|diferencia/i;
+const COLUMNAS_IMPORTE = /neto|exent|iva|total|suma|diferencia|tributo/i;
 /** Códigos y documentos: centrados en la tabla del mail. */
 const COLUMNAS_CODIGO = /punto de venta|número desde|numero desde|autoriz|tipo doc|nro\. doc|cuit|comprobante/i;
 
@@ -1201,7 +1212,11 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   mailsArmados.set(id, m);
   // Al pedir que las carguen, va con el Excel de las partidas (se descarga para adjuntarlo).
   if (aviso === 'a_cargar') adjuntos.set(id, { cliente: e.cliente, operacion: e.operacion ?? null });
-  return `<a class="ve-boton" data-mail="${id}" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>`;
+  // Debajo, cómo sigue: Gmail se abre adelante y tapa el aviso de «copiado».
+  return (
+    `<span class="ve-mail-con-pista"><a class="ve-boton" data-mail="${id}" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>` +
+    '<span class="ve-mail-pista">Copia el mensaje: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span></span>'
+  );
 }
 
 function destinoDe(accion: string, canEdit: boolean): { href: string } | null {
@@ -1291,10 +1306,10 @@ function sinCruce(
     const ref = adv ?? faltanteDesdeExcel(cliente, op, 0);
     const notas = notasDe(items, cliente, op, lado);
     const origen = lado === 'arca' ? 'ARCA' : 'Xubio';
-    const fila = (datos: FilaVista['datos'], ivaDetalle?: IvaAlicuota[]): Grupo => {
+    const fila = (datos: FilaVista['datos'], ivaDetalle?: IvaAlicuota[], importes?: ImportesFila): Grupo => {
       const clave = claveComprobante(datos['CUIT'], datos['Comprobante']);
       const nota = notas.get(clave);
-      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota, ivaDetalle }];
+      const filas: FilaVista[] = [{ origen, op, datos, marca: nota || lado === 'arca' ? undefined : 'aviso', nota, ivaDetalle, importes }];
       // ARCA: el checkbox elige si va a Xubio. Libro IVA: el tilde de «revisado».
       return lado === 'arca'
         ? { filas, subir: { op, fila: clave, incluida: estaIncluida(ejecucionId, cliente, op, clave) } }
@@ -1302,7 +1317,7 @@ function sinCruce(
     };
     const filas = hojas.get(claveExcel(cliente, op));
     if (filas) {
-      grupos.push(...filas.map((f) => fila(datosDeExcel(f), f.iva_detalle)));
+      grupos.push(...filas.map((f) => fila(datosDeExcel(f), f.iva_detalle, importesDeExcel(f))));
       porOp.set(op, { n: filas.length, adv });
     } else if (adv) {
       grupos.push(...(adv.comprobantes as FilaConError[]).map((f) => fila(normalizar(f.fila), desgloseDeFila(f.fila))));
@@ -1379,14 +1394,40 @@ function bloqueSubir(
     </details>`;
 }
 
+/** Los importes de una partida del Libro IVA leída del Excel (los controles viejos no los traen). */
+function importesDeExcel(f: FilaFaltanteExcel): ImportesFila | undefined {
+  if (f.neto === undefined && f.exento === undefined && f.otros === undefined) return undefined;
+  return { neto: f.neto ?? null, noGravado: f.no_gravado ?? null, exento: f.exento ?? null, iva: f.iva ?? null, otros: f.otros ?? null };
+}
+
+/** Las columnas de importes del mail de «A revisar»: no gravado, exento y otros tributos solo si alguno tiene. */
+const COLUMNAS_IMPORTES: readonly { titulo: string; valor: (i: ImportesFila) => number | null; siempre?: boolean }[] = [
+  { titulo: 'Neto gravado', valor: (i) => i.neto, siempre: true },
+  { titulo: 'Neto no gravado', valor: (i) => i.noGravado },
+  { titulo: 'Exento', valor: (i) => i.exento },
+  { titulo: 'IVA', valor: (i) => i.iva, siempre: true },
+  { titulo: 'Otros tributos', valor: (i) => i.otros },
+];
+
+/** La celda IVA del mail: el porcentaje de cada alícuota (una debajo de la otra), como la de ARCA. */
+function celdaIvaMail(f: FilaVista): string {
+  const partes = (f.ivaDetalle ?? []).filter((a) => a.monto).map((a) => `${a.alicuota}: ${celdaMail('IVA', a.monto)}`);
+  return partes.length ? partes.join('\n') : celdaMail('IVA', f.importes?.iva ?? null);
+}
+
 /**
- * El cuadro del mail de «A revisar»: las columnas y las filas de la grilla de la ventana.
+ * El cuadro del mail de «A revisar»: solo lo que hay que consultar al cliente, con el
+ * neto, el IVA y los demás importes si el Excel del control los trae. No van las filas
+ * con observación: las normales (tiques, del exterior, liquidaciones bancarias) ni las
+ * que ya están en «Error» (letra, tipo, importe… distinto), que se corrigen ahí.
  * `conOp`: con Ventas y Compras juntas, una primera columna dice de cuál es cada una.
  */
 function tablaRevisar(grupos: Grupo[], conOp = false): TablaMail {
-  const filas = grupos.map((g) => g.filas[0]);
+  const filas = grupos.map((g) => g.filas[0]).filter((f) => !f.nota);
+  const conImportes = filas.some((f) => f.importes);
+  const importes = conImportes ? COLUMNAS_IMPORTES.filter((c) => c.siempre || filas.some((f) => f.importes && c.valor(f.importes))) : [];
   return {
-    columnas: [...(conOp ? ['Operación'] : []), 'Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social', 'Observación', 'Total'],
+    columnas: [...(conOp ? ['Operación'] : []), 'Fecha', 'Tipo', 'Comprobante', 'CUIT', 'Razón social', ...importes.map((c) => c.titulo), 'Total'],
     datos: filas.map((f) => [
       ...(conOp ? [f.op ?? ''] : []),
       texto(f.datos['Fecha']),
@@ -1394,7 +1435,7 @@ function tablaRevisar(grupos: Grupo[], conOp = false): TablaMail {
       texto(f.datos['Comprobante']),
       cuit(f.datos['CUIT']),
       texto(f.datos['Razón social']),
-      f.nota?.texto ?? '',
+      ...importes.map((c) => (c.titulo === 'IVA' ? celdaIvaMail(f) : celdaMail(c.titulo, f.importes ? c.valor(f.importes) : null))),
       importe(f.datos['Total']),
     ]),
   };
@@ -1407,7 +1448,7 @@ function bloqueRevisar(items: readonly Advertencia[], cliente: string, hojas: Fa
   if (!n) return '';
   const explicadas = grupos.filter((g) => g.filas[0].nota).length;
   const meta = ops.length === 1 ? `<span class="ve-meta">${ops[0]}</span>` : '';
-  // Un mail por operación, con el mismo cuadro que la grilla (tiques incluidos, con su observación).
+  // Un mail por operación con lo que hay que consultar (sin las filas ya explicadas: ver `tablaRevisar`).
   // Con Ventas y Compras, las pills eligen: «Todos» (lo predeterminado), con un solo
   // mail de las dos, o una operación, con sus filas y su mail.
   const separar = porOp.size > 1;
