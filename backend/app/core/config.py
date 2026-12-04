@@ -116,6 +116,18 @@ def _bandera(nombre: str, default: bool) -> bool:
     return valor in ("1", "true", "si", "sí", "yes")
 
 
+# Backend en la PC de quien lo usa (app de escritorio, uvicorn local): solo se
+# atienden pedidos dirigidos a 127.0.0.1/localhost y que vengan de páginas de
+# esta misma PC. Corta que una página de internet le hable al backend local
+# (DNS rebinding o un formulario que hace POST a 127.0.0.1). En un servidor
+# (Docker/Render, o con BASIC_AUTH) queda apagado: el dominio es otro.
+SOLO_LOCAL = _bandera("MODULONUEVO_SOLO_LOCAL", os.name == "nt" and not BASIC_AUTH)
+# Nombres de host extra aceptados en modo local (separados por coma).
+HOSTS_EXTRA = tuple(
+    h.strip().lower() for h in os.getenv("MODULONUEVO_HOSTS", "").split(",") if h.strip()
+)
+
+
 # --- Seguridad de credenciales -------------------------------------------------
 
 # Rotación automática de la KEK (días). 0 = no rotar sola.

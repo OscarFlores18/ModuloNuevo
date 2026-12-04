@@ -33,7 +33,8 @@ def entorno(tmp_path, monkeypatch):
         handler.close()
 
     app = create_app()
-    with TestClient(app) as client:
+    # En Windows el backend solo atiende pedidos a 127.0.0.1/localhost (SOLO_LOCAL).
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, app
 
     # Los controles corren en su propio hilo y se guardan al terminar. Si el test

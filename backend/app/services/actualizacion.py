@@ -12,6 +12,7 @@ corriendo. Solo baja de los releases del repo configurado.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -78,7 +79,18 @@ def _ultimo_release() -> dict:
         "pagina": datos.get("html_url"),
         "descarga": asset.get("browser_download_url") if asset else None,
         "tamano": int(asset.get("size") or 0) if asset else 0,
+        # GitHub publica el SHA-256 de cada archivo del release («sha256:<hex>»).
+        "sha256": _sha256_de(asset.get("digest") if asset else None),
     }
+
+
+def _sha256_de(digest) -> str:
+    """«sha256:ABC…» → «abc…»; otro formato o nada → «»."""
+    algoritmo, _, valor = str(digest or "").partition(":")
+    valor = valor.strip().lower()
+    if algoritmo.lower() == "sha256" and re.fullmatch(r"[0-9a-f]{64}", valor):
+        return valor
+    return ""
 
 
 def buscar(forzar: bool = False) -> dict:
@@ -130,25 +142,36 @@ def instalar(hay_control_corriendo: bool, salir=None) -> dict:
     url = release.get("descarga") or ""
     if not info["hay_nueva"] or not _url_valida(url):
         raise ErrorActualizacion("No hay una versión nueva para instalar.")
+    sha256 = release.get("sha256") or ""
+    if not sha256:
+        # Sin la huella no se puede comprobar que el instalador sea el publicado.
+        raise ErrorActualizacion(
+            "GitHub no informó la huella (SHA-256) del instalador: bajalo a mano desde la página del release."
+        )
     _poner(estado="bajando", porcentaje=0, mensaje=f"Bajando la versión {info['ultima']}…", version=info["ultima"])
-    threading.Thread(target=_bajar_e_instalar, args=(url, salir), name="actualizacion", daemon=True).start()
+    threading.Thread(target=_bajar_e_instalar, args=(url, sha256, salir), name="actualizacion", daemon=True).start()
     return estado()
 
 
-def _bajar_e_instalar(url: str, salir) -> None:
+def _bajar_e_instalar(url: str, sha256: str, salir) -> None:
     carpeta = Path(tempfile.mkdtemp(prefix="ControlFCT-actualizacion-"))
     destino = carpeta / ASSET
     try:
         with _pedir(url, tiempo=60) as r, open(destino, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             bajado = 0
+            huella = hashlib.sha256()
             while bloque := r.read(1024 * 256):
                 f.write(bloque)
+                huella.update(bloque)
                 bajado += len(bloque)
                 if total:
                     _poner(porcentaje=min(99, int(bajado * 100 / total)))
         if total and destino.stat().st_size != total:
             raise OSError("la descarga quedó incompleta")
+        if huella.hexdigest() != sha256:
+            destino.unlink(missing_ok=True)
+            raise OSError("el archivo bajado no coincide con el publicado (SHA-256 distinto)")
     except Exception as exc:  # noqa: BLE001
         _poner(estado="error", mensaje=f"No se pudo bajar la versión nueva: {exc}. Probá de nuevo más tarde.")
         return

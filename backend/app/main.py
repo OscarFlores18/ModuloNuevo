@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -79,6 +80,40 @@ def _proteger(app: FastAPI) -> None:
             content="Autenticación requerida",
             headers={"WWW-Authenticate": 'Basic realm="Control de Facturas"'},
         )
+
+
+_HOSTS_LOCALES = frozenset({"127.0.0.1", "localhost", "[::1]"})
+_HOST = re.compile(r"^(\[[^\]]*\]|[^:]+)(?::\d+)?$")
+_ORIGEN_LOCAL = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$", re.IGNORECASE)
+_METODOS_SEGUROS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _host_de(cabecera: str) -> str:
+    m = _HOST.match(cabecera.strip().lower())
+    return m.group(1) if m else ""
+
+
+def _solo_esta_pc(app: FastAPI) -> None:
+    """Con el backend en la PC (`config.SOLO_LOCAL`), rechaza pedidos dirigidos a
+    otro nombre de host (DNS rebinding) y los que cambian algo desde una página
+    de otro origen (un formulario de internet que hace POST a 127.0.0.1)."""
+
+    @app.middleware("http")
+    async def _local(request: Request, call_next):
+        if not config.SOLO_LOCAL:
+            return await call_next(request)
+        host = _host_de(request.headers.get("host", ""))
+        if host not in _HOSTS_LOCALES and host not in config.HOSTS_EXTRA:
+            return Response("Host no permitido", status_code=400, media_type="text/plain")
+        origen = request.headers.get("origin")
+        if (
+            request.method not in _METODOS_SEGUROS
+            and origen is not None
+            and not _ORIGEN_LOCAL.match(origen)
+            and origen not in config.cors_origins()
+        ):
+            return Response("Origen no permitido", status_code=403, media_type="text/plain")
+        return await call_next(request)
 
 
 def create_app() -> FastAPI:
@@ -154,6 +189,7 @@ def create_app() -> FastAPI:
         return Response("Internal Server Error", status_code=500, media_type="text/plain")
 
     _proteger(app)
+    _solo_esta_pc(app)
     app.include_router(api_router)
     _servir_front(app, config.FRONT_DIST)
     return app

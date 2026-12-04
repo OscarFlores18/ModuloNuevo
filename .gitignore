@@ -30,3 +30,4 @@ debug_log.txt
 # Tesseract para meter en el instalador (build_app.ps1): binarios, no van al repo.
 /vendor/
 ControlFCT.spec
+.env
