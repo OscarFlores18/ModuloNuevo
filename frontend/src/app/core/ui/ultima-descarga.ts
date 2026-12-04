@@ -87,7 +87,7 @@ export class UltimaDescargaService {
   `,
   styles: `
     .ud-panel {
-      position: fixed; top: 4.25rem; right: 1rem; z-index: 60; width: min(22rem, calc(100vw - 2rem));
+      position: fixed; top: 4.25rem; right: 1rem; z-index: 60; width: min(22rem, calc(100vw / var(--zoom) - 2rem));
       background: #1f1f1f; color: #f3f3f3; border-radius: 0.6rem; box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
       overflow: hidden; animation: ud-entrar 0.18s ease-out;
     }

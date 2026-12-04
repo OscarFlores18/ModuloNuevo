@@ -1,0 +1,258 @@
+"""Clientes y la contraseña de la sección Clientes."""
+
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from ...core import acceso_clientes
+from ...core.storage import ClientesRepository
+from ...services import precarga as precarga_srv
+from ..deps import exigir_acceso_clientes, get_clientes
+
+router = APIRouter(tags=["web"])
+
+
+# --- Clientes -----------------------------------------------------------------
+
+
+class DatosArca(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    cuit_login: str = ""
+    clave: str = ""
+    cuit_representado: str = ""
+
+
+class ClienteEntrada(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    nombre: str = ""
+    arca: DatosArca = Field(default_factory=DatosArca)
+
+
+class RenombrarCliente(BaseModel):
+    nuevo: str = ""
+
+
+def _solo_digitos(texto: str) -> str:
+    return re.sub(r"\D", "", texto or "")
+
+
+def _faltantes(datos: dict) -> list[str]:
+    arca = datos.get("arca") or {}
+    falta = []
+    if not str(arca.get("cuit_login") or "").strip():
+        falta.append("CUIT de ingreso a ARCA")
+    if not arca.get("tiene_clave"):
+        falta.append("Clave fiscal")
+    if not str(arca.get("cuit_representado") or "").strip():
+        falta.append("CUIT representado")
+    return falta
+
+
+def _publico(nombre: str, datos: dict) -> dict:
+    """Lo que ve el front: nunca la clave fiscal, solo el indicador."""
+    arca = datos.get("arca") or {}
+    salida = {
+        "nombre": nombre,
+        "arca": {
+            "cuit_login": str(arca.get("cuit_login") or "").strip(),
+            "cuit_representado": str(arca.get("cuit_representado") or "").strip(),
+            "tiene_clave": bool(arca.get("tiene_clave")),
+        },
+        "faltantes": _faltantes(datos),
+    }
+    # Se conservan claves extra (AGIP, ARBA, categoría...) para la app de escritorio.
+    for clave, valor in datos.items():
+        if clave not in ("arca", "xubio", "nombre"):
+            salida[clave] = valor
+    return salida
+
+
+def _combinar(previo: dict, body: ClienteEntrada) -> dict:
+    arca_previo = previo.get("arca") or {}
+
+    arca = {
+        # `previo` es la vista pública: no trae `clave` ni `tiene_clave`.
+        **{k: v for k, v in arca_previo.items() if k != "tiene_clave"},
+        "cuit_login": _solo_digitos(body.arca.cuit_login)
+        or str(arca_previo.get("cuit_login") or ""),
+        "cuit_representado": _solo_digitos(body.arca.cuit_representado)
+        or str(arca_previo.get("cuit_representado") or ""),
+        # Una clave vacía al editar deja la que había (lo resuelve el repositorio).
+        "clave": (body.arca.clave or "").strip(),
+    }
+    # Xubio no necesita datos por cliente: la empresa se elige por el nombre. Si hay
+    # una dirección vieja en config.json (app de escritorio, DRLiqui) se deja como está.
+    datos = dict(previo)
+    datos.pop("nombre", None)
+    datos.pop("faltantes", None)
+    datos["arca"] = arca
+    for clave, valor in (body.model_extra or {}).items():
+        if clave != "xubio":
+            datos[clave] = valor
+    return datos
+
+
+def _validar_nombre(nombre: str) -> str:
+    nombre = (nombre or "").strip()
+    if not nombre:
+        raise HTTPException(
+            status_code=422, detail={"mensaje": "Poné el nombre del cliente."}
+        )
+    if re.search(r'[\\/*?:"<>|]', nombre):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "mensaje": 'El nombre no puede tener \\ / * ? : " < > | '
+                "(se usa como nombre de carpeta)."
+            },
+        )
+    return nombre
+
+
+# --- Contraseña de la sección Clientes ---------------------------------------------
+
+
+class EntrarClientes(BaseModel):
+    clave: str = ""
+
+
+@router.get("/clientes/acceso")
+def estado_acceso_clientes(
+    x_clientes_token: str | None = Header(default=None),
+) -> dict:
+    return {
+        "configurada": acceso_clientes.configurada(),
+        "desbloqueado": acceso_clientes.autorizado(x_clientes_token),
+    }
+
+
+@router.post("/clientes/acceso")
+def entrar_clientes(body: EntrarClientes) -> dict:
+    try:
+        token, vence, creada = acceso_clientes.entrar(body.clave)
+    except acceso_clientes.AccesoDenegado as exc:
+        raise HTTPException(
+            status_code=exc.estado, detail={"mensaje": exc.mensaje}
+        ) from None
+    return {"token": token, "expira": int(vence), "creada": creada}
+
+
+@router.delete("/clientes/acceso", status_code=status.HTTP_204_NO_CONTENT)
+def salir_clientes(x_clientes_token: str | None = Header(default=None)) -> None:
+    acceso_clientes.salir(x_clientes_token)
+
+
+@router.post("/clientes/precargar", dependencies=[Depends(exigir_acceso_clientes)])
+def precargar_clientes(
+    repo: ClientesRepository = Depends(get_clientes),
+) -> dict:
+    """Agrega los clientes del estudio que falten (ver services/precarga.py)."""
+    resultado = precarga_srv.precargar(repo).a_dict()
+    resultado["clientes"] = [
+        _publico(nombre, datos) for nombre, datos in repo.listar_publico().items()
+    ]
+    return resultado
+
+
+@router.get("/clientes")
+def listar_clientes(
+    repo: ClientesRepository = Depends(get_clientes),
+) -> list[dict]:
+    return [
+        _publico(nombre, datos)
+        for nombre, datos in repo.listar_publico().items()
+    ]
+
+
+@router.post(
+    "/clientes",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(exigir_acceso_clientes)],
+)
+def crear_cliente(
+    body: ClienteEntrada,
+    repo: ClientesRepository = Depends(get_clientes),
+) -> dict:
+    nombre = _validar_nombre(body.nombre)
+    if repo.obtener_publico(nombre) is not None:
+        raise HTTPException(
+            status_code=409, detail={"mensaje": f"Ya hay un cliente llamado «{nombre}»."}
+        )
+    datos = _combinar({}, body)
+    repo.guardar(nombre, datos)
+    return _publico(nombre, repo.obtener_publico(nombre) or {})
+
+
+@router.get("/clientes/{nombre}")
+def obtener_cliente(
+    nombre: str, repo: ClientesRepository = Depends(get_clientes)
+) -> dict:
+    datos = repo.obtener_publico(nombre)
+    if datos is None:
+        raise HTTPException(
+            status_code=404, detail={"mensaje": f"No existe el cliente «{nombre}»."}
+        )
+    return _publico(nombre, datos)
+
+
+@router.put("/clientes/{nombre}", dependencies=[Depends(exigir_acceso_clientes)])
+def editar_cliente(
+    nombre: str,
+    body: ClienteEntrada,
+    repo: ClientesRepository = Depends(get_clientes),
+) -> dict:
+    previo = repo.obtener_publico(nombre)
+    if previo is None:
+        raise HTTPException(
+            status_code=404, detail={"mensaje": f"No existe el cliente «{nombre}»."}
+        )
+    nuevo = _validar_nombre(body.nombre or nombre)
+    datos = _combinar(previo, body)
+    if nuevo != nombre:
+        if repo.obtener_publico(nuevo) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={"mensaje": f"Ya hay un cliente llamado «{nuevo}»."},
+            )
+        repo.renombrar(nombre, nuevo)
+    repo.guardar(nuevo, datos)
+    return _publico(nuevo, repo.obtener_publico(nuevo) or {})
+
+
+@router.post(
+    "/clientes/{nombre}/renombrar", dependencies=[Depends(exigir_acceso_clientes)]
+)
+def renombrar_cliente(
+    nombre: str,
+    body: RenombrarCliente,
+    repo: ClientesRepository = Depends(get_clientes),
+) -> dict:
+    nuevo = _validar_nombre(body.nuevo)
+    if nuevo != nombre and repo.obtener_publico(nuevo) is not None:
+        raise HTTPException(
+            status_code=409, detail={"mensaje": f"Ya hay un cliente llamado «{nuevo}»."}
+        )
+    try:
+        repo.renombrar(nombre, nuevo)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail={"mensaje": str(exc)}) from exc
+    return _publico(nuevo, repo.obtener_publico(nuevo) or {})
+
+
+@router.delete(
+    "/clientes/{nombre}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(exigir_acceso_clientes)],
+)
+def borrar_cliente(
+    nombre: str, repo: ClientesRepository = Depends(get_clientes)
+) -> None:
+    if not repo.eliminar(nombre):
+        raise HTTPException(
+            status_code=404, detail={"mensaje": f"No existe el cliente «{nombre}»."}
+        )

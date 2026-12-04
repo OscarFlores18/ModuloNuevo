@@ -1,7 +1,7 @@
 """Orquestación del control de facturas (sin GUI).
 
 Este módulo es el corazón de la migración: reproduce exactamente el flujo de
-`main_control._run_scrappy`, pero sin Tkinter, sin `sys.stdout` global y con
+la vieja app de Tkinter (`main_control._run_scrappy`, ya borrada), pero sin Tkinter, sin `sys.stdout` global y con
 errores tipados. Se puede llamar desde la API, desde un script o desde tests.
 
 Flujo por cliente:

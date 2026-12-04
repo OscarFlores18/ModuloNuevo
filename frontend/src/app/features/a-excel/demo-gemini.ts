@@ -49,13 +49,13 @@ function minutos(ms: number): string {
 @Component({
   selector: 'app-demo-gemini',
   styles: `
-    .dg { width: min(62rem, calc(100vw - 2rem)); max-height: calc(100dvh - 1.5rem); overflow: auto; }
-    .dg-fondo { position: relative; height: clamp(300px, calc(100dvh - 15rem), 560px); overflow: hidden; border-radius: 12px; background: var(--color-marino); cursor: pointer; user-select: none; }
-    .dg-ventana { position: absolute; inset: 20px 8% 104px; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: #fff;
+    .dg { width: min(62rem, calc(100vw / var(--zoom) - 2rem)); max-height: calc(100dvh / var(--zoom) - 1.5rem); overflow: auto; }
+    .dg-fondo { position: relative; height: clamp(300px, calc(100dvh / var(--zoom) - 15rem), 560px); overflow: hidden; border-radius: 12px; background: var(--color-marino); cursor: pointer; user-select: none; }
+    .dg-ventana { position: absolute; inset: 20px 8% 104px; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: var(--color-panel);
       box-shadow: 0 24px 60px rgba(8, 15, 35, .45); font-size: .86rem; transition: transform .9s cubic-bezier(.4, 0, .2, 1), transform-origin .9s cubic-bezier(.4, 0, .2, 1); }
     .dg-barra { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--color-panel-alt); border-bottom: 1px solid var(--color-borde); }
     .dg-barra i { width: 9px; height: 9px; border-radius: 50%; background: #cbd5e1; flex: none; }
-    .dg-url { flex: 1; min-width: 0; margin-left: 6px; padding: 3px 12px; border-radius: 99px; background: #fff; border: 1px solid var(--color-borde); font-size: .78rem; color: var(--color-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dg-url { flex: 1; min-width: 0; margin-left: 6px; padding: 3px 12px; border-radius: 99px; background: var(--color-panel); border: 1px solid var(--color-borde); font-size: .78rem; color: var(--color-tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dg-esc { position: relative; flex: 1; min-height: 0; display: flex; }
     .dg-centro { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; text-align: center; }
     .dg-lado { width: 150px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 16px 10px; border-right: 1px solid var(--color-borde); color: var(--color-tenue); }
@@ -67,7 +67,7 @@ function minutos(ms: number): string {
     .dg-fila { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 8px; animation: dg-entra .35s ease-out; }
     .dg-fila > span:not(.dg-b) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dg-velo { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(15, 23, 42, .28); padding: 12px; }
-    .dg-caja { width: min(22rem, 100%); display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 12px; background: #fff; box-shadow: 0 12px 30px rgba(15, 23, 42, .2); animation: dg-entra .35s ease-out; }
+    .dg-caja { width: min(22rem, 100%); display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 12px; background: var(--color-panel); box-shadow: 0 12px 30px rgba(15, 23, 42, .2); animation: dg-entra .35s ease-out; }
     .dg-campo { min-height: 2.3rem; padding: 8px 10px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel-alt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dg-escribiendo::after { content: ''; display: inline-block; width: 1px; height: 1em; margin-left: 1px; vertical-align: text-bottom; background: var(--color-texto); }
     .dg-b { border: 0; border-radius: 99px; padding: 8px 16px; background: #1f2937; color: #fff; font: inherit; font-weight: 700; white-space: nowrap; transition: transform .15s ease; }
@@ -97,7 +97,7 @@ function minutos(ms: number): string {
     @keyframes dg-pulso { from { box-shadow: 0 0 0 3px rgba(37, 99, 235, .45); } to { box-shadow: 0 0 0 16px rgba(37, 99, 235, 0); } }
     @keyframes dg-onda { from { transform: scale(.3); } to { transform: scale(1.5); opacity: 0; } }
     @keyframes dg-entra { from { opacity: 0; translate: 0 8px; } }
-    @media (max-width: 700px) { .dg-ventana { inset: 12px 12px 148px; } .dg-sub { min-height: 136px; padding: 10px 14px; } .dg-fondo { height: clamp(380px, calc(100dvh - 18rem), 520px); } .dg-lado { display: none; } }
+    @media (max-width: 700px) { .dg-ventana { inset: 12px 12px 148px; } .dg-sub { min-height: 136px; padding: 10px 14px; } .dg-fondo { height: clamp(380px, calc(100dvh / var(--zoom) - 18rem), 520px); } .dg-lado { display: none; } }
     @media (prefers-reduced-motion: reduce) { .dg-toca, .dg-onda, .dg-caja, .dg-fila, .dg-fin { animation: none; } .dg-onda { display: none; } .dg-ventana, .dg-cursor, .dg-b { transition: none; } }
   `,
   template: `

@@ -28,19 +28,19 @@ export interface VistaDeArchivo {
 @Component({
   selector: 'app-vista-archivo',
   styles: `
-    .va { width: min(1200px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: hidden; padding: 0; }
-    .va-caja { display: flex; flex-direction: column; height: min(760px, calc(100vh - 2rem - 2px)); background: #fff; }
+    .va { width: min(1200px, calc(100vw / var(--zoom) - 2rem)); max-height: calc(100vh / var(--zoom) - 2rem); overflow: hidden; padding: 0; }
+    .va-caja { display: flex; flex-direction: column; height: min(760px, calc(100vh / var(--zoom) - 2rem - 2px)); background: var(--color-panel); }
     /* Barra verde de título, como Excel. */
     .va-cab { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; background: #217346; color: #fff; }
     .va-cab h2 { margin: 0; font-size: .9rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
     .va-cerrar { border: 0; background: transparent; color: #fff; font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
     .va-cerrar:hover, .va-cerrar:focus-visible { background: rgba(255, 255, 255, .18); outline: none; }
     /* Barra de fórmulas: celda elegida y su contenido. */
-    .va-formula { display: flex; align-items: stretch; border-bottom: 1px solid #d4d4d4; font-size: .8rem; background: #fff; }
+    .va-formula { display: flex; align-items: stretch; border-bottom: 1px solid #d4d4d4; font-size: .8rem; background: var(--color-panel); }
     .va-ref { width: 84px; padding: 5px 8px; border-right: 1px solid #d4d4d4; color: #333; text-align: center; font-variant-numeric: tabular-nums; }
     .va-fx { padding: 5px 10px; color: #777; font-style: italic; border-right: 1px solid #e5e5e5; }
     .va-valor { padding: 5px 10px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #222; }
-    .va-tabla { overflow: auto; flex: 1; min-height: 200px; background: #fff; }
+    .va-tabla { overflow: auto; flex: 1; min-height: 200px; background: var(--color-panel); }
     table { border-collapse: separate; border-spacing: 0; font-family: Calibri, 'Segoe UI', Arial, sans-serif; font-size: 13px; color: #222; font-variant-numeric: tabular-nums; }
     td { border-right: 1px solid #e1e1e1; border-bottom: 1px solid #e1e1e1; padding: 2px 6px; height: 20px; white-space: nowrap; min-width: 64px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; text-align: left; cursor: cell; }
     td.num { text-align: right; }
@@ -57,7 +57,7 @@ export interface VistaDeArchivo {
     .va-hojas { display: flex; overflow-x: auto; }
     .va-hojas button { border: 0; border-right: 1px solid #d4d4d4; background: transparent; padding: 6px 16px; cursor: pointer; font: inherit; color: #444; white-space: nowrap; }
     .va-hojas button:hover { background: #e8e8e8; }
-    .va-hojas button[aria-selected='true'] { background: #fff; color: #217346; font-weight: 700; box-shadow: inset 0 -3px 0 #217346; }
+    .va-hojas button[aria-selected='true'] { background: var(--color-panel); color: #217346; font-weight: 700; box-shadow: inset 0 -3px 0 #217346; }
     .va-cuenta { margin-left: auto; padding: 7px 14px; color: #666; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .va-vacio { padding: 40px; text-align: center; color: #666; flex: 1; margin: 0; }
   `,

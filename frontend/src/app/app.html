@@ -13,8 +13,9 @@
           <span class="cf-version" [title]="compilado() ? 'Versión ' + version() + ', armada el ' + compilado() : 'Versión ' + version()">v{{ version() }}</span>
         }
       </h1>
-      <div class="flex items-center">
-        <button type="button" class="cf-ayuda-recorrido ml-1.5" data-tour="ayuda-recorrido" (click)="verRecorrido()" aria-label="Ayuda: cómo se usa esta pantalla" title="Ayuda: te muestro paso a paso cómo se usa esta pantalla">?</button>
+      <div class="flex items-center gap-2">
+        <app-aviso-actualizacion />
+        <button type="button" class="cf-ayuda-recorrido" data-tour="ayuda-recorrido" (click)="verRecorrido()" aria-label="Ayuda: cómo se usa esta pantalla" title="Ayuda: te muestro paso a paso cómo se usa esta pantalla">?</button>
       </div>
     </div>
 
@@ -81,7 +82,6 @@
         <p>Los bots entran a ARCA y Xubio con Google Chrome y {{ enEstaPc() ? 'esta PC' : 'el servidor' }} no lo tiene instalado. Instalalo desde google.com/chrome y volvé a abrir la app.</p>
       </div>
     }
-    <app-aviso-actualizacion />
     <router-outlet />
   }
 

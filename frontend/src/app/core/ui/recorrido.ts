@@ -1,5 +1,6 @@
 import { Component, DestroyRef, ElementRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { RecorridoService } from './recorrido.service';
+import { rectEnPagina, ventanaEnPagina, zoomPagina } from './zoom';
 
 interface Caja {
   top: number;
@@ -102,7 +103,8 @@ export class Recorrido {
     if (caja) {
       const desde = caja.getBoundingClientRect().top;
       const tope = Math.max(desde, encabezado);
-      caja.scrollTo({ top: Math.max(0, caja.scrollTop + r.top - tope - arriba), behavior: 'smooth' });
+      // El scroll de un contenedor va en píxeles de la página (ver zoom.ts).
+      caja.scrollTo({ top: Math.max(0, caja.scrollTop + (r.top - tope - arriba) / zoomPagina()), behavior: 'smooth' });
     } else {
       window.scrollTo({ top: Math.max(0, window.scrollY + r.top - encabezado - arriba), behavior: 'smooth' });
     }
@@ -114,8 +116,8 @@ export class Recorrido {
       const a = this.recorrido.actual();
       if (!a) return;
       const el = this.recorrido.elemento(a.pasos[a.indice]);
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      // En píxeles de la página: el globo y el foco se ubican con `fixed` (ver zoom.ts).
+      const { ancho: vw, alto: vh } = ventanaEnPagina();
       const ancho = Math.min(380, vw - 24);
       // El alto real del globo (los textos largos lo agrandan).
       const alto = Math.min(this.globoEl()?.nativeElement.offsetHeight || 190, vh - 16);
@@ -125,7 +127,7 @@ export class Recorrido {
         this.globo.set({ top: Math.max(8, (vh - alto) / 2), left: (vw - ancho) / 2 });
         return;
       }
-      const r = el.getBoundingClientRect();
+      const r = rectEnPagina(el);
       const caja = {
         top: Math.max(r.top - MARGEN, 4),
         left: Math.max(r.left - MARGEN, 4),

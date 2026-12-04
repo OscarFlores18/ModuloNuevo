@@ -16,6 +16,7 @@ import { Precarga, borrarPrecarga, leerPrecarga } from '../ejecucion/seleccion';
 import { abreviarTipo } from '../ejecucion/ventana-errores';
 import { validarComprobante } from './comprobantes';
 import { RevisionComprobantes } from './revision';
+import { SubidasRecientes, SubidasRecientesLista } from './subidas-recientes';
 
 /** Lo que dice el nombre del AUX de la app: operación, período y cliente. */
 const NOMBRE_AUX = /^(?:AUX - )?Control de facturas (Ventas|Compras) con AFIP - (\d{2}-\d{2}) - (.+?)(?: - \d+\S* control)?\.xlsx?$/i;
@@ -38,21 +39,21 @@ interface ArchivoElegido {
  */
 @Component({
   selector: 'app-convertir',
-  imports: [Encabezado, Alerta, FormsModule, RouterLink, Ayuda, RevisionComprobantes],
+  imports: [Encabezado, Alerta, FormsModule, RouterLink, Ayuda, RevisionComprobantes, SubidasRecientesLista],
   styles: `
     :host { display: flex; flex-direction: column; gap: 14px; }
     /* El cuadro es .mf-zona (styles.css), el mismo del Conversor. */
     .zona.con-archivos { align-items: stretch; justify-content: space-between; padding: 12px; gap: 12px; }
     .fx-elegidos { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-    .fx-elegidos li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-borde); border-radius: 8px; background: #fff; }
+    .fx-elegidos li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel); }
     .fx-agregar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
     .fx-agregar-mas, .fx-agregar-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .op { display: inline-block; min-width: 68px; padding: 0 8px; border-radius: 4px; font-size: .74rem; font-weight: 800; text-transform: uppercase; text-align: center; }
     .op-ventas { background: #e0f2fe; color: #075985; }
     .op-compras { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-    .op-otro { background: #f1f5f9; color: #475569; }
+    .op-otro { background: var(--color-panel-alt); color: var(--color-suave); }
     .fx-lista { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .82rem; }
-    .fx-lista th { text-align: left; font-size: .74rem; font-weight: 700; color: #64748b; padding: 4px 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+    .fx-lista th { text-align: left; font-size: .74rem; font-weight: 700; color: var(--color-tenue); padding: 4px 6px; border-bottom: 1px solid var(--color-borde); white-space: nowrap; }
     .fx-lista td { padding: 4px 6px; border-bottom: 1px solid #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .fx-lista .num { text-align: right; font-variant-numeric: tabular-nums; }
     .fx-lista .mono { font-family: Consolas, 'Cascadia Mono', monospace; }
@@ -69,10 +70,10 @@ interface ArchivoElegido {
     .fx-cargando { display: flex; align-items: center; gap: 10px; padding: 40px 0; justify-content: center; color: var(--color-tenue); font-weight: 600; }
     .fx-pasos { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 22px; }
     .fx-paso { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; }
-    .fx-num { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; background: #eff6ff; color: var(--color-acento); font-weight: 800; font-size: .9rem; }
-    .fx-paso h3 { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; font-size: .98rem; font-weight: 700; text-transform: none; letter-spacing: normal; color: var(--color-texto, #0f172a); }
-    .fx-caja { border: 1px solid var(--color-borde); border-radius: 10px; overflow-x: auto; background: #fff; }
-    .fx-caja .fx-lista th { background: #f8fafc; padding: 8px 10px; }
+    .fx-num { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; background: var(--color-acento-fondo); color: var(--color-acento); font-weight: 800; font-size: .9rem; }
+    .fx-paso h3 { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; font-size: .98rem; font-weight: 700; text-transform: none; letter-spacing: normal; color: var(--color-texto, var(--color-texto)); }
+    .fx-caja { border: 1px solid var(--color-borde); border-radius: 10px; overflow-x: auto; background: var(--color-panel); }
+    .fx-caja .fx-lista th { background: var(--color-panel-alt); padding: 8px 10px; }
     .fx-caja .fx-lista td { padding: 7px 10px; }
     .fx-caja .fx-lista tbody tr:last-child td { border-bottom: 0; }
     .fx-empresa { max-width: 420px; }
@@ -333,6 +334,7 @@ interface ArchivoElegido {
             } @else {
               <strong>Acá aparece lo que falta subir</strong>
               <span class="text-sm">Elegí los archivos en el paso 1 y tocá «Preparar para Xubio».</span>
+              <app-subidas-recientes />
             }
           </div>
         }
@@ -348,6 +350,7 @@ interface ArchivoElegido {
 export class ConvertirPantalla {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
+  private readonly subidas = inject(SubidasRecientes);
   private readonly alertas = inject(AlertasService);
   protected readonly clientes = inject(ClientesStore);
   /** Empleado: convierte y descarga, pero «Cargar en Xubio» queda bloqueado. */
@@ -487,6 +490,8 @@ export class ConvertirPantalla {
     );
     if (!seguir) return;
     this.cargandoXubio.set(clave);
+    const anotar = (resultado: 'importado' | 'cargado' | 'revisar') =>
+      this.subidas.anotar({ empresa, operacion: op, comprobantes: r.partidas[op] ?? 0, periodo: r.periodo ?? '', resultado });
     this.estadoXubio.update((m) => {
       const { [clave]: _, ...resto } = m;
       return resto;
@@ -500,6 +505,7 @@ export class ConvertirPantalla {
         // ofrece volver a cargarlo, para no duplicar si ya lo importó.
         const ok = res.boton_importar_habilitado;
         if (ok) this.cargados.update((m) => ({ ...m, [clave]: true }));
+        if (ok) anotar('cargado');
         this.estadoXubio.update((m) => ({ ...m, [clave]: { ok, texto: `${op}: ${res.mensaje}` } }));
         if (ok) this.toast.info('Archivo cargado en Xubio', `${op} · ${empresa}: revisalo y apretá «Importar» en Chrome.`);
         else this.toast.aviso('Revisá en Xubio', `${op}: Xubio no habilitó «Importar».`);
@@ -507,6 +513,7 @@ export class ConvertirPantalla {
         this.cargados.update((m) => ({ ...m, [clave]: true }));
         this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: true, texto: `${op} importado en Xubio (${empresa}).${dijo}` } }));
         this.toast.ok('Importado en Xubio', `${op} · ${empresa}`);
+        anotar('importado');
         const p = this.precargaDe(r);
         if (p) void this.anotarSubido(p, op, clave, 'xubio');
       } else if (res.importado === null) {
@@ -518,6 +525,7 @@ export class ConvertirPantalla {
           [clave]: { ok: false, texto: `${op}: se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana de Chrome quedó abierta) antes de volver a subirlo.` },
         }));
         this.toast.aviso('Revisá en Xubio', `No se pudo confirmar si ${op} se importó.`);
+        anotar('revisar');
       } else if (!res.boton_importar_habilitado) {
         this.estadoXubio.update((m) => ({
           ...m,

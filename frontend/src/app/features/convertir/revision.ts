@@ -17,13 +17,13 @@ import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contrap
     :host { display: block; }
     .rv-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-bottom: 12px; border-bottom: 1px solid var(--color-borde); }
     .rv-masivo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 12px 0; font-size: .85rem; }
-    .rv-caja { border: 1px solid var(--color-borde); border-radius: 10px; overflow-x: auto; background: #fff; }
+    .rv-caja { border: 1px solid var(--color-borde); border-radius: 10px; overflow-x: auto; background: var(--color-panel); }
     .rv-tabla { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: .8rem; }
-    .rv-tabla th { text-align: left; font-size: .72rem; font-weight: 700; color: #64748b; padding: 7px 6px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+    .rv-tabla th { text-align: left; font-size: .72rem; font-weight: 700; color: var(--color-tenue); padding: 7px 6px; background: var(--color-panel-alt); border-bottom: 1px solid var(--color-borde); white-space: nowrap; }
     .rv-tabla td { padding: 4px 6px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
     .rv-tabla tr.rv-fuera td { opacity: .45; }
-    .rv-tabla tr.rv-detalle td { background: #f8fafc; padding: 10px 12px 14px; }
-    .rv-in { width: 100%; min-width: 0; padding: 3px 5px; border: 1px solid #cbd5e1; border-radius: 5px; font: inherit; background: #fff; }
+    .rv-tabla tr.rv-detalle td { background: var(--color-panel-alt); padding: 10px 12px 14px; }
+    .rv-in { width: 100%; min-width: 0; padding: 3px 5px; border: 1px solid var(--color-borde); border-radius: 5px; font: inherit; background: var(--color-panel); }
     .rv-in:focus { outline: 2px solid var(--color-acento); outline-offset: -1px; }
     .rv-in.num { text-align: right; font-variant-numeric: tabular-nums; }
     .rv-in.mal { border-color: var(--color-aviso); background: var(--color-aviso-suave); }
@@ -34,9 +34,9 @@ import { CAMPOS_IMPORTE, METODOS, TIPOS, TOTAL, bloquea, conContraparte, contrap
     .rv-estado.ok { color: var(--color-ok-texto); }
     .rv-estado.aviso { color: var(--color-aviso-texto); }
     /* El detalle queda a la vista aunque la tabla sea más ancha que la pantalla. */
-    .rv-fijo { position: sticky; left: 12px; max-width: min(920px, calc(100vw - 120px)); }
+    .rv-fijo { position: sticky; left: 12px; max-width: min(920px, calc(100vw / var(--zoom) - 120px)); }
     .rv-grilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; }
-    .rv-grilla label { display: flex; flex-direction: column; gap: 2px; font-size: .72rem; font-weight: 700; color: #64748b; }
+    .rv-grilla label { display: flex; flex-direction: column; gap: 2px; font-size: .72rem; font-weight: 700; color: var(--color-tenue); }
     .rv-sub { margin: 12px 0 6px; font-size: .78rem; font-weight: 700; color: var(--color-tenue); }
     .rv-sub:first-child { margin-top: 0; }
     .rv-avisos { margin: 10px 0 0; padding-left: 18px; color: var(--color-aviso-texto); font-size: .8rem; }

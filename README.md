@@ -3,14 +3,15 @@
 Automatización de la descarga de comprobantes desde **ARCA (ex AFIP)** y
 **Xubio**, y cruce de ambos Libros IVA para detectar partidas faltantes.
 
-El proyecto está en **migración de app de escritorio a sitio web**:
+Se usa como **app de Windows** instalada en cada PC del estudio (ver
+[App de Windows](#app-de-windows-un-solo-ícono)); el mismo código también puede
+correr como sitio web en Docker/Render.
 
 - `backend/` — motor (bots + auditoría) expuesto como API HTTP con **FastAPI**.
-  Es la parte activa del proyecto.
-- `frontend/` — Angular 22 (mismo front que el módulo de ContadorWeb). Consume
-  `/api/clientes`, `/api/ajustes` y `/api/ejecuciones`.
-- `main_control.py` — app de escritorio original (Tkinter/customtkinter).
-  Se conserva como referencia y reutiliza el mismo motor del backend.
+- `frontend/` — Angular 22: Nuevo control, Ejecuciones (con la ventana de
+  hallazgos), Subir a Xubio, Conversor de facturas y Clientes.
+- `desktop.py` — la app de Windows: levanta el backend en `127.0.0.1` y abre la
+  web en una ventana propia.
 
 > Guía técnica del backend: [`backend/README.md`](backend/README.md)
 
@@ -42,12 +43,11 @@ La clave de conciliación es `LETRA-PTOVTA-NUMERO` (ej. `A-00012-00000123`).
 | Sistema | Windows 10/11 en local; Linux en Docker/Render |
 | Python | 3.11 o superior (verificado con **3.13.17**) |
 | Google Chrome | Instalado en local. Los bots abren Chrome real (`channel="chrome"`). En Docker/Render usan el Chromium de Playwright en modo headless |
-| Tcl/Tk | Solo para la app de escritorio (`main_control.py`) |
 
 Dependencias:
 
 - backend: `fastapi`, `uvicorn`, `pydantic`, `playwright`, `openpyxl`, `pandas`, `numpy`
-- escritorio: además `customtkinter`
+- app de Windows: además `pywebview` (`backend/requirements-desktop.txt`)
 
 ---
 
@@ -72,11 +72,8 @@ source .venv/bin/activate
 > `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
 
 ```powershell
-# 2. Backend (activo)
+# 2. Backend
 pip install -r backend/requirements-dev.txt
-
-# 3. App de escritorio (legacy, opcional)
-pip install -r requirements.txt
 ```
 
 En Windows no hace falta `playwright install`: los bots usan el Chrome del
@@ -146,12 +143,14 @@ Queda en <http://localhost:4210> y consume la API de `http://localhost:8000/api`
 | `MODULONUEVO_PAUSA_S` | `3` | pausa entre clientes (para cancelar o seguir) |
 | `MODULONUEVO_ARCA_PING_MIN` | `9` | cada cuántos minutos se consulta ARCA para no perder la sesión |
 | `MODULONUEVO_ARCA_RENOVAR_MIN` | `50` | a los cuántos minutos se renueva el login de ARCA |
-| `MODULONUEVO_HEADLESS` | `0` | los bots muestran la ventana de Chrome con su recorrido; `1` los corre ocultos (servidores). «Cargar en Xubio» siempre la muestra |
+| `MODULONUEVO_HEADLESS` | `1` | los bots corren ocultos; `0` muestra la ventana de Chrome con su recorrido (para ver qué hace un bot o completar un captcha). «Cargar en Xubio» la abre si hay que apretar «Importar» |
 | `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
 | `MODULONUEVO_ESPERA_S` | `30` | cuánto esperan los bots a que ARCA o Xubio carguen una página o abran una pestaña (las descargas, hasta 90 s) |
 | `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío usa el que instala Playwright |
 | `MODULONUEVO_BASIC_AUTH` | vacío | `usuario:clave` para proteger un despliegue público |
 | `MODULONUEVO_DIALOGOS` | `1` en Windows local; `0` con `HEADLESS` o `BASIC_AUTH` | `1`: «Descargar» abre ventanas de Windows en la PC del backend. `0` (servidor): se baja por el navegador y «Descargar todos» da un `.zip` con `<Cliente>/<MMAAAA>/(Ventas\|Compras)` |
+| `MODULONUEVO_SOLO_LOCAL` | `1` en Windows sin `BASIC_AUTH` | el backend solo atiende pedidos a `127.0.0.1`/`localhost` y rechaza los que cambian algo desde páginas de otro sitio |
+| `MODULONUEVO_HOSTS` | vacío | nombres de host extra aceptados con `SOLO_LOCAL` (separados por coma) |
 | `PORT` | `8000` | puerto que usa el comando de arranque en Render |
 
 ### API (resumen)
@@ -345,22 +344,10 @@ todas formas». Con un certificado de firma de código deja de pasar.
 
 ---
 
-## Ejecutar la app de escritorio (legacy)
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python main_control.py
-```
-
-La GUI importa el motor desde `backend/app/`, así que no hay lógica duplicada.
-Su flujo es el mismo que el de la API, con diálogos y selección de carpetas.
-
----
-
 ## Configuración
 
-El formato es **idéntico** en la app de escritorio y en el backend, para que
-ambas puedan convivir durante la migración.
+Todo vive en la carpeta de datos (`MODULONUEVO_DATA_DIR`; en la app instalada,
+`Documentos\ControlFCT\data`). Las claves se guardan cifradas.
 
 ### `config.json`
 
@@ -446,7 +433,7 @@ sintéticos de ARCA y Xubio. Resultado esperado: **146 passed**.
 | ARCA dice "congestionado" y segmenta fechas | AFIP limita el rango de consulta | Es automático; si falla a 15 días, reintentar más tarde |
 | El bot queda "colgado" en ARCA | Diálogo nativo del navegador | Ya se cierra solo (`manejar_dialogo`) |
 | `ModuleNotFoundError: fastapi` | Faltan dependencias del backend | `pip install -r backend/requirements-dev.txt` |
-| La ventana no abre | Falta Tcl/Tk | Reinstalar Python marcando "tcl/tk and IDLE" |
+| La app instalada no abre | Falta WebView2 | Instalar «Microsoft Edge WebView2 Runtime» (viene con Windows 10/11 actualizado) |
 | Chrome no encontrado | No está instalado en la ruta estándar | Instalar Chrome |
 
 ---
@@ -457,7 +444,7 @@ sintéticos de ARCA y Xubio. Resultado esperado: **146 passed**.
 ModuloNuevo/
 ├── backend/
 │   ├── app/
-│   │   ├── api/            # endpoints HTTP
+│   │   ├── api/            # endpoints HTTP (routes/web_*.py: uno por tema)
 │   │   ├── auditor/        # cruce FO 04-01
 │   │   ├── bots/           # ARCA, Xubio, login compartido
 │   │   ├── core/           # config, modelos, errores, storage, logging
@@ -466,9 +453,11 @@ ModuloNuevo/
 │   ├── tests/
 │   ├── requirements.txt
 │   └── README.md
-├── frontend/               # Angular 22 (web, base tomada de main)
-├── main_control.py         # GUI legacy (reutiliza backend/app)
-├── requirements.txt        # dependencias de la GUI
+├── frontend/               # Angular 22
+├── desktop.py              # app de Windows (ventana propia + backend local)
+├── build_app.ps1           # arma la app y el instalador
+├── installer/              # Inno Setup
+├── instalador/             # el instalador listo para bajar
 ├── Dockerfile              # Angular + FastAPI en una imagen (Render)
 ├── render.yaml             # blueprint de Render
 ├── .dockerignore

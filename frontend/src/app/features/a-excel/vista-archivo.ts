@@ -19,21 +19,21 @@ import { VisorImagen } from './visor-imagen';
     :host { display: block; }
     @media (min-width: 1001px) { :host { position: sticky; top: 12px; } }
     /* Un <dialog>: abierto en el lugar; en pantalla completa, modal (por encima del encabezado y de todo). */
-    .va { position: static; margin: 0; padding: 0; width: 100%; max-width: none; max-height: none; color: inherit; border: 1px solid var(--color-borde); border-radius: 10px; background: #f1f5f9; overflow: hidden; }
+    .va { position: static; margin: 0; padding: 0; width: 100%; max-width: none; max-height: none; color: inherit; border: 1px solid var(--color-borde); border-radius: 10px; background: var(--color-panel-alt); overflow: hidden; }
     .va[open] { display: flex; flex-direction: column; }
     .va:modal { position: fixed; inset: 16px; width: auto; height: auto; box-shadow: 0 20px 60px rgba(15, 23, 42, .45); }
     .va::backdrop { background: rgba(15, 23, 42, .6); }
-    .va-barra { display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: #fff; border-bottom: 1px solid var(--color-borde); font-size: .8rem; }
-    .va-barra button { min-width: 30px; height: 28px; padding: 0 8px; border: 1px solid var(--color-borde); border-radius: 6px; background: #fff; cursor: pointer; font-weight: 600; }
-    .va-barra button:hover { background: #f1f5f9; }
-    .va-barra .pct { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; color: #475569; }
+    .va-barra { display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--color-panel); border-bottom: 1px solid var(--color-borde); font-size: .8rem; }
+    .va-barra button { min-width: 30px; height: 28px; padding: 0 8px; border: 1px solid var(--color-borde); border-radius: 6px; background: var(--color-panel); cursor: pointer; font-weight: 600; }
+    .va-barra button:hover { background: var(--color-panel-alt); }
+    .va-barra .pct { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; color: var(--color-suave); }
     .va-barra .sep { flex: 1; }
     .va-barra .va-leer { color: #1d4ed8; border-color: #93c5fd; }
     .va-barra .va-leer:disabled { opacity: .6; cursor: wait; }
-    .va-foto { display: block; height: calc(100vh - 180px); min-height: 320px; }
-    @media (max-width: 1000px) { .va-foto { height: 60vh; } }
+    .va-foto { display: block; height: calc(100vh / var(--zoom) - 180px); min-height: 320px; }
+    @media (max-width: 1000px) { .va-foto { height: calc(60vh / var(--zoom)); } }
     .va:modal .va-foto { height: auto; flex: 1; }
-    iframe { display: block; width: 100%; height: calc(100vh - 200px); border: 0; }
+    iframe { display: block; width: 100%; height: calc(100vh / var(--zoom) - 200px); border: 0; }
     .va:modal iframe { flex: 1; height: auto; }
   `,
   template: `
