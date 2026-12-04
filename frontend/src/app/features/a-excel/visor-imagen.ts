@@ -1,5 +1,6 @@
 import { Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, model, output, signal, viewChild } from '@angular/core';
 import { LADO_MINIMO, SectorVista, Zona, dentroDeLaFoto, recuadroInicial, sectorCoincidente } from './sectores';
+import { zoomPagina } from '../../core/ui/zoom';
 
 const ZOOM_MAX = 4;
 const PASO = 1.25;
@@ -30,7 +31,7 @@ function dentro(centro: number, foto: number, marco: number): number {
 @Component({
   selector: 'app-visor-imagen',
   styles: `
-    :host { display: block; position: relative; height: 100%; background: #f1f5f9; }
+    :host { display: block; position: relative; height: 100%; background: var(--color-panel-alt); }
     .vi-marco { position: relative; height: 100%; overflow: hidden; touch-action: none; cursor: grab; outline: none; user-select: none; -webkit-user-select: none; }
     .vi-marco:focus-visible { box-shadow: inset 0 0 0 2px #1d4ed8; }
     .vi-marco.arrastrando { cursor: grabbing; }
@@ -58,7 +59,7 @@ function dentro(centro: number, foto: number, marco: number): number {
     .vi-asa.se { right: calc(-6 * var(--u)); bottom: calc(-6 * var(--u)); border-left: 0; border-top: 0; border-bottom-right-radius: calc(8 * var(--u)); cursor: nwse-resize; }
     .vi-etiqueta { position: absolute; left: calc(-2 * var(--u)); bottom: calc(100% + 8 * var(--u)); display: inline-flex; align-items: center; gap: calc(6 * var(--u)); padding: calc(4 * var(--u)) calc(10 * var(--u));
       border-radius: 999px; background: #2563eb; color: #fff; font: 600 calc(12 * var(--u)) / 1.2 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 calc(2 * var(--u)) calc(8 * var(--u)) rgba(15, 23, 42, .3); pointer-events: none; }
-    .vi-etiqueta .n { display: inline-grid; place-items: center; min-width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 999px; background: #fff; color: #2563eb; font-size: calc(11 * var(--u)); }
+    .vi-etiqueta .n { display: inline-grid; place-items: center; min-width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 999px; background: var(--color-panel); color: #2563eb; font-size: calc(11 * var(--u)); }
     .vi-leer { position: absolute; left: 50%; top: calc(100% + 10 * var(--u)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: calc(6 * var(--u)); padding: calc(7 * var(--u)) calc(14 * var(--u));
       border: 0; border-radius: 999px; background: #2563eb; color: #fff; font: 600 calc(13 * var(--u)) / 1 system-ui, sans-serif; white-space: nowrap; cursor: pointer; box-shadow: 0 calc(4 * var(--u)) calc(14 * var(--u)) rgba(15, 23, 42, .35); }
     .vi-leer:hover { background: #1d4ed8; }
@@ -235,7 +236,8 @@ export class VisorImagen {
     const t = this.tomado;
     if (!t || e.pointerId !== t.id) return;
     e.stopPropagation();
-    const [fx, fy] = this.aFoto(e.clientX - t.px, e.clientY - t.py);
+    const zp = zoomPagina();
+    const [fx, fy] = this.aFoto((e.clientX - t.px) / zp, (e.clientY - t.py) / zp);
     const z = t.z;
     if (t.modo === 'mover') {
       this.recuadro.set(dentroDeLaFoto({ ...z, x: z.x + fx, y: z.y + fy }));
@@ -324,7 +326,8 @@ export class VisorImagen {
     e.preventDefault();
     const r = this.marco().nativeElement.getBoundingClientRect();
     const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
-    this.zoomHacia(this.zoom() * factor, e.clientX - r.left, e.clientY - r.top);
+    const zp = zoomPagina();
+    this.zoomHacia(this.zoom() * factor, (e.clientX - r.left) / zp, (e.clientY - r.top) / zp);
   }
 
   protected empezar(e: PointerEvent): void {
@@ -345,8 +348,10 @@ export class VisorImagen {
   protected mover(e: PointerEvent): void {
     if (!this.inicio || e.pointerId !== this.inicio.id) return;
     if (Math.abs(e.clientX - this.inicio.px) + Math.abs(e.clientY - this.inicio.py) > 4) this.movido = true;
-    this.x.set(this.inicio.x + e.clientX - this.inicio.px);
-    this.y.set(this.inicio.y + e.clientY - this.inicio.py);
+    // El mouse se mide en la pantalla; x/y van en píxeles de la página (ver zoom.ts).
+    const zp = zoomPagina();
+    this.x.set(this.inicio.x + (e.clientX - this.inicio.px) / zp);
+    this.y.set(this.inicio.y + (e.clientY - this.inicio.py) / zp);
     this.limitar();
   }
 

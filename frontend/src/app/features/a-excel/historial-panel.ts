@@ -33,30 +33,30 @@ interface GrupoHistorial {
   styles: `
     :host { --h-borde: var(--color-borde); --h-tenue: var(--color-tenue); --h-suave: #475569; --h-acento: var(--color-acento); --h-acento-suave: #eff6ff; --h-ok: var(--color-ok); --h-aviso: #b45309; --h-aviso-suave: #fffbeb; }
     .fondo { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .28); animation: aparece .15s ease-out; }
-    .panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(440px, 100vw); background: #fff; border-left: 1px solid var(--h-borde); box-shadow: -12px 0 32px rgba(15, 23, 42, .14); animation: entra .18s ease-out; font-size: .92rem; color: var(--color-texto); }
+    .panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(440px, calc(100vw / var(--zoom))); background: var(--color-panel); border-left: 1px solid var(--h-borde); box-shadow: -12px 0 32px rgba(15, 23, 42, .14); animation: entra .18s ease-out; font-size: .92rem; color: var(--color-texto); }
     @keyframes aparece { from { opacity: 0; } }
     @keyframes entra { from { transform: translateX(24px); opacity: 0; } }
     .cab { display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 12px; border-bottom: 1px solid var(--h-borde); }
     .titulo { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
     .titulo h2 { margin: 0; font-size: 1.05rem; font-weight: 700; }
     .sub { margin: 2px 0 0; font-size: .78rem; color: var(--h-tenue); }
-    .x { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: #94a3b8; cursor: pointer; }
-    .x:hover { background: #f1f5f9; color: var(--color-texto); }
+    .x { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--color-tenue); cursor: pointer; }
+    .x:hover { background: var(--color-panel-alt); color: var(--color-texto); }
     .x svg { width: 14px; height: 14px; }
-    .buscar { width: 100%; height: 36px; padding: 0 10px; border: 1px solid #c3cfe4; border-radius: 8px; font: inherit; font-size: .9rem; }
+    .buscar { width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--color-borde-input); border-radius: 8px; font: inherit; font-size: .9rem; }
     .buscar:focus { outline: 2px solid var(--h-acento); outline-offset: -1px; border-color: var(--h-acento); }
     .pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .pill { padding: 4px 12px; border: 1px solid var(--h-borde); border-radius: 999px; background: #fff; color: var(--h-suave); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
-    .pill:hover { border-color: #c3cfe4; color: var(--color-texto); }
+    .pill { padding: 4px 12px; border: 1px solid var(--h-borde); border-radius: 999px; background: var(--color-panel); color: var(--h-suave); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+    .pill:hover { border-color: var(--color-borde-input); color: var(--color-texto); }
     .pill[aria-pressed='true'] { border-color: var(--h-acento); background: var(--h-acento-suave); color: var(--h-acento); }
     .lista { flex: 1; overflow-y: auto; }
     ul { margin: 0; padding: 0; list-style: none; }
-    .dia { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 16px 6px; background: #f8fafc; border-bottom: 1px solid #f1f5f9; font-size: .74rem; font-weight: 700; letter-spacing: .02em; color: var(--h-tenue); text-transform: uppercase; }
+    .dia { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 16px 6px; background: var(--color-panel-alt); border-bottom: 1px solid #f1f5f9; font-size: .74rem; font-weight: 700; letter-spacing: .02em; color: var(--h-tenue); text-transform: uppercase; }
     li { display: flex; align-items: stretch; border-bottom: 1px solid #f1f5f9; }
     li:hover { background: var(--color-panel-alt); }
     .item { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 4px 10px 16px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
     .borrar { flex: none; display: grid; place-items: center; width: 34px; border: 0; background: none; color: #cbd5e1; cursor: pointer; }
-    li:hover .borrar { color: #94a3b8; }
+    li:hover .borrar { color: var(--color-tenue); }
     .borrar:hover { color: var(--color-error, #dc2626) !important; background: #fef2f2; }
     .borrar svg { width: 15px; height: 15px; }
     .acciones-cab { display: flex; align-items: center; gap: 4px; }
@@ -69,15 +69,15 @@ interface GrupoHistorial {
     .badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--h-acento-suave); color: var(--h-acento); font-size: .72rem; font-weight: 600; white-space: nowrap; }
     .badge.xubio { background: var(--color-ok-suave); color: var(--h-ok); }
     .badge.duplicado { background: var(--h-aviso-suave); color: var(--h-aviso); }
-    .chevron { flex: none; width: 14px; height: 14px; color: #94a3b8; }
+    .chevron { flex: none; width: 14px; height: 14px; color: var(--color-tenue); }
     .item:hover .chevron { color: var(--h-suave); }
     /* Una foto con varios tiques: la tarjeta agrupada y, desplegados, sus tiques con sangría. */
     li.foto .razon { display: inline-flex; align-items: center; gap: 6px; }
     .ic-foto { color: var(--h-acento); }
-    .desplegar { flex: none; display: grid; place-items: center; width: 30px; border: 0; background: none; color: #94a3b8; cursor: pointer; }
-    .desplegar:hover { color: var(--color-texto); background: #f1f5f9; }
+    .desplegar { flex: none; display: grid; place-items: center; width: 30px; border: 0; background: none; color: var(--color-tenue); cursor: pointer; }
+    .desplegar:hover { color: var(--color-texto); background: var(--color-panel-alt); }
     .desplegar svg { width: 15px; height: 15px; transition: transform .15s; }
-    li.hijo { background: #f8fafc; }
+    li.hijo { background: var(--color-panel-alt); }
     li.hijo .item { padding-left: 34px; }
     .n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 6px; padding: 0 4px; border-radius: 999px; background: var(--h-acento-suave); color: var(--h-acento); font-size: .72rem; font-weight: 700; vertical-align: 1px; }
     .vacio { padding: 24px 16px; color: var(--h-tenue); font-size: .86rem; text-align: center; }

@@ -76,13 +76,11 @@ def _rutas_de_la_api(c) -> list[tuple[str, str]]:
     """Todas las rutas registradas, con los parámetros completados."""
     import re
 
-    from backend.app.api.routes import clientes, imputacion, jobs, web
-
     return [
-        (metodo, "/api" + re.sub(r"\{[^}]+\}", "1", r.path))
-        for modulo in (web, clientes, jobs, imputacion)
-        for r in modulo.router.routes
-        for metodo in r.methods - {"HEAD"}
+        (metodo.upper(), re.sub(r"\{[^}]+\}", "1", ruta))
+        for ruta, metodos in c.app.openapi()["paths"].items()
+        if ruta.startswith("/api/")
+        for metodo in metodos
     ]
 
 

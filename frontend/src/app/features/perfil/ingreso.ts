@@ -10,7 +10,7 @@ import { SesionService } from '../../core/services/sesion.service';
       <p class="pf-marca">Control de Facturas</p>
       <h1 id="t-ingreso" class="pf-titulo">Ingresá a tu cuenta</h1>
       @if (sesion.sinSesion(); as motivo) {
-        <p class="mf-aviso mf-aviso-error mx-auto mb-4 w-full max-w-sm text-left" role="status">{{ motivo }}</p>
+        <p style="color: var(--color-texto)" class="mf-aviso mf-aviso-error mx-auto mb-4 w-full max-w-sm text-left" role="status">{{ motivo }}</p>
       }
       <form style="color: var(--color-texto)" class="mf-panel mx-auto flex w-full max-w-sm flex-col gap-3 text-left" (submit)="$event.preventDefault(); entrar()">
         <label class="text-sm" for="ing-usuario">Usuario</label>

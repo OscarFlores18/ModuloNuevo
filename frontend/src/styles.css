@@ -28,8 +28,11 @@
   --color-panel: #ffffff;
   --color-panel-alt: #f3f6fc;
   --color-borde: #d5deee;
+  /* Textos chicos un poco más grandes que el text-xs de Tailwind (0.75rem): se leen mejor. */
+  --text-xs: 0.8rem;
+  --text-xs--line-height: 1.15rem;
   --color-texto: #1f2a37;
-  --color-tenue: #64748b;
+  --color-tenue: #556274;
   --color-acento: #2563eb;
   --color-acento-fuerte: #1d4ed8;
   --color-vivo: #06b6d4;
@@ -53,18 +56,33 @@
   --color-aviso-borde: #eedfbf;
   --color-info-suave: #f3f7fd;
   --color-info-borde: #d6e2f6;
+  /* Texto secundario más fuerte que el tenue, bordes de campos y fondo de lo elegido. */
+  --color-suave: #475569;
+  --color-borde-input: #c3cfe4;
+  --color-acento-fondo: #eff6ff;
 }
 
 :root {
   --ancho-max: 2200px;
-  --margen-lateral: clamp(20px, 4.5vw, 96px);
+  --margen-lateral: clamp(20px, calc(4.5vw / var(--zoom)), 96px);
+  --fondo-pagina: linear-gradient(160deg, #e6eefc 0%, #eef2fa 45%, #e8f6f9 100%);
   color-scheme: light;
+}
+
+/* Toda la app al 90 % (web y app de Windows). Los `vh`/`vw` se dividen por --zoom
+   para seguir ocupando la ventana entera; lo que se ubica midiendo con JS usa core/ui/zoom.ts. */
+:root {
+  --zoom: 0.9;
+}
+
+html {
+  zoom: var(--zoom);
 }
 
 html,
 body {
   margin: 0;
-  background: linear-gradient(160deg, #e6eefc 0%, #eef2fa 45%, #e8f6f9 100%) fixed;
+  background: var(--fondo-pagina) fixed;
   color: var(--color-texto);
   font-family: var(--font-sans);
   font-size: 15.5px;
@@ -114,7 +132,9 @@ code {
 }
 
 .mf-btn:disabled {
-  opacity: 0.55;
+  /* En gris: un botón apagado no tiene que parecer un color desteñido del activo. */
+  opacity: 0.6;
+  filter: grayscale(0.9);
   cursor: default;
   box-shadow: none;
 }
@@ -127,7 +147,7 @@ code {
 }
 
 .mf-btn-suave {
-  background: #ffffff;
+  background: var(--color-panel);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
   border-color: var(--color-borde);
   color: var(--color-texto);
@@ -245,7 +265,7 @@ code {
 
 .mf-select:focus,
 .mf-input:focus {
-  background: #ffffff;
+  background: var(--color-panel);
   border-color: var(--color-acento);
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
 }
@@ -312,7 +332,7 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background: #ffffff;
+  background: var(--color-panel);
   /* Lo absoluto de adentro (los .sr-only de las tablas) se ubica acá y no contra la ventana:
      si no, estiraba la página y quedaba un espacio vacío al final. */
   position: relative;
@@ -375,7 +395,7 @@ input[type='checkbox'] {
 /* --- Paneles -------------------------------------------------------------- */
 
 .mf-panel {
-  background: #fbfcfd;
+  background: var(--color-panel);
   border: 1px solid var(--color-borde);
   box-shadow: 0 2px 8px rgba(30, 58, 138, 0.06);
   border-radius: 14px;
@@ -392,7 +412,7 @@ input[type='checkbox'] {
 /* Tarjeta con filo de color arriba (como «Vencen» / «Vencidas sin pagar»). */
 .mf-panel-acento {
   border-top: 3px solid var(--color-marino);
-  background: #ffffff;
+  background: var(--color-panel);
 }
 
 .mf-panel-alerta {
@@ -415,7 +435,7 @@ input[type='checkbox'] {
 }
 
 .mf-panel-titulo .mf-sub {
-  font-size: 0.8rem;
+  font-size: 0.86rem;
 }
 
 .mf-panel h3 {
@@ -442,7 +462,7 @@ input[type='checkbox'] {
 
 .mf-sub {
   color: var(--color-tenue);
-  font-size: 0.85rem;
+  font-size: 0.92rem;
 }
 
 .mf-filtros {
@@ -585,7 +605,7 @@ input[type='checkbox'] {
   padding: 8px 10px;
   border: 1.5px dashed var(--c);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--c) 9%, #fff);
+  background: color-mix(in srgb, var(--c) 9%, var(--color-panel));
 }
 
 .nc-libro::before {
@@ -623,8 +643,8 @@ input[type='checkbox'] {
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #eff5ff;
-  color: #1e3a8a;
+  background: var(--color-acento-fondo);
+  color: var(--color-acento-texto);
   font-size: 0.78rem;
 }
 .nc-hechos ul { margin: 4px 0 0; padding: 0; list-style: none; }
@@ -636,7 +656,7 @@ input[type='checkbox'] {
   padding: 7px 10px;
   border-left: 3px solid #ea580c;
   border-radius: 6px;
-  background: color-mix(in srgb, #ea580c 10%, #fff);
+  background: color-mix(in srgb, #ea580c 10%, var(--color-panel));
   color: #9a3412;
   font-size: 0.75rem;
   font-weight: 600;
@@ -658,7 +678,7 @@ input[type='checkbox'] {
   --c: var(--color-acento);
   --c-texto: var(--color-acento-texto);
   border-style: dashed;
-  background: color-mix(in srgb, var(--c) 9%, #fff);
+  background: color-mix(in srgb, var(--c) 9%, var(--color-panel));
 }
 
 .nc-libro-encima::before {
@@ -939,7 +959,7 @@ input[type='checkbox'] {
 
 .mf-pie {
   color: var(--color-tenue);
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -1040,7 +1060,7 @@ input[type='checkbox'] {
   padding: 12px 18px;
   border: 1px solid rgba(37, 99, 235, 0.3);
   border-radius: 14px;
-  background: linear-gradient(90deg, #ffffff 0%, #eff5ff 100%);
+  background: linear-gradient(90deg, var(--color-panel) 0%, var(--color-acento-fondo) 100%);
   box-shadow: 0 -4px 16px rgba(30, 58, 138, 0.1);
 }
 
@@ -1107,14 +1127,14 @@ input[type='checkbox'] {
 }
 
 .cf-tab.activo {
-  background: #ffffff;
+  background: var(--color-panel);
   border-color: #ffffff;
   color: #14264a;
   box-shadow: inset 0 -4px 0 var(--color-vivo), 0 6px 16px rgba(6, 20, 50, 0.3);
 }
 
 .cf-tab.activo:hover {
-  background: #ffffff;
+  background: var(--color-panel);
 }
 
 .cf-tab:focus-visible,
@@ -1140,7 +1160,7 @@ input[type='checkbox'] {
   padding: 0 14px;
   border: 1px solid #c9d2de;
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--color-panel);
   color: #1b2a44;
   font: inherit;
   font-size: 0.95rem;
@@ -1157,7 +1177,7 @@ input[type='checkbox'] {
 }
 
 .cf-control-gris:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--color-panel);
 }
 
 .cf-control-gris:disabled {
@@ -1414,7 +1434,7 @@ input[type='checkbox'] {
 
 .ej-pestana-num-grave { border-color: var(--color-error-borde); background: var(--color-error-suave); color: var(--color-error-texto); }
 .ej-pestana-num-ok { border-color: var(--color-ok-borde); background: var(--color-ok-suave); color: var(--color-ok-texto); }
-.ej-pestana-num-tenue { border-color: var(--color-borde); background: #e2e8f0; color: #475569; }
+.ej-pestana-num-tenue { border-color: var(--color-borde); background: var(--color-borde); color: var(--color-suave); }
 
 /* Dentro del cliente: lo suyo por hacer, arriba y con un solo botón. */
 .ej-cliente-cuerpo {
@@ -1452,10 +1472,10 @@ input[type='checkbox'] {
   max-width: 100%;
   min-height: 38px;
   padding: 5px 14px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-borde);
   border-radius: 999px;
-  background: #fff;
-  color: #334155;
+  background: var(--color-panel);
+  color: var(--color-suave);
   font: inherit;
   font-size: 0.88rem;
   font-weight: 700;
@@ -1465,7 +1485,7 @@ input[type='checkbox'] {
 
 .tr-pill:hover {
   border-color: #2563eb;
-  background: #eff6ff;
+  background: var(--color-acento-fondo);
 }
 
 .tr-pill:focus-visible {
@@ -1494,8 +1514,8 @@ input[type='checkbox'] {
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #eef2f7;
-  color: #334155;
+  background: var(--color-panel-alt);
+  color: var(--color-suave);
   font-size: 0.78rem;
   font-weight: 800;
 }
@@ -1602,7 +1622,7 @@ input[type='checkbox'] {
   height: 44px;
   border-radius: 999px;
   border: 3px solid var(--etapa);
-  background: #ffffff;
+  background: var(--color-panel);
   color: var(--etapa);
   font-size: 1.1rem;
   font-weight: 800;
@@ -1685,7 +1705,7 @@ input[type='checkbox'] {
 .ej-cliente {
   border: 1px solid var(--color-borde);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--color-panel);
   box-shadow: 0 2px 8px rgba(30, 58, 138, 0.06);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -1928,13 +1948,13 @@ details[open] > summary .ej-chevron {
 
 @media (min-width: 1024px) {
   .nc-grilla {
-    grid-template-columns: minmax(0, 1fr) clamp(380px, 27vw, 520px);
+    grid-template-columns: minmax(0, 1fr) clamp(380px, calc(27vw / var(--zoom)), 520px);
     align-items: start;
   }
   /* Las listas usan el alto de la pantalla. */
   .nc-lista-alta {
     min-height: 14rem;
-    max-height: calc(100vh - 330px);
+    max-height: calc(100vh / var(--zoom) - 330px);
   }
 }
 
@@ -2031,7 +2051,7 @@ details[open] > summary .ej-chevron {
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--color-tenue);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s, color 0.15s, background-color 0.15s;
@@ -2116,8 +2136,8 @@ details[open] > summary .ej-chevron {
 
 .ej-hist-res-mal { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
 .ej-hist-res-error { background: var(--color-error-suave); color: var(--color-error-texto); }
-.ej-hist-res-gris { background: #eef2f7; color: #475569; }
-.ej-hist-res-curso { background: #e0ebff; color: #1d4ed8; }
+.ej-hist-res-gris { background: var(--color-panel-alt); color: var(--color-suave); }
+.ej-hist-res-curso { background: var(--color-acento-fondo); color: #1d4ed8; }
 
 /* Celular: el historial no empuja la página hacia abajo. */
 @media (max-width: 1023px) {
@@ -2131,12 +2151,12 @@ details[open] > summary .ej-chevron {
 .ej-hist-finalizada { color: var(--color-ok); }
 .ej-hist-en_curso { color: var(--color-acento); }
 .ej-hist-esperando { color: #b7791f; }
-.ej-hist-cancelada { color: #94a3b8; }
+.ej-hist-cancelada { color: var(--color-tenue); }
 .ej-hist-error { color: #c53030; }
 
 @media (min-width: 1024px) {
   .ej-layout-con-historial {
-    grid-template-columns: clamp(270px, 18vw, 360px) minmax(0, 1fr);
+    grid-template-columns: clamp(270px, calc(18vw / var(--zoom)), 360px) minmax(0, 1fr);
     align-items: start;
   }
   /* A la izquierda y fijo: se cambia de control sin bajar. */
@@ -2146,7 +2166,7 @@ details[open] > summary .ej-chevron {
     top: 124px;
     display: flex;
     flex-direction: column;
-    max-height: min(620px, calc(100vh - 160px));
+    max-height: min(620px, calc(100vh / var(--zoom) - 160px));
   }
   .ej-layout-con-historial .ej-hist-scroll {
     overflow-y: auto;
@@ -2181,7 +2201,7 @@ details[open] > summary .ej-chevron {
   margin: 8px 0 0;
   padding: 7px 10px;
   border-radius: 8px;
-  background: #e0ebff;
+  background: var(--color-acento-fondo);
   color: #1d4ed8;
   font-size: 0.85rem;
 }
@@ -2236,8 +2256,8 @@ details[open] > summary .ej-chevron {
   gap: 4px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #eef2f7;
-  color: #64748b;
+  background: var(--color-panel-alt);
+  color: var(--color-tenue);
   font-size: 0.75rem;
   font-weight: 700;
   white-space: nowrap;
@@ -2256,7 +2276,7 @@ details[open] > summary .ej-chevron {
 
 .ej-etapa-chip[data-estado='ok'] { background: var(--color-ok-suave); color: var(--color-ok); }
 .ej-etapa-chip[data-estado='error'] { background: var(--color-error-suave); color: var(--color-error-texto); }
-.ej-etapa-chip[data-estado='procesando'] { background: #e0ebff; color: #1d4ed8; }
+.ej-etapa-chip[data-estado='procesando'] { background: var(--color-acento-fondo); color: #1d4ed8; }
 .ej-etapa-chip[data-estado='aviso'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
 
 @media (max-width: 640px) {
@@ -2271,7 +2291,7 @@ details[open] > summary .ej-chevron {
 /* --- Clientes: lista + panel de edición ---------------------------------------- */
 
 .mf-dialogo .cl-form-cuerpo {
-  max-height: 70vh;
+  max-height: calc(70vh / var(--zoom));
 }
 
 /* En el panel angosto, los datos de ARCA van uno debajo del otro. */
@@ -2316,7 +2336,7 @@ details[open] > summary .ej-chevron {
 
 @media (min-width: 1024px) {
   .cl-grilla-con-panel {
-    grid-template-columns: minmax(0, 1fr) clamp(360px, 27vw, 500px);
+    grid-template-columns: minmax(0, 1fr) clamp(360px, calc(27vw / var(--zoom)), 500px);
     align-items: start;
   }
   /* El panel acompaña al bajar por la lista. */
@@ -2325,7 +2345,7 @@ details[open] > summary .ej-chevron {
     top: 124px;
     /* Alto pensado para la posición inicial (debajo del título): así «Guardar»
        se ve sin bajar; el formulario scrollea adentro. */
-    max-height: calc(100vh - 240px);
+    max-height: calc(100vh / var(--zoom) - 240px);
     overflow-y: auto;
   }
 }
@@ -2458,7 +2478,7 @@ details[open] > summary .ej-chevron {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: #eff6ff;
+  background: var(--color-acento-fondo);
   color: var(--color-acento-fuerte);
   font: 700 0.85rem var(--font-mono);
 }
@@ -2476,7 +2496,7 @@ details[open] > summary .ej-chevron {
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 .cl-json-texto::placeholder {
-  color: #94a3b8;
+  color: var(--color-tenue);
 }
 .cl-json-texto:focus {
   outline: none;
@@ -2858,7 +2878,7 @@ label.tr-texto {
   flex: 1;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
+  min-height: calc(100vh / var(--zoom));
   padding: 24px 16px;
   background: linear-gradient(160deg, #14264a 0%, #1e40af 55%, #0e7490 100%);
 }
@@ -2880,7 +2900,7 @@ label.tr-texto {
 
 .pf-titulo {
   margin: 6px 0 28px;
-  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-size: clamp(1.6rem, calc(3vw / var(--zoom)), 2.2rem);
   font-weight: 800;
   letter-spacing: -0.01em;
 }
@@ -3020,7 +3040,7 @@ label.tr-texto {
   border: 1px solid var(--color-borde);
   border-radius: 8px;
   overflow: hidden;
-  background: #fff;
+  background: var(--color-panel);
   container-type: inline-size;
 }
 
@@ -3113,8 +3133,8 @@ label.tr-texto {
   margin-left: 4px;
   border: 1px solid #94a3b8;
   border-radius: 999px;
-  background: #fff;
-  color: #475569;
+  background: var(--color-panel);
+  color: var(--color-suave);
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
@@ -3177,7 +3197,7 @@ label.tr-texto {
 .cf-recorrido-lista {
   margin: 6px 0 0;
   padding-left: 18px;
-  color: #475569;
+  color: var(--color-suave);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -3198,12 +3218,12 @@ label.tr-texto {
 .cf-recorrido-globo {
   position: fixed;
   z-index: 1002;
-  width: min(380px, calc(100vw - 24px));
-  max-height: calc(100vh - 16px);
+  width: min(380px, calc(100vw / var(--zoom) - 24px));
+  max-height: calc(100vh / var(--zoom) - 16px);
   overflow-y: auto;
   padding: 14px 16px 12px;
   border-radius: 12px;
-  background: #fff;
+  background: var(--color-panel);
   color: var(--color-texto);
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.3);
 }
@@ -3216,7 +3236,7 @@ label.tr-texto {
 
 .cf-recorrido-globo p {
   margin: 0;
-  color: #475569;
+  color: var(--color-suave);
   font-size: 13.5px;
   line-height: 1.45;
 }
@@ -3272,10 +3292,10 @@ label.tr-texto {
   max-width: 560px;
   margin: 8px 0;
   padding: 18px 20px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--color-borde);
   border-radius: 12px;
-  background: #f8fafc;
-  color: #475569;
+  background: var(--color-panel-alt);
+  color: var(--color-suave);
   font-size: 14px;
   white-space: normal;
 }
@@ -3304,9 +3324,9 @@ label.tr-texto {
   justify-content: center;
   gap: 8px;
   padding: 28px 16px;
-  border: 2px dashed #c3cfe4;
+  border: 2px dashed var(--color-borde-input);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--color-panel-alt);
   text-align: center;
   transition: border-color 0.15s, background-color 0.15s;
 }
@@ -3314,7 +3334,7 @@ label.tr-texto {
 .mf-zona.encima,
 .mf-zona[role='button']:hover {
   border-color: var(--color-acento);
-  background: #eff6ff;
+  background: var(--color-acento-fondo);
 }
 
 .mf-zona-icono {
@@ -3331,7 +3351,7 @@ label.tr-texto {
 }
 
 .mf-zona-sub {
-  color: #475569;
+  color: var(--color-suave);
 }
 
 .mf-zona-nota {
@@ -3347,8 +3367,8 @@ label.tr-texto {
   padding: 8px 10px 8px 12px;
   border: 1px solid #bfdbfe;
   border-radius: 10px;
-  background: #eff6ff;
-  color: #1e3a8a;
+  background: var(--color-acento-fondo);
+  color: var(--color-acento-texto);
   font-size: 13px;
 }
 
@@ -3359,10 +3379,10 @@ label.tr-texto {
 
 .nc-atajo kbd {
   padding: 1px 5px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--color-borde);
   border-bottom-width: 2px;
   border-radius: 4px;
-  background: #fff;
+  background: var(--color-panel);
   font-family: inherit;
   font-size: 10.5px;
 }
@@ -3375,8 +3395,8 @@ label.tr-texto {
    se desplaza solo esa zona, nunca la página entera. */
 
 app-root {
-  height: 100vh;
-  height: 100dvh;
+  height: calc(100vh / var(--zoom));
+  height: calc(100dvh / var(--zoom));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3515,16 +3535,16 @@ app-encabezado .mf-sub {
 @media (min-width: 1024px) {
   .nc-lista-alta {
     min-height: 8rem;
-    max-height: calc(100dvh - 310px);
+    max-height: calc(100dvh / var(--zoom) - 310px);
   }
   /* Lo que acompañaba al bajar ahora se pega arriba de la zona que se desplaza. */
   .ej-layout-con-historial .ej-historial {
     top: 0;
-    max-height: calc(100dvh - 110px);
+    max-height: calc(100dvh / var(--zoom) - 110px);
   }
   .cl-lado {
     top: 0;
-    max-height: calc(100dvh - 205px);
+    max-height: calc(100dvh / var(--zoom) - 205px);
   }
 }
 

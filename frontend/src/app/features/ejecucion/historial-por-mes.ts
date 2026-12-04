@@ -60,9 +60,9 @@ export function normalizarBusqueda(s: string): string {
     .hm-op:hover, .hm-control:hover { background: var(--color-panel-alt); }
     .hm-op.activo, .hm-control.activo { background: rgba(37, 99, 235, 0.1); }
     .hm-op-nombre small { margin-left: 4px; color: var(--color-tenue); font-size: 0.72rem; }
-    .hm-estado { padding: 1px 8px; border-radius: 999px; background: #eef2f7; color: #475569; font-size: 0.74rem; font-weight: 700; }
+    .hm-estado { padding: 1px 8px; border-radius: 999px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.74rem; font-weight: 700; }
     .hm-estado[data-estado='pendiente'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-    .hm-estado[data-estado='subido'], .hm-estado[data-estado='curso'] { background: #e0ebff; color: #1d4ed8; }
+    .hm-estado[data-estado='subido'], .hm-estado[data-estado='curso'] { background: var(--color-acento-fondo); color: #1d4ed8; }
     .hm-estado[data-estado='al_dia'] { background: var(--color-ok-suave); color: var(--color-ok-texto); }
     .hm-mas { padding: 0 4px; color: var(--color-tenue); font-size: 0.76rem; }
     .hm-mas summary { padding: 4px 0; cursor: pointer; }
