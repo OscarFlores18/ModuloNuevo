@@ -24,7 +24,7 @@ export const appConfig: ApplicationConfig = {
       const sesion = inject(SesionService);
       const ejecucion = inject(EjecucionStore);
       await sesion.iniciar();
-      void ejecucion.revisarActiva();
+      if (!sesion.necesitaIngresar()) void ejecucion.revisarActiva();
     }),
     { provide: LOCALE_ID, useValue: 'es-AR' },
   ],

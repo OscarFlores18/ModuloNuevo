@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, EstadoGemini, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion } from '../models';
+import { AccionPausa, Ajustes, EstadoGemini, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion, UsuarioDeLaWeb } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
 import type { VistaDeArchivo } from '../ui/vista-archivo';
 
@@ -59,6 +59,19 @@ export class ApiService {
     return firstValueFrom(
       this.http.post<{ nombre: string; contenido: string }>(`${this.url}/a-excel/generar`, { lectura, ...extra }).pipe(errorLegible('No se pudo armar el Excel.')),
     );
+  }
+  // --- Usuarios de la versión web (solo el administrador) ---
+  usuarios(): Promise<UsuarioDeLaWeb[]> {
+    return firstValueFrom(this.http.get<UsuarioDeLaWeb[]>(`${this.url}/usuarios`).pipe(errorLegible('No se pudieron ver los usuarios.')));
+  }
+  guardarUsuario({ usuario, ...datos }: UsuarioDeLaWeb, clave: string): Promise<UsuarioDeLaWeb[]> {
+    return firstValueFrom(
+      this.http.put<UsuarioDeLaWeb[]>(`${this.url}/usuarios/${encodeURIComponent(usuario)}`, { ...datos, clave }).pipe(errorLegible('No se pudo guardar el usuario.')),
+    );
+  }
+  /** El Excel recién armado como tabla, sin descargarlo. */
+  vistaExcelArmado(nombre: string, contenido: string): Promise<VistaDeArchivo> {
+    return firstValueFrom(this.http.post<VistaDeArchivo>(`${this.url}/a-excel/vista`, { nombre, contenido }).pipe(errorLegible('No se pudo mostrar el Excel.')));
   }
   /** Varios comprobantes (los tiques de una foto) en un solo .xls de Xubio: una factura por cada uno. */
   generarVariosAExcel(comprobantes: { lectura: LecturaExcel; extras: unknown }[], operacion: string, empresa: string): Promise<{ nombre: string; contenido: string }> {

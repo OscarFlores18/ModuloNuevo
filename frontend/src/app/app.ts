@@ -2,7 +2,6 @@ import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter } from 'rxjs';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { Usuario } from './core/models';
 import { ApiService } from './core/services/api.service';
 import { ClientesStore } from './core/services/clientes.store';
 import { EjecucionStore } from './core/services/ejecucion.store';
@@ -14,11 +13,12 @@ import { RecorridoService } from './core/ui/recorrido.service';
 import { Toasts } from './core/ui/toast';
 import { UltimaDescarga, UltimaDescargaService } from './core/ui/ultima-descarga';
 import { ElegirPerfil } from './features/perfil/elegir-perfil';
+import { Ingreso } from './features/perfil/ingreso';
 import { AvisoActualizacion } from './core/ui/aviso-actualizacion';
 
 @Component({
   host: { '(window:scroll)': 'medirScroll()', '(window:resize)': 'medirScroll()' },
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, UltimaDescarga, AvisoActualizacion],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toasts, Recorrido, ElegirPerfil, Ingreso, UltimaDescarga, AvisoActualizacion],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -46,6 +46,8 @@ export class App {
   protected readonly hayScroll = signal(false);
 
   constructor() {
+    // Sin sesión no se pide nada: al ingresar se vuelve a cargar la página.
+    if (this.sesion.necesitaIngresar()) return;
     // Para el contador de clientes en la pestaña.
     void this.actualizar();
     this.api.ajustes().then(
@@ -107,10 +109,5 @@ export class App {
   /** Recién elegido: a la pantalla de inicio de esa perspectiva (el empleado no ve Nuevo control). */
   protected alElegirPerfil(): void {
     void this.router.navigateByUrl('/');
-  }
-
-  protected rolesDe(u: Usuario): string {
-    const roles = u.roles.map((r) => (r === 'supervisor' ? 'Supervisor' : 'Usuario')).join(' · ') || 'Sin rol';
-    return u.nivel_nombre ? `${u.nivel_nombre} · ${roles}` : roles;
   }
 }

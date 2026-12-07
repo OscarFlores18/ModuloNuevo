@@ -1,6 +1,15 @@
 /** Lo que devuelve la API (backend/app/api/rutas.py). */
 
-export type Rol = 'empleado' | 'supervisor';
+/** Qué puede hacer: ver y descargar, todo lo demás, y manejar los usuarios. Lo decide el servidor. */
+export type Rol = 'mira' | 'opera' | 'administra';
+
+/** Un usuario de la versión web, como lo ve el administrador. */
+export interface UsuarioDeLaWeb {
+  usuario: string;
+  nombre: string;
+  perfil: 'administrador' | 'operador' | 'supervisor';
+  activo: boolean;
+}
 
 export interface Usuario {
   id: string;

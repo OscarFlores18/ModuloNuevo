@@ -13,6 +13,7 @@ import csv
 import io
 from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
 
 MAX_FILAS = 50_000
 MAX_COLUMNAS = 60
@@ -192,10 +193,15 @@ def _csv(contenido: bytes) -> list[dict]:
 
 
 def vista(ruta: Path) -> dict:
-    sufijo = ruta.suffix.lower()
+    return vista_de_datos(ruta.name, ruta.read_bytes)
+
+
+def vista_de_datos(nombre: str, leer: Callable[[], bytes]) -> dict:
+    """Lo mismo con un archivo que no está en disco (el Excel que arma el Conversor)."""
+    sufijo = Path(nombre).suffix.lower()
     if sufijo not in EXTENSIONES:
-        raise SinVista(f"«{ruta.name}» no se puede ver acá: descargalo para abrirlo.")
-    contenido = ruta.read_bytes()
+        raise SinVista(f"«{nombre}» no se puede ver acá: descargalo para abrirlo.")
+    contenido = leer()
     try:
         if sufijo in (".csv", ".txt", ".zip"):
             hojas = _csv(contenido)
@@ -212,5 +218,5 @@ def vista(ruta: Path) -> dict:
     except SinVista:
         raise
     except Exception as exc:
-        raise SinVista(f"No se pudo leer «{ruta.name}» para mostrarlo: descargalo para abrirlo.") from exc
-    return {"nombre": ruta.name, "hojas": hojas}
+        raise SinVista(f"No se pudo leer «{nombre}» para mostrarlo: descargalo para abrirlo.") from exc
+    return {"nombre": nombre, "hojas": hojas}

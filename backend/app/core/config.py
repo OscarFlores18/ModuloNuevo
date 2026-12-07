@@ -98,6 +98,15 @@ PLAYWRIGHT_CHANNEL = (os.getenv("MODULONUEVO_CHROME_CHANNEL", "chrome") or "").s
 # Vacío = sin autenticación (modo local).
 BASIC_AUTH = os.getenv("MODULONUEVO_BASIC_AUTH", "").strip()
 
+# --- Versión web (ver docs/PUBLICAR.md) ----------------------------------------
+
+# Inicio de sesión obligatorio. Apagado en la PC; el Dockerfile lo prende.
+LOGIN = os.getenv("MODULONUEVO_LOGIN", "").strip().lower() in ("1", "true", "si", "sí", "yes")
+# PostgreSQL donde quedan los controles, los usuarios y los datos. Vacío: en archivos.
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+# Página que puede mostrar el módulo en un iframe (por ejemplo, https://contadorweb.ar).
+PAGINA_CONTENEDORA = os.getenv("MODULONUEVO_PAGINA_CONTENEDORA", "").strip()
+
 # Ventanas de Windows («Guardar como», elegir carpeta) que abre el backend en su
 # propia PC. Solo tienen sentido si el backend corre en la PC de quien usa la
 # página: en un servidor (Docker/Render, o con BASIC_AUTH) quedan apagadas y el
@@ -106,7 +115,7 @@ _DIALOGOS_ENV = os.getenv("MODULONUEVO_DIALOGOS", "").strip().lower()
 DIALOGOS_LOCALES = (
     _DIALOGOS_ENV in ("1", "true", "si", "sí", "yes")
     if _DIALOGOS_ENV
-    else os.name == "nt" and not BASIC_AUTH
+    else os.name == "nt" and not BASIC_AUTH and not LOGIN
 )
 
 def _bandera(nombre: str, default: bool) -> bool:
@@ -121,7 +130,7 @@ def _bandera(nombre: str, default: bool) -> bool:
 # esta misma PC. Corta que una página de internet le hable al backend local
 # (DNS rebinding o un formulario que hace POST a 127.0.0.1). En un servidor
 # (Docker/Render, o con BASIC_AUTH) queda apagado: el dominio es otro.
-SOLO_LOCAL = _bandera("MODULONUEVO_SOLO_LOCAL", os.name == "nt" and not BASIC_AUTH)
+SOLO_LOCAL = _bandera("MODULONUEVO_SOLO_LOCAL", os.name == "nt" and not BASIC_AUTH and not LOGIN)
 # Nombres de host extra aceptados en modo local (separados por coma).
 HOSTS_EXTRA = tuple(
     h.strip().lower() for h in os.getenv("MODULONUEVO_HOSTS", "").split(",") if h.strip()

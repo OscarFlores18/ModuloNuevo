@@ -3,6 +3,8 @@
 # cambió cómo se asignan números a columnas de texto y rompía el cruce; antes de
 # subir una, correr `python -m pytest backend/tests`.
 fastapi==0.165.0
+# La instala fastapi. Con la 1.46.0, fastapi 0.165.0 contesta 500 a todos los pedidos.
+opentelemetry-api==1.45.2
 uvicorn==0.54.0
 pydantic==2.14.3
 

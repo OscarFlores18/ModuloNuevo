@@ -189,7 +189,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'ax-generar',
       titulo: 'Descargá el Excel',
-      texto: 'Arma el .xlsx con el encabezado, los importes y el detalle. Si quedan cosas para revisar te avisa, pero lo podés descargar igual.',
+      texto: 'Arma el .xlsx con el encabezado, los importes y el detalle. Si quedan cosas para revisar te avisa, pero lo podés descargar igual. Con «Vista previa» lo mirás antes, sin guardarlo.',
     },
   ],
   clientes: [

@@ -24,6 +24,8 @@ import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
 import { FotoDelHistorial, HistorialPanel } from './historial-panel';
 import { ClaveGemini } from './clave-gemini';
+import { VistaExcel } from './vista-excel';
+import type { VistaDeArchivo } from '../../core/ui/vista-archivo';
 
 /** Lo elegido en pantalla para cada archivo que no sale de la lectura. */
 interface Extras {
@@ -68,7 +70,7 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
  */
 @Component({
   selector: 'app-a-excel',
-  imports: [Encabezado, Alerta, VistaArchivo, HistorialPanel, ClaveGemini, RouterLink],
+  imports: [Encabezado, Alerta, VistaArchivo, VistaExcel, HistorialPanel, ClaveGemini, RouterLink],
   styles: `
     :host {
       /* Los colores de la app (styles.css): mismo texto, bordes y azul que las demás pantallas. */
@@ -406,6 +408,9 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   [title]="estudio() ? 'Una sola carga en ' + estudio()!.empresa + ': ' + varios + ' facturas separadas, una por tique' : 'Elegí primero la empresa'">
                   @if (subiendo()) { <span class="cf-spinner" aria-hidden="true"></span> Subiendo a Xubio… } @else { Subir los {{ varios }} a Xubio }
                 </button>
+                <button type="button" class="mf-btn mf-btn-suave inline-flex items-center gap-1.5" (click)="verExcel()" [disabled]="generando() || subiendo() || verificando()" title="Mirar el Excel tal como se descarga, sin guardarlo">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg> Vista previa
+                </button>
                 <button type="button" class="mf-btn" (click)="descargarTodos()" [disabled]="generando() || subiendo() || verificando()" [attr.aria-busy]="generando()" data-tour="ax-generar"
                   title="Un solo Excel de Xubio con una factura por tique">
                   @if (generando()) { <span class="cf-spinner" aria-hidden="true"></span> Armando… } @else { Descargar los {{ varios }} }
@@ -417,6 +422,9 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
                   @if (subiendo()) { <span class="cf-spinner" aria-hidden="true"></span> Subiendo a Xubio… } @else { Subir a Xubio }
                 </button>
               }
+              <button type="button" class="mf-btn mf-btn-suave inline-flex items-center gap-1.5" (click)="verExcel()" [disabled]="generando() || subiendo() || verificando()" title="Mirar el Excel tal como se descarga, sin guardarlo">
+                  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg> Vista previa
+                </button>
               <button type="button" class="mf-btn" (click)="generar()" [disabled]="generando() || verificando()" [attr.aria-busy]="generando()" data-tour="ax-generar">
                 @if (generando()) { <span class="cf-spinner" aria-hidden="true"></span> Armando… } @else { Descargar Excel }
               </button>
@@ -781,6 +789,8 @@ const OBLIGATORIOS = new Set(['emisor', 'emisor_cuit', 'tipo', 'numero', 'fecha'
         }
       }
     }
+
+    <app-vista-excel [abierta]="!!vistaExcel()" [nombre]="vistaExcel()?.nombre ?? ''" [vista]="vistaExcel()?.datos ?? null" (cerrado)="vistaExcel.set(null)" />
 
     @if (historialAbierto()) {
       <app-historial-panel (cerrar)="historialAbierto.set(false)" (reabrir)="reabrir($event)" (reabrirFoto)="reabrirFoto($event)" />
@@ -2258,6 +2268,35 @@ export class PasarAExcel implements OnDestroy {
   }
 
   // --- Generar ------------------------------------------------------------------------
+
+  /** La vista previa abierta (sin `datos` mientras se arma). */
+  protected readonly vistaExcel = signal<{ nombre: string; datos: VistaDeArchivo | null } | null>(null);
+
+  /** El mismo Excel que se descarga, en pantalla: no se guarda ni queda en el historial. */
+  protected async verExcel(): Promise<void> {
+    const l = this.actual();
+    if (!l || this.generando()) return;
+    this.generando.set(true);
+    try {
+      let excel: { nombre: string; contenido: string };
+      if (this.tiquesDeLaFoto().length > 1) {
+        const lote = await this.prepararLote();
+        if (!lote) return;
+        excel = await this.armarLote(lote);
+      } else {
+        excel = await this.armarExcel(l);
+      }
+      this.vistaExcel.set({ nombre: excel.nombre, datos: null });
+      const datos = await this.api.vistaExcelArmado(excel.nombre, excel.contenido);
+      // Si la cerró mientras se abría, no vuelve a aparecer.
+      if (this.vistaExcel()) this.vistaExcel.set({ nombre: excel.nombre, datos });
+    } catch (err) {
+      this.vistaExcel.set(null);
+      this.toast.error('No se pudo armar la vista previa', mensajeDeError(err, ''));
+    } finally {
+      this.generando.set(false);
+    }
+  }
 
   protected async generar(): Promise<void> {
     const l = this.actual();

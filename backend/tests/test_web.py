@@ -196,7 +196,7 @@ def test_yo_usa_encabezados(entorno):
     datos = respuesta.json()
     assert datos["id"] == "7"
     assert datos["nombre"] == "Ana"
-    assert datos["roles"] == ["empleado"]
+    assert datos["roles"] == ["mira"]
 
 
 def test_arca_y_xubio_corren_en_paralelo(cliente_demo, sin_pausa, tmp_path, monkeypatch):

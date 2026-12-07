@@ -144,6 +144,9 @@ Remove-Item $archivoCompilacion -Force -ErrorAction SilentlyContinue
 
 $exe = Join-Path $raiz 'dist\ControlFCT\ControlFCT.exe'
 if (-not (Test-Path $exe)) { throw "No se generó $exe" }
+# Sin ella «Descargar Excel» del Conversor falla solo en la app armada.
+$plantilla = Join-Path $raiz "dist\ControlFCT\_internal\backend\app\extraccion\conversor\plantillas\ej-importacion-compras.xls"
+if (-not (Test-Path $plantilla)) { throw "Falta la plantilla de Xubio en la app: $plantilla" }
 
 # PyInstaller repite en la raíz las DLL de Tesseract, que ya están en su carpeta
 # (~21 MB). zlib1.dll queda: también la usa Tcl (los diálogos de archivos).

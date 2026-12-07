@@ -4,23 +4,26 @@ import { escribirTexto, leerTexto } from '../almacen';
 import { SesionService } from './sesion.service';
 
 /**
- * Con qué perspectiva se mira la app, sin usuario ni contraseña:
+ * Con qué perspectiva se mira la app, según los roles que da el servidor:
  *
- * - `empleado`: no ve nada de Nuevo control (ni la pestaña ni los botones que
+ * - `empleado` (perfil Supervisor en la web): no ve nada de Nuevo control (ni la pestaña ni los botones que
  *   llevan ahí). El resto lo ve con las acciones bloqueadas; sí puede descargar todo.
  * - `total`: puede usar todo.
  *
- * La perspectiva solo puede **bajar** permisos: quien entra desde ContadorWeb
- * como empleado queda siempre en `empleado` y no ve la pantalla de elección.
- * Un supervisor (o el modo local) elige; la elección vive en sessionStorage,
+ * Esto solo acomoda la pantalla: lo que de verdad se puede lo controla el servidor
+ * (`permitido` en backend/app/core/ingreso.py). La perspectiva solo puede **bajar**
+ * permisos: quien solo mira queda siempre en `empleado` y no ve la pantalla de
+ * elección. Quien opera (o el modo local) elige; la elección vive en sessionStorage,
  * así que dura lo que dura la pestaña.
  */
 export type Perspectiva = 'empleado' | 'total';
 
 export const NOMBRE_PERSPECTIVA: Record<Perspectiva, string> = {
-  empleado: 'Empleado',
+  empleado: 'Solo ver',
   total: 'Acceso Total',
 };
+
+export const BLOQUEADO_SOLO_VER = 'Tu perfil solo permite ver y descargar';
 
 const CLAVE = 'control-fct.perspectiva';
 
@@ -43,8 +46,8 @@ export class PerspectivaService {
   /** Lo que se eligió en esta pestaña (null = todavía no se eligió). */
   private readonly elegida = signal<Perspectiva | null>(guardada());
 
-  /** Los roles reales permiten «Acceso Total» (supervisor de ContadorWeb o modo local). */
-  readonly puedeAccesoTotal = computed(() => this.sesion.esSupervisor());
+  /** Los roles reales permiten «Acceso Total» (operador, administrador o modo local). */
+  readonly puedeAccesoTotal = computed(() => this.sesion.puedeOperar());
 
   /** Se muestran la elección de vista y «Cambiar perfil». */
   readonly vistasActivas = VISTAS_ACTIVAS;
@@ -62,10 +65,10 @@ export class PerspectivaService {
   readonly canEdit = computed(() => this.perspectiva() === 'total');
 
   /** Para el `title` de un botón bloqueado: explica por qué no responde. */
-  readonly motivoBloqueo = computed(() => (this.canEdit() ? null : 'Bloqueado en la vista Empleado'));
+  readonly motivoBloqueo = computed(() => (this.canEdit() ? null : BLOQUEADO_SOLO_VER));
 
-  /** Editar clientes sigue pidiendo el rol de supervisor, y además la vista de Acceso Total. */
-  readonly editaClientes = computed(() => this.sesion.esSupervisor() && this.canEdit());
+  /** Editar clientes pide el rol, y además la vista de Acceso Total. */
+  readonly editaClientes = computed(() => this.sesion.puedeOperar() && this.canEdit());
 
   readonly nombre = computed(() => {
     const p = this.perspectiva();
@@ -85,7 +88,10 @@ export class PerspectivaService {
   }
 }
 
-/** Nuevo control no existe para el empleado: va a Ejecuciones. */
+/** La pantalla Usuarios es solo del administrador. */
+export const soloAdministrador: CanActivateFn = () => inject(SesionService).administra() || inject(Router).parseUrl('/');
+
+/** Nuevo control no existe para quien solo mira: va a Ejecuciones. */
 export const soloAccesoTotal: CanActivateFn = () => inject(PerspectivaService).canEdit() || inject(Router).parseUrl('/ejecuciones');
 
 /** La pantalla de inicio según la perspectiva. */

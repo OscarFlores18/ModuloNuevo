@@ -1,4 +1,7 @@
-@if (!sesion.sinSesion() && perspectiva.necesitaElegir()) {
+@if (sesion.necesitaIngresar()) {
+<!-- Versión web sin sesión -->
+<app-ingreso />
+} @else if (!sesion.sinSesion() && perspectiva.necesitaElegir()) {
 <!-- Sin perspectiva elegida: «¿Cómo deseas ingresar?» -->
 <app-elegir-perfil (elegido)="alElegirPerfil()" />
 } @else {
@@ -52,7 +55,11 @@
       <!-- Controles de la derecha -->
       <div class="flex flex-wrap items-center gap-2">
         @if (sesion.conectado() && sesion.usuario(); as u) {
-          <span class="cf-control inline-flex items-center" [title]="rolesDe(u)">{{ u.nombre }}</span>
+          @if (sesion.administra()) {
+            <a routerLink="/usuarios" routerLinkActive="activo" class="cf-control cf-control-gris inline-flex items-center">Usuarios</a>
+          }
+          <span class="cf-control inline-flex items-center" [title]="u.nivel_nombre ?? ''">{{ u.nombre }}{{ u.nivel_nombre && u.nivel_nombre !== u.nombre ? ' · ' + u.nivel_nombre : '' }}</span>
+          <button type="button" class="cf-control cf-control-gris" (click)="sesion.salir()">Salir</button>
         }
         @if (perspectiva.vistasActivas) {
           <span class="cf-vista" [class.cf-vista-total]="perspectiva.canEdit()"

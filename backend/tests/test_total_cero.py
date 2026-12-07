@@ -6,6 +6,7 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
+import pytest
 
 from backend.app.auditor import procesar_cruce
 
@@ -79,7 +80,7 @@ def test_total_cero_no_es_hallazgo_y_queda_ok(tmp_path: Path):
 
 def test_descargas_de_la_app_no_pisan_archivos(tmp_path: Path):
     """App de escritorio: varias descargas seguidas a la misma carpeta no se pisan."""
-    import desktop
+    desktop = pytest.importorskip("desktop")  # no está en la rama de la web
 
     (tmp_path / "a.xlsx").write_text("x")
     (tmp_path / "a (2).xlsx").write_text("x")

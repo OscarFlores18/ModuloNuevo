@@ -935,7 +935,7 @@ export function contarBloques(errores: readonly Advertencia[], sinLibro?: Faltan
 
 // --- Acciones ------------------------------------------------------------------------
 
-const BLOQUEADO = 'Bloqueado en la vista Empleado';
+const BLOQUEADO = 'Tu perfil solo permite ver y descargar';
 
 /** Lo que la ventana necesita para armar el mail de «Consultar al cliente». */
 export interface ContextoVentana {

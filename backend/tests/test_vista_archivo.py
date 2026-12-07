@@ -94,3 +94,37 @@ def test_formula_que_no_entiende_queda_vacia():
     assert libro.valor("H", 1, 2) is None
     assert libro.valor("H", 1, 3) == "#DIV/0!"
     assert libro.valor("H", 1, 4) == "#REF!"  # circular
+
+
+def test_vista_previa_del_excel_del_conversor(cliente_demo):
+    """La plantilla de Xubio rellena (.xls) se ve como tabla, sin descargarla."""
+    lectura = {
+        "archivo": "tique.jpg", "tipo": "comprobante",
+        "encabezado": {"emisor": "LUEY GAS S.A.", "tipo": "81 - Tique Factura A", "numero": "00005-00441734", "fecha": "25/11/2026"},
+        "items": [{"descripcion": "DIESEL", "cantidad": 1, "precio": 100, "importe": 100, "alicuota": 21.0, "producto": "COMBUSTIBLE"}],
+    }
+    excel = cliente_demo.post("/api/a-excel/generar", json={"lectura": lectura, "operacion": "Compras", "empresa": "Acme"}).json()
+    assert excel["nombre"].endswith(".xls")
+    r = cliente_demo.post("/api/a-excel/vista", json=excel)
+    assert r.status_code == 200, r.text
+    filas = r.json()["hojas"][0]["filas"]
+    assert len(filas) >= 2 and any("LUEY GAS" in c for c in filas[1])
+
+    assert cliente_demo.post("/api/a-excel/vista", json={"nombre": "x.exe", "contenido": "AAAA"}).status_code == 415
+    assert cliente_demo.post("/api/a-excel/vista", json={"nombre": "x.xls", "contenido": "no es base64"}).status_code == 422
+
+
+def test_el_armado_lleva_los_archivos_que_no_son_codigo():
+    """PyInstaller solo empaqueta .py: todo otro archivo de backend/app va con --add-data."""
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parents[2]
+    if not (raiz / "build_app.ps1").exists():
+        pytest.skip("la rama de la web no arma la app de escritorio")
+    script = (raiz / "build_app.ps1").read_text(encoding="utf-8-sig")
+    carpetas = {
+        str(a.parent.relative_to(raiz)).replace("/", "\\")
+        for a in (raiz / "backend" / "app").rglob("*")
+        if a.is_file() and a.suffix not in (".py", ".pyc")
+    }
+    assert carpetas and all(c in script for c in carpetas), carpetas

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -35,7 +35,7 @@ from ...auditor.csv_arca import (
     libro_sin_arca,
 )
 from ...bots.navegador import chrome_disponible
-from ...core import acceso_clientes, config, dialogos, pegado
+from ...core import acceso_clientes, config, dialogos, ingreso, pegado
 from ...core.controles import resumen_controles
 from ...core.storage import ClientesRepository, CredencialesXubioRepository
 from ...core.usuarios import Usuario, usuario_actual, usuario_por_defecto
@@ -164,7 +164,7 @@ def estado_acceso_clientes(
     x_clientes_token: str | None = Header(default=None),
 ) -> dict:
     return {
-        "configurada": acceso_clientes.configurada(),
+        "configurada": config.LOGIN or acceso_clientes.configurada(),
         "desbloqueado": acceso_clientes.autorizado(x_clientes_token),
     }
 
@@ -518,6 +518,26 @@ def generar_varios_a_excel(body: GenerarVariosRequest, clientes: ClientesReposit
         "nombre": a_excel.nombre_excel_varios([c.lectura for c in body.comprobantes], body.operacion, body.empresa),
         "contenido": base64.b64encode(contenido).decode("ascii"),
     }
+
+
+class VistaExcelRequest(BaseModel):
+    nombre: str = Field(min_length=1, max_length=260)
+    contenido: str = Field(min_length=1, max_length=40_000_000)  # base64 de lo que devolvió /a-excel/generar
+
+
+@router.post("/a-excel/vista")
+def ver_excel_armado(body: VistaExcelRequest) -> dict:
+    """El Excel recién armado como tabla, para mirarlo antes de descargarlo."""
+    from ...core import vista_archivo
+
+    try:
+        datos = base64.b64decode(body.contenido, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": "No se pudo leer el Excel."}) from exc
+    try:
+        return vista_archivo.vista_de_datos(body.nombre, lambda: datos)
+    except vista_archivo.SinVista as exc:
+        raise HTTPException(status_code=415, detail={"mensaje": str(exc)}) from exc
 
 
 class RevisarXubioRequest(LecturaRequest):
@@ -922,10 +942,11 @@ def iniciar_ejecucion(
     clientes: ClientesRepository = Depends(get_clientes),
     creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
 ) -> dict:
+    datos = pedido.model_dump()
+    if config.LOGIN:
+        datos["carpeta"] = ""  # en el servidor no se elige dónde escribir
     try:
-        ej = ejecuciones_srv.iniciar(
-            usuario.nombre, pedido.model_dump(), clientes, creds
-        )
+        ej = ejecuciones_srv.iniciar(usuario.nombre, datos, clientes, creds)
     except ejecuciones_srv.ErrorEjecucion as exc:
         raise _http_error(exc) from exc
     return ej.detalle()
@@ -1289,7 +1310,55 @@ def exportar_archivos_ejecucion(ejecucion_id: str, indice: int, ventana: bool = 
 
 
 class EntrarRequest(BaseModel):
-    pase: str = ""
+    pase: str = Field(default="", max_length=8000)
+
+
+class IngresarRequest(BaseModel):
+    usuario: str = Field(max_length=200)
+    clave: str = Field(max_length=200)
+
+
+class UsuarioEntrada(BaseModel):
+    nombre: str = Field(default="", max_length=120)
+    perfil: str
+    # Vacía: queda la que tenía.
+    clave: str = Field(default="", max_length=200)
+    activo: bool = True
+
+
+@router.get("/sesion/modo")
+def sesion_modo() -> dict:
+    """Qué pantalla mostrar: con login (la web) o directo a la app (en la PC)."""
+    return {"login": config.LOGIN, "contadorweb": config.LOGIN and bool(ingreso.secreto_contadorweb())}
+
+
+@router.post("/sesion/ingresar")
+def sesion_ingresar(body: IngresarRequest) -> dict:
+    _con_login()
+    return ingreso.entrar(body.usuario, body.clave)
+
+
+@router.post("/sesion/salir", status_code=status.HTTP_204_NO_CONTENT)
+def sesion_salir(request: Request) -> None:
+    _con_login()
+    ingreso.salir(request.headers.get("authorization", "").partition(" ")[2].strip())
+
+
+def _con_login() -> None:
+    if not config.LOGIN:
+        raise HTTPException(status_code=404, detail={"mensaje": "Esta instalación no usa inicio de sesión."})
+
+
+@router.get("/usuarios", dependencies=[Depends(_con_login)])
+def listar_usuarios() -> list[dict]:
+    return ingreso.listar_usuarios()
+
+
+@router.put("/usuarios/{usuario}", dependencies=[Depends(_con_login)])
+def guardar_usuario(usuario: str, body: UsuarioEntrada) -> list[dict]:
+    """Crea o cambia un usuario (solo el administrador: ver ``ingreso.permitido``)."""
+    ingreso.guardar_usuario(usuario, body.nombre, body.perfil, body.clave or None, body.activo)
+    return ingreso.listar_usuarios()
 
 
 @router.get("/yo")
@@ -1299,14 +1368,13 @@ def yo(usuario: Usuario = Depends(usuario_actual)) -> Usuario:
 
 @router.post("/sesion/entrar")
 def sesion_entrar(body: EntrarRequest) -> dict:
-    """Modo local: acepta el pase y devuelve una sesión de este backend.
-
-    Cuando se conecte ContadorWeb, acá se valida la firma del pase.
-    """
+    """Canjea el pase de ContadorWeb por una sesión. En la PC, sin login, lo acepta sin más."""
     if not (body.pase or "").strip():
         raise HTTPException(
             status_code=422, detail={"mensaje": "Falta el pase de ContadorWeb."}
         )
+    if config.LOGIN:
+        return ingreso.entrar_con_pase(body.pase)
     usuario = usuario_por_defecto()
     return {
         "token": body.pase,

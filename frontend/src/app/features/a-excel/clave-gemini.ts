@@ -3,6 +3,7 @@ import { EstadoGemini, mensajeDeError } from '../../core/models';
 import { AccesoClientesService } from '../../core/services/acceso-clientes.service';
 import { ApiService } from '../../core/services/api.service';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
+import { SesionService } from '../../core/services/sesion.service';
 import { ToastService } from '../../core/ui/toast';
 import { DemoGemini, URL_CLAVES_GEMINI } from './demo-gemini';
 
@@ -19,11 +20,14 @@ import { DemoGemini, URL_CLAVES_GEMINI } from './demo-gemini';
   selector: 'app-clave-gemini',
   imports: [DemoGemini],
   template: `
+    <!-- En la web la clave la pone el servidor: nadie la ve ni la carga. -->
+    @if (!sesion.conectado() || (estado() && estado()!.origen !== 'entorno')) {
     <button type="button" class="mf-btn mf-btn-suave mf-btn-chico inline-flex items-center gap-1.5" (click)="abrir()" aria-haspopup="dialog" [attr.aria-expanded]="abierto()"
       [title]="estado()?.configurada ? 'Gemini lee las fotos y capturas. Clic para cambiar la clave.' : 'Sin clave de Gemini: las fotos se leen con el OCR local. Clic para cargarla.'">
       <span class="inline-block h-2 w-2 rounded-full" [style.background]="estado() === null ? 'var(--color-tenue)' : estado()!.configurada ? 'var(--color-ok)' : 'var(--color-aviso-texto)'" aria-hidden="true"></span>
       Clave de Gemini
     </button>
+    }
     <app-demo-gemini #demo (cargarClave)="abrir()" />
 
     <dialog #dialogo (close)="abierto.set(false)" (click)="alClicFuera($event)" aria-labelledby="t-gemini" class="mf-dialogo w-[min(32rem,calc(100vw-2rem))]">
@@ -53,7 +57,7 @@ import { DemoGemini, URL_CLAVES_GEMINI } from './demo-gemini';
         }
 
         @if (!perspectiva.canEdit()) {
-          <p class="mf-ayuda m-0">Bloqueado en la vista Empleado.</p>
+          <p class="mf-ayuda m-0">Tu perfil solo permite ver y descargar.</p>
         } @else if (acceso.configurada() === false) {
           <p class="mf-ayuda m-0">Para cargar la clave, primero creá la contraseña de la sección Clientes.</p>
         } @else if (!acceso.desbloqueado()) {
@@ -97,6 +101,7 @@ export class ClaveGemini {
   private readonly toast = inject(ToastService);
   protected readonly acceso = inject(AccesoClientesService);
   protected readonly perspectiva = inject(PerspectivaService);
+  protected readonly sesion = inject(SesionService);
 
   protected readonly urlClaves = URL_CLAVES_GEMINI;
   protected readonly estado = signal<EstadoGemini | null>(null);

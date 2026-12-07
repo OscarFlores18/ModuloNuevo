@@ -21,6 +21,7 @@ from __future__ import annotations
 import calendar
 import io
 import json
+import os
 import re
 import shutil
 import threading
@@ -39,7 +40,7 @@ from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
 from ..bots.sesiones import GestorSesiones
 from ..bots.xubio_common import es_url_de_xubio
-from ..core import config
+from ..core import base_datos, config
 from ..core.controles import (
     descartar_si_vacia,
     nueva_carpeta_control,
@@ -67,6 +68,8 @@ from .credenciales import ServicioCredenciales
 
 # Controles que se recuerdan (en memoria y en DATA_DIR/ejecuciones/<id>.json).
 MAX_HISTORIAL = 100
+# En la versión web la base no borra ninguno; este es el tope de los que se muestran.
+MAX_HISTORIAL_WEB = 300
 # Del registro técnico se guarda en disco solo el final (alcanza para ver qué falló).
 MAX_LINEAS_LOG_GUARDADAS = 500
 MAX_LINEAS_LOG = 5000
@@ -440,35 +443,117 @@ def _cargar_historial() -> None:
     carpeta = _carpeta_historial()
     if _historial_de == carpeta:
         return
+    if base_datos.activa():
+        textos = base_datos.leer_controles(MAX_HISTORIAL_WEB)
+    else:
+        textos = []
+        for archivo in carpeta.glob("*.json") if carpeta.is_dir() else ():
+            try:
+                textos.append(archivo.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
     _historial_de = carpeta
-    if not carpeta.is_dir():
-        return
-    for archivo in carpeta.glob("*.json"):
+    for texto in textos:
         try:
-            ej = Ejecucion.desde_guardado(json.loads(archivo.read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError):
-            continue  # un archivo roto no impide ver el resto
+            ej = Ejecucion.desde_guardado(json.loads(texto))
+        except (ValueError, KeyError, TypeError):
+            continue  # uno roto no impide ver el resto
         _ejecuciones.setdefault(ej.id, ej)
+        if base_datos.activa():
+            _reservar_carpetas(ej)
     _orden[:] = sorted(_ejecuciones, key=lambda i: _ejecuciones[i].creada)
     _recortar()
 
 
 def _recortar() -> None:
     """Olvida los controles terminados más viejos (y su archivo). Con `_lock` tomado."""
-    while len(_orden) > MAX_HISTORIAL:
+    while len(_orden) > (MAX_HISTORIAL_WEB if base_datos.activa() else MAX_HISTORIAL):
         viejo = _orden[0]
         if _ejecuciones[viejo].estado not in ESTADOS_FINALES:
             break
         _orden.pop(0)
         del _ejecuciones[viejo]
+        if base_datos.activa():
+            continue  # deja de mostrarse, pero queda en la base
         try:
             (_carpeta_historial() / f"{viejo}.json").unlink(missing_ok=True)
         except OSError:
             pass
 
 
+# --- Versión web: el control y sus archivos viven en la base --------------------
+
+# Ocupa el lugar de una carpeta cuyos archivos están en la base: sin eso, después de
+# un deploy el próximo control del mes volvía a ser el «1er control», en la misma carpeta.
+_MARCA = ".en-la-base"
+
+
+def _carpeta_web(cli: ClienteEnCurso) -> Path | None:
+    """La carpeta del cliente, solo si está adentro de la de salidas del servidor."""
+    if not cli.carpeta:
+        return None
+    carpeta = Path(cli.carpeta).resolve()
+    return carpeta if carpeta.is_relative_to(Path(config.OUTPUT_DIR).resolve()) else None
+
+
+def _reservar_carpetas(ej: Ejecucion) -> None:
+    for cli in ej.clientes:
+        carpeta = _carpeta_web(cli)
+        if carpeta and cli.archivos and not carpeta.exists():
+            try:
+                carpeta.mkdir(parents=True)
+                (carpeta / _MARCA).touch()
+                cuando = datetime.fromisoformat(ej.terminada or ej.creada).timestamp()
+                os.utime(carpeta / _MARCA, (cuando, cuando))
+                os.utime(carpeta, (cuando, cuando))
+            except (OSError, ValueError):
+                _log_tecnico.warning("No se pudo reservar %s", carpeta, exc_info=True)
+
+
+def _reponer_archivos(ej: Ejecucion) -> None:
+    """Vuelve a poner en el disco los Excel que se borraron con un deploy."""
+    if ej.estado not in ESTADOS_FINALES:
+        return
+    carpetas = {i: c for i, cli in enumerate(ej.clientes) if (c := _carpeta_web(cli))}
+    faltan = {
+        (i, a["nombre"])
+        for i, carpeta in carpetas.items()
+        for a in ej.clientes[i].archivos
+        if Path(a["nombre"]).name == a["nombre"] and not (carpeta / a["nombre"]).is_file()
+    }
+    if not faltan:
+        return
+    for (i, nombre), datos in base_datos.leer_archivos(ej.id, faltan).items():
+        carpetas[i].mkdir(parents=True, exist_ok=True)
+        (carpetas[i] / nombre).write_bytes(datos)
+
+
+def _guardar_en_base(ej: Ejecucion) -> None:
+    archivos = {
+        (i, a["nombre"]): carpeta / a["nombre"]
+        for i, cli in enumerate(ej.clientes)
+        if (carpeta := _carpeta_web(cli))
+        for a in cli.archivos
+    }
+    datos = json.dumps(ej.a_guardar(), ensure_ascii=False, default=str)
+    for espera in (1, 3, None):
+        try:
+            base_datos.guardar_control(ej.id, ej.creada, ej.estado, ej.usuario, datos, archivos)
+            base_datos.guardar_datos()  # lo que el control haya guardado en DATA_DIR
+            return
+        except Exception:
+            _log_tecnico.exception("[%s] No se pudo guardar el control en la base", ej.id)
+            if espera is None:
+                ej.registrar("[AVISO] El control no se pudo guardar en la base de datos: descargá los archivos ahora.", "aviso")
+                return
+            time.sleep(espera)
+
+
 def _guardar(ej: Ejecucion) -> None:
     """Escribe el control terminado en disco. Si falla, el historial sigue en memoria."""
+    if base_datos.activa():
+        _guardar_en_base(ej)
+        return
     carpeta = _carpeta_historial()
     try:
         carpeta.mkdir(parents=True, exist_ok=True)
@@ -491,8 +576,10 @@ def obtener(ejecucion_id: str) -> Ejecucion:
     with _lock:
         _cargar_historial()
         e = _ejecuciones.get(ejecucion_id)
-    if e is None:
-        raise ErrorEjecucion("No existe esa ejecución.", 404)
+        if e is None:
+            raise ErrorEjecucion("No existe esa ejecución.", 404)
+        if base_datos.activa():
+            _reponer_archivos(e)
     return e
 
 
@@ -506,6 +593,8 @@ def eliminar(ejecucion_id: str) -> None:
             raise ErrorEjecucion("No existe esa ejecución.", 404)
         if ej.estado not in ESTADOS_FINALES:
             raise ErrorEjecucion("Ese control está corriendo: cancelalo o esperá a que termine para borrarlo.", 409)
+        if base_datos.activa():
+            base_datos.borrar_control(ejecucion_id)
         del _ejecuciones[ejecucion_id]
         if ejecucion_id in _orden:
             _orden.remove(ejecucion_id)
@@ -745,6 +834,8 @@ def _iniciar(
         _ejecuciones[ej.id] = ej
         _orden.append(ej.id)
         _recortar()
+    if base_datos.activa():
+        _guardar(ej)  # si el servidor se reinicia en el medio, queda que se cortó
 
     hilo = threading.Thread(
         target=_correr,

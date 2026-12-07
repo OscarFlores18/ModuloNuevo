@@ -6,6 +6,7 @@ import { Cliente, mensajeDeError } from '../../core/models';
 import { AccesoClientesService } from '../../core/services/acceso-clientes.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
+import { SesionService } from '../../core/services/sesion.service';
 import { Alerta } from '../../core/ui/alerta';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ClienteForm } from './cliente-form';
@@ -18,7 +19,7 @@ import { leerClientesJson } from './clientes-json';
     <app-encabezado titulo="Clientes" bajada="Las empresas que se controlan y los datos con los que los bots entran a ARCA y a Xubio.">
       @if (acceso.desbloqueado()) {
         @if (acceso.configurada()) {
-          <button type="button" class="mf-btn mf-btn-suave" (click)="bloquear()" title="Vuelve a pedir la contraseña">Bloquear</button>
+          @if (!sesion.conectado()) { <button type="button" class="mf-btn mf-btn-suave" (click)="bloquear()" title="Vuelve a pedir la contraseña">Bloquear</button> }
         }
         <button type="button" class="mf-btn mf-btn-suave" (click)="precargar()" [disabled]="precargando() || !perspectiva.editaClientes()" [attr.title]="bloqueoClientes()">
           {{ precargando() ? 'Precargando…' : 'Precargar clientes del estudio' }}
@@ -67,7 +68,7 @@ import { leerClientesJson } from './clientes-json';
 
     @if (store.error(); as e) { <app-alerta nivel="error" titulo="No se pudieron cargar los clientes." [mensajes]="[e]" /> }
     @if (!perspectiva.editaClientes()) {
-      <app-alerta nivel="info" [mensajes]="[perspectiva.canEdit() ? 'Solo un supervisor puede dar de alta, editar o borrar clientes. Si falta un dato, pedíselo.' : 'Vista de Empleado: solo lectura.']" />
+      <app-alerta nivel="info" [mensajes]="['Tu perfil solo permite ver los clientes. Si falta un dato, pedíselo a quien los carga.']" />
     }
     @if (guardadoRecien(); as g) {
       <app-alerta nivel="ok" [mensajes]="['Se guardó ' + g + '.']" [descartable]="true" (cerrado)="guardadoRecien.set(null)" />
@@ -235,9 +236,10 @@ export class ClientesPantalla {
   protected readonly store = inject(ClientesStore);
   protected readonly acceso = inject(AccesoClientesService);
   protected readonly perspectiva = inject(PerspectivaService);
+  protected readonly sesion = inject(SesionService);
   /** Por qué están bloqueados los botones de edición (title). */
   protected readonly bloqueoClientes = computed(() =>
-    this.perspectiva.editaClientes() ? null : this.perspectiva.canEdit() ? 'Solo un supervisor puede editar clientes' : 'Bloqueado en la vista Empleado',
+    this.perspectiva.editaClientes() ? null : 'Tu perfil solo permite ver y descargar',
   );
 
   protected readonly busqueda = signal('');

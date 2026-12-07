@@ -183,5 +183,6 @@ def salir(token: str | None) -> None:
 
 
 def autorizado(token: str | None) -> bool:
-    """Sin contraseña configurada la sección está abierta."""
-    return not configurada() or token_valido(token)
+    """Sin contraseña configurada la sección está abierta. En la web no se pide: ya se
+    ingresó, y quién edita clientes lo decide el perfil (:mod:`core.ingreso`)."""
+    return config.LOGIN or not configurada() or token_valido(token)

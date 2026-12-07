@@ -1,9 +1,9 @@
 import { Routes } from '@angular/router';
-import { inicioSegunPerspectiva, soloAccesoTotal } from './core/services/perspectiva.service';
+import { inicioSegunPerspectiva, soloAccesoTotal, soloAdministrador } from './core/services/perspectiva.service';
 
 /**
- * Sin pantalla de ingreso: quién es lo da ContadorWeb (ver core/services/sesion.service.ts).
- * Empleado no tiene Nuevo control; el resto lo ve con las acciones bloqueadas.
+ * Quién es y si tiene que ingresar lo resuelve core/services/sesion.service.ts.
+ * Quien solo mira no tiene Nuevo control; el resto lo ve con las acciones bloqueadas.
  */
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: inicioSegunPerspectiva },
@@ -39,6 +39,12 @@ export const routes: Routes = [
     data: { mantener: true },
     title: 'Conversor de facturas · Control de Facturas',
     loadComponent: () => import('./features/a-excel/a-excel').then((m) => m.PasarAExcel),
+  },
+  {
+    path: 'usuarios',
+    canActivate: [soloAdministrador],
+    title: 'Usuarios · Control de Facturas',
+    loadComponent: () => import('./features/perfil/usuarios').then((m) => m.UsuariosPantalla),
   },
   // Directo a la pantalla de inicio: un redirect a '' no vuelve a evaluar la ruta '' y quedaba en blanco.
   { path: '**', redirectTo: inicioSegunPerspectiva },
