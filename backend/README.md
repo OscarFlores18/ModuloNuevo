@@ -76,10 +76,10 @@ Se usa `uvicorn` base (sin `[standard]`): no hace falta compilar nada y
 | `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
 | `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío = Chromium de Playwright |
 | `MODULONUEVO_BASIC_AUTH` | vacío | `usuario:clave` para proteger un despliegue público |
+| `MODULONUEVO_SOLO_LOCAL` | `1` en Windows sin `BASIC_AUTH` | solo atiende pedidos a `127.0.0.1`/`localhost` y rechaza los que cambian algo desde otro sitio |
+| `MODULONUEVO_HOSTS` | vacío | hosts extra aceptados con `SOLO_LOCAL` (separados por coma) |
 
-El formato de `config.json` es **idéntico** al de la app de escritorio, así que
-ambas pueden convivir durante la migración. Si el archivo todavía tiene la
-clave legacy `xubio_global`, se migra sola a `xubio_credenciales.json` la
+Si `config.json` todavía tiene la clave vieja `xubio_global`, se migra sola a `xubio_credenciales.json` la
 primera vez que se lee.
 
 ## API

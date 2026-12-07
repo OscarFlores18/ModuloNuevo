@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
 import { EstadoActualizacion, InfoActualizacion, mensajeDeError } from '../models';
 import { ApiService } from '../services/api.service';
 
@@ -12,7 +12,16 @@ const CLAVE_POSPUESTA = 'cf-actualizacion-pospuesta';
  */
 @Component({
   selector: 'app-aviso-actualizacion',
+  host: {
+    '(document:click)': 'alClicAfuera($event)',
+    '(document:keydown.escape)': 'abierto.set(false)',
+  },
   styles: `
+    :host { position: relative; display: inline-flex; }
+    .act-pastilla { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; background: rgba(5, 150, 105, 0.95); color: #fff; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background-color 0.15s; }
+    .act-pastilla:hover { background: rgb(4, 120, 87); }
+    .act-pastilla.act-error { background: rgba(220, 38, 38, 0.95); }
+    .act-panel { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: min(460px, calc(100vw / var(--zoom) - 24px)); margin: 0; text-align: left; color: var(--color-texto); background: var(--color-panel); font-weight: 400; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.25); }
     .act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
     .act-texto { flex: 1; min-width: 240px; }
     .act-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -23,7 +32,18 @@ const CLAVE_POSPUESTA = 'cf-actualizacion-pospuesta';
   template: `
     @if (info(); as i) {
       @if (visible()) {
-        <div class="mf-aviso mx-auto mt-4 w-full max-w-5xl" [class.mf-aviso-error]="estado()?.estado === 'error'" role="status">
+        <button type="button" class="act-pastilla" [class.act-error]="estado()?.estado === 'error'" (click)="abierto.set(!abierto())"
+          [attr.aria-expanded]="abierto()" [title]="'Hay una versión nueva: ' + i.ultima">
+          @switch (estado()?.estado) {
+            @case ('bajando') { <span class="mf-punto mf-latido" aria-hidden="true"></span>Bajando {{ estado()!.porcentaje }}% }
+            @case ('instalando') { <span class="mf-punto mf-latido" aria-hidden="true"></span>Instalando… }
+            @case ('error') { No se pudo actualizar }
+            @default { ↑ Versión {{ i.ultima }} }
+          }
+        </button>
+      }
+      @if (visible() && abierto()) {
+        <div class="mf-aviso act-panel" [class.mf-aviso-error]="estado()?.estado === 'error'" role="status">
           <div class="act">
             <div class="act-texto">
               @switch (estado()?.estado) {
@@ -90,6 +110,9 @@ export class AvisoActualizacion {
   protected readonly verNotas = signal(false);
   protected readonly pidiendo = signal(false);
   protected readonly visible = signal(false);
+  /** El detalle se abre al tocar la pastilla del encabezado (o solo, si algo falla). */
+  protected readonly abierto = signal(false);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private espera: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -121,6 +144,7 @@ export class AvisoActualizacion {
       this.seguir();
     } catch (e) {
       this.estado.set({ estado: 'error', porcentaje: 0, mensaje: mensajeDeError(e) });
+      this.abierto.set(true);
     } finally {
       this.pidiendo.set(false);
     }
@@ -132,6 +156,7 @@ export class AvisoActualizacion {
       try {
         const e = await this.api.estadoActualizacion();
         this.estado.set(e);
+        if (e.estado === 'error') this.abierto.set(true);
         if (e.estado === 'bajando' || e.estado === 'instalando') this.seguir();
       } catch {
         // La app se cerró para instalar: no hay más que mostrar.
@@ -146,6 +171,11 @@ export class AvisoActualizacion {
       /* sin almacenamiento: solo se oculta ahora */
     }
     this.visible.set(false);
+    this.abierto.set(false);
+  }
+
+  protected alClicAfuera(ev: MouseEvent): void {
+    if (this.abierto() && !this.host.nativeElement.contains(ev.target as Node)) this.abierto.set(false);
   }
 
   protected megas(bytes: number): string {
