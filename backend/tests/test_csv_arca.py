@@ -315,8 +315,41 @@ def test_libro_sin_arca_lee_el_bloque_al_pie_y_suma_el_total():
 
     assert libro_sin_arca(buffer, "Compras") == [{
         "fecha": "01/04/2026", "tipo": "Tique", "comprobante": "A-00411-00306778",
-        "cuit": "30715804812", "razon": "CORREDORES VIALES", "total": 1500.0,
+        "cuit": "30715804812", "razon": "CORREDORES VIALES",
+        "neto": None, "no_gravado": None, "exento": None, "otros": None, "iva": 0.0, "iva_detalle": [],
+        "total": 1500.0,
     }]
+
+
+def test_libro_sin_arca_trae_neto_iva_y_otros_tributos():
+    """El mail al cliente de «A revisar» lleva el neto, el IVA por alícuota y los demás
+    importes: salen de las columnas de «Mis Comprobantes» del bloque al pie."""
+    import io
+
+    from openpyxl import Workbook
+
+    from backend.app.auditor.csv_arca import libro_sin_arca
+
+    titulos = ["Clave_Conciliacion", "Fecha", "Tipo", "Nro. Doc. Emisor", "Denominación Emisor",
+               "IVA 10,5%", "Neto Grav. IVA 10,5%", "IVA 21%", "Neto Grav. IVA 21%", "Neto Gravado Total",
+               "Neto No Gravado", "Op. Exentas", "Otros Tributos", "Total IVA", "Imp. Total"]
+    wb = Workbook()
+    ws = wb.active
+    ws.append(titulos)
+    ws.append([])
+    ws.append(["Partidas del Libro IVA Compras no encontradas en ARCA"])
+    ws.append([f"={chr(65 + i)}1" for i in range(len(titulos))])
+    ws.append(["A-00529-00027744", "04/09/2026", "Nota de Débito", "30-50053085-1", "LOMA NEGRA",
+               105, 1000, 3073.79, 14637.1, 15637.1, 50, 0, 439.11, 3178.79, "=SUM(J5:N5)"])
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+
+    [fila] = libro_sin_arca(buffer, "Compras")
+    assert fila["neto"] == 15637.1 and fila["no_gravado"] == 50 and fila["exento"] == 0 and fila["otros"] == 439.11
+    assert fila["iva"] == 3178.79
+    assert fila["iva_detalle"] == [{"alicuota": "10,5%", "monto": 105.0}, {"alicuota": "21%", "monto": 3073.79}]
+    assert fila["total"] == 19305.0
 
 
 def test_convertir_aux_sin_las_filas_destildadas():

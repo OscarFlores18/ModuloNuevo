@@ -363,6 +363,12 @@ export interface FilaFaltanteExcel {
   iva?: number | null;
   /** Las columnas «IVA x%» con importe: [{alicuota: '21%', monto: 350000}, …]. */
   iva_detalle?: IvaAlicuota[];
+  /** Solo las partidas del Libro IVA sin ARCA: los importes para el mail al cliente. */
+  neto?: number | null;
+  no_gravado?: number | null;
+  exento?: number | null;
+  /** «Otros Tributos»: percepciones e impuestos internos. */
+  otros?: number | null;
   total: number | null;
 }
 
