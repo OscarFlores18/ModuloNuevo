@@ -117,7 +117,8 @@ function ordenConXubio(a: Advertencia): { grupo: GrupoTarea; orden: string; dest
     case 'arca_vacio':
       return { grupo: 'primero', orden: 'Revisá el CUIT representado del cliente y volvé a correr el control', destino: CLIENTES };
     case 'xubio_vacio':
-      return { grupo: 'primero', orden: 'Revisá que la empresa en Xubio se llame igual que el cliente y volvé a correrlo', destino: REINTENTAR };
+      // El bot ya confirmó la empresa antes de abrir el libro: lo normal es que el mes no esté cargado.
+      return { grupo: 'prioridad', orden: 'Cargá en Xubio los comprobantes del período: Xubio no tiene ninguno', destino: { texto: 'Ir a Subir a Xubio', ruta: '/convertir-aux' } };
     case 'paso_error': {
       const accion = (a.acciones[0] ?? '').toLowerCase();
       const grupo: GrupoTarea = a.gravedad === 'grave' ? 'primero' : 'xubio';
