@@ -464,7 +464,8 @@ export class EjecucionPantalla {
   private readonly alSubir = (a: Advertencia) => this.subirAXubio(a);
 
   /** La ventana de hallazgos solo con esa tarea: los comprobantes tal cual están en el Excel. */
-  protected verDetalle(t: Tarea): void {
+  protected async verDetalle(t: Tarea): Promise<void> {
+    await this.asegurarHojas();
     const a = t.advertencia;
     // El armado desde la hoja no trae comprobantes: la ventana los toma del Excel.
     const reales = a.comprobantes.length || a.tipo !== 'faltante_en_xubio' ? [a] : [];
@@ -752,7 +753,23 @@ export class EjecucionPantalla {
   /** Cuántas filas de faltantes se muestran en la tarjeta (el resto, en «Ver comprobantes»). */
   protected readonly maxFaltantes = 8;
 
-  protected verErrores(): void {
+  /**
+   * Antes de abrir la ventana: si algún cliente con su Excel de control todavía no tiene
+   * leídas sus hojas (se abrió mientras terminaba o falló la lectura), se vuelven a pedir.
+   * Sin ellas el mail de «A revisar» sale sin neto ni IVA.
+   */
+  private async asegurarHojas(): Promise<void> {
+    const id = this.claveHojas();
+    const e = this.ej();
+    if (!id || !e) return;
+    const { sinLibro, sinArca } = this.hojas();
+    const leido = (cliente: string) => [...sinLibro.keys(), ...sinArca.keys()].some((k) => k.startsWith(`${cliente}|`));
+    const falta = e.detalle_clientes.some((c) => c.archivos.some((a) => /^(?:AUX - )?Control de facturas/i.test(a.nombre)) && !leido(c.nombre));
+    if (falta) await this.cargarHojas(id);
+  }
+
+  protected async verErrores(): Promise<void> {
+    await this.asegurarHojas();
     const a = this.ej()?.advertencias;
     if (a?.length || this.hojas().sinLibro.size || this.hojas().sinArca.size)
       void mostrarVentanaDeErrores(a ?? [], this.ej()?.resumenes ?? [], this.perspectiva.canEdit(), this.todoPropio() ? undefined : this.alSubir, this.ej()?.id, this.hojas(), this.aplicarDesdeVentana, this.contextoVentana(), this.filtroCliente() ?? undefined);
