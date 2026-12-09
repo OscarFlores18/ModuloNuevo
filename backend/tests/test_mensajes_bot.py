@@ -115,3 +115,109 @@ def test_un_control_guardado_se_vuelve_a_diagnosticar_al_cargarlo():
         }],
     })
     assert ej.advertencias[0]["acciones"] == ["Volver a correr", "Revisar clave de ARCA"]
+
+
+# --- Errores de red, de la PC y del portal -------------------------------------------
+
+from backend.app.core import mensajes_bot  # noqa: E402
+from backend.app.core.mensajes_bot import causa_de, con_diagnostico_de_red, portal_del_texto  # noqa: E402
+from backend.app.services import ejecuciones  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "crudo,clave",
+    [
+        ("Page.goto: net::ERR_INTERNET_DISCONNECTED at https://xubio.com", "sin_internet"),
+        ("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://auth.afip.gob.ar", "dns"),
+        ("Page.goto: net::ERR_CONNECTION_RESET at https://xubio.com", "conexion"),
+        ("Page.goto: net::ERR_TIMED_OUT", "conexion"),
+        ("Page.goto: net::ERR_PROXY_CONNECTION_FAILED", "proxy"),
+        ("Page.goto: net::ERR_CERT_DATE_INVALID", "certificado"),
+        ("Page.goto: net::ERR_BLOCKED_BY_CLIENT", "bloqueado"),
+        ("Page.goto: net::ERR_ABORTED", "interrumpida"),
+        ("[Errno 13] Permission denied: 'C:\\control.xlsx'", "archivo_abierto"),
+        ("[Errno 28] No space left on device", "disco_lleno"),
+        ("MemoryError", "sin_memoria"),
+        ("Page crashed", "chrome_colgado"),
+        ("Chromium distribution 'chrome' is not found at C:\\chrome.exe", "sin_chrome"),
+        ("Response status 503 Service Unavailable (HTTP 503)", "portal_con_error"),
+    ],
+)
+def test_reconoce_cada_causa(crudo, clave):
+    assert causa_de(crudo, "Xubio")[0] == clave
+
+
+def test_un_mensaje_en_castellano_no_tiene_causa_tecnica():
+    assert causa_de("No hay comprobantes en el período.", "ARCA") is None
+
+
+def test_diagnostico_de_red_dice_si_la_pc_tiene_internet():
+    _, msj = causa_de("net::ERR_CONNECTION_RESET", "Xubio")
+    assert "la PC está sin internet" in con_diagnostico_de_red("conexion", msj, "Xubio", False)
+    assert "el problema parece ser de Xubio" in con_diagnostico_de_red("conexion", msj, "Xubio", True)
+    assert con_diagnostico_de_red("conexion", msj, "Xubio", None) == msj
+    # Un certificado vencido no es falta de internet: no se toca.
+    assert con_diagnostico_de_red("certificado", "x", "Xubio", False) == "x"
+
+
+def test_portal_del_texto():
+    assert portal_del_texto("net::ERR at https://app.xubio.com/x") == "Xubio"
+    assert portal_del_texto("auth.afip.gob.ar") == "ARCA"
+    assert portal_del_texto("algo") is None
+
+
+def _ej():
+    return Ejecucion.desde_guardado({"id": "t", "parametros": {}, "estado": "en_curso", "clientes": []})
+
+
+def test_un_paso_sin_internet_queda_en_criollo_con_el_detalle_tecnico(monkeypatch):
+    monkeypatch.setattr(mensajes_bot, "hay_internet", lambda timeout=2.5: False)
+    ej = _ej()
+    paso = Paso("xubio_ventas", "Xubio · Ventas", "pendiente", "")
+
+    def falla():
+        raise Exception("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://xubio.com")
+
+    ejecuciones._correr_paso(ej, paso, falla)
+    assert paso.estado == "error"
+    assert paso.mensaje.startswith("No hubo conexión con Xubio: la PC está sin internet")
+    textos = [l["texto"] for l in ej.log]
+    assert any(t.startswith(" [ERROR] Xubio · Ventas: No hubo conexión") for t in textos)
+    assert any("Detalle técnico: Page.goto: net::ERR_NAME_NOT_RESOLVED" in t for t in textos)
+    # La explicación no se repite debajo.
+    assert not any("Qué pasó:" in t for t in textos)
+    assert _acciones_de_paso(paso) == ("La PC se quedó sin internet.", ["Volver a correr"])
+
+
+def test_un_error_de_red_con_internet_culpa_al_portal():
+    ej = _ej()
+    paso = Paso("arca_ventas", "ARCA · Ventas", "pendiente", "")
+
+    def falla():
+        raise Exception("Page.goto: net::ERR_CONNECTION_RESET")
+
+    ejecuciones._correr_paso(ej, paso, falla)
+    assert "el problema parece ser de ARCA" in paso.mensaje
+    assert _acciones_de_paso(paso) == ("No hubo conexión con ARCA.", ["Volver a correr"])
+
+
+def test_una_linea_tecnica_de_un_bot_se_explica_una_sola_vez():
+    ej = _ej()
+    linea = " [ERROR] Xubio: Page.goto: net::ERR_INTERNET_DISCONNECTED at https://xubio.com"
+    ej.registrar(linea)
+    ej.registrar(linea)
+    explicaciones = [l for l in ej.log if "Qué pasó:" in l["texto"]]
+    assert len(explicaciones) == 1
+    assert "No hubo conexión con Xubio" in explicaciones[0]["texto"]
+    assert explicaciones[0]["tipo"] == "info"
+
+
+def test_un_aviso_de_timeout_no_suma_explicacion():
+    ej = _ej()
+    ej.registrar(" [AVISO] Xubio: Page.click: Timeout 30000ms exceeded. Reintento.")
+    assert not any("Qué pasó:" in l["texto"] for l in ej.log)
+
+
+def test_el_archivo_abierto_pide_cerrarlo():
+    paso = Paso("xubio", "Xubio · Ventas", "error", mensaje_legible("[Errno 13] Permission denied: 'x.xlsx'"))
+    assert _acciones_de_paso(paso) == ("Un archivo del control estaba abierto en otro programa.", ["Volver a correr"])

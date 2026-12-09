@@ -33,6 +33,7 @@ import {
 import { CorreccionElegida, elegirParaAplicar, estaIncluida, excluidasDe, guardarPrecarga, incluir, paraAplicar } from './seleccion';
 import { GRUPOS, Tarea, tareasDe } from './tareas';
 import { HistorialPorMes, normalizarBusqueda } from './historial-por-mes';
+import { RegistroControl } from './registro-control';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { ETIQUETA_ARCHIVO, Etapa, EstadoEtapa, INSIGNIA_CLIENTE, INSIGNIA_EJECUCION, Insignia, TEXTO_ETAPA, avanceDe, etapasDe } from './ejecucion.reglas';
 
@@ -89,7 +90,7 @@ const CLAVE_VISTA_HISTORIAL = 'cf-historial-vista';
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, VistaArchivo, HistorialPorMes],
+  imports: [RouterLink, Alerta, VistaArchivo, HistorialPorMes, RegistroControl],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -583,7 +584,23 @@ export class EjecucionPantalla {
     if (h.estado === 'en_curso' || h.estado === 'esperando') return 'ej-hist-res-curso';
     if (h.estado === 'cancelada') return 'ej-hist-res-gris';
     if (h.estado === 'error') return 'ej-hist-res-error';
-    return h.totales.con_errores > 0 ? 'ej-hist-res-mal' : '';
+    return h.totales.con_errores > 0 ? 'ej-hist-res-mal' : 'ej-hist-res-ok';
+  }
+
+  /** El resultado en la tarjeta del historial: con un solo cliente, sin el «1». */
+  protected resultadoCorto(h: ResumenEjecucion): string {
+    const t = h.totales;
+    if (h.estado !== 'finalizada' || (h.nombres?.length || h.clientes) !== 1) return textoCorto(this.textoResultado(h));
+    if (t.con_errores) return 'Con errores';
+    if (t.pendientes) return 'Sin hacer';
+    return t.ok ? '✓ OK' : '—';
+  }
+
+  /** El cliente del control (lo que se busca a ojo); con varios, el primero y cuántos más. */
+  protected clienteHist(h: ResumenEjecucion): string {
+    const nombres = h.nombres ?? [];
+    if (!nombres.length) return h.clientes ? `${h.clientes} ${h.clientes === 1 ? 'cliente' : 'clientes'}` : 'Sin clientes';
+    return nombres.length === 1 ? nombres[0] : `${nombres[0]} y ${nombres.length - 1} más`;
   }
 
   // --- Reloj (cuenta regresiva de la pausa entre clientes) ---------------------------
@@ -677,12 +694,6 @@ export class EjecucionPantalla {
   protected tituloHist(h: ResumenEjecucion): string {
     const p = periodoLegibleDe(h.periodo);
     return p.charAt(0).toUpperCase() + p.slice(1);
-  }
-
-  /** «7 clientes · 17:26». */
-  protected metaHist(h: ResumenEjecucion): string {
-    const n = h.nombres?.length || h.clientes;
-    return [n ? `${n} ${n === 1 ? 'cliente' : 'clientes'}` : '', this.horaDe(h.creada)].filter(Boolean).join(' · ');
   }
 
   /** Los clientes del control, separados por coma (la línea se corta con «…»; el título del ítem los tiene todos). */
@@ -963,6 +974,11 @@ const ORDEN_ARCHIVO: Record<string, number> = { auditoria: 0, arca: 1, xubio: 2,
 
 
 const DIA_SEMANA = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: '2-digit', month: '2-digit' });
+
+/** «Esperando tu respuesta» no entra al lado del cliente: en la tarjeta va más corto. */
+function textoCorto(texto: string): string {
+  return texto === 'Esperando tu respuesta' ? 'Esperando' : texto;
+}
 
 /** «Hoy», «Ayer» o «lunes 17/11»: el encabezado de cada día del historial. */
 function diaDe(iso: string): string {
