@@ -116,9 +116,11 @@ export const ESTILOS = `
     .ve-op-acciones > [data-op-mail] { display: contents; }
     .ve-op-nombre { min-width: 68px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--color-suave); }
     .ve-barra-subir .ve-boton { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico) { background: var(--color-panel); border: 1px solid var(--color-borde-input); color: var(--color-acento-texto) !important; }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico):hover:not(:disabled) { background: var(--color-acento-fondo); border-color: #1d4ed8; }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: var(--color-panel-alt); color: var(--color-tenue) !important; }
+    /* Los botones de Gmail (cada mail y «Subir todos a Gmail»): iguales en todos lados y
+       del mismo tamaño que «⬆ Subir a Xubio»; azules para distinguirlos del verde de Xubio. */
+    .ve-boton-gmail { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
+    .ve-mail-todos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 10px; background: var(--color-panel-alt); }
+    .ve-mail-todos[hidden] { display: none; }
     .ve-mail-con-pista { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; vertical-align: top; }
     .ve-mail-pista { font-size: 12px; font-weight: 500; color: var(--color-tenue); white-space: nowrap; }
     .ve-mail-pista kbd { padding: 0 5px; border: 1px solid var(--color-borde); border-radius: 4px; background: var(--color-panel-alt); font: 700 11px/1.5 inherit; color: var(--color-texto); }

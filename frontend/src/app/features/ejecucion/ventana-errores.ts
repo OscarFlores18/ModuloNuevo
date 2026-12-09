@@ -885,6 +885,18 @@ export interface MailArmado {
   urlConTexto: string | null;
   html: string;
   texto: string;
+  /** Las partes, para juntar varios mails en uno («Subir todos a Gmail»). */
+  partes?: PartesMail;
+}
+
+/** Un mail por partes: el saludo y el cierre van una vez; la sección (pedido + tabla), por aviso. */
+interface PartesMail {
+  saludo: string;
+  cierre: string[];
+  seccionHtml: string;
+  seccionTexto: string[];
+  cliente: string;
+  libroPropio: boolean;
 }
 
 const MAIL_VALIDO = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
@@ -1050,25 +1062,15 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
       .map((fila, n) => `<tr${n % 2 ? ` style="${FONDO_PAR}"` : ''}>` + fila.map((v, i) => `<td style="${estilos[i]}">${esc(v).replace(/\n/g, '<br>')}</td>`).join('') + '</tr>')
       .join('') +
     '</tbody></table>';
-  const html =
-    '<div style="font-family:Arial,sans-serif;font-size:13px">' +
-    parrafo(saludo) +
-    pedido.map(parrafo).join('') +
-    cuadro +
-    '<br>' +
-    cierre.map(parrafo).join('') +
-    '</div>';
-  const texto = [
-    saludo,
-    '',
+  const seccionHtml = pedido.map(parrafo).join('') + cuadro + '<br>';
+  const seccionTexto = [
     ...pedido.flatMap((t) => [t, '']),
     columnas.join(' | '),
     ...datos.map((f) => f.map((v) => v.replace(/\n/g, ' / ') || ' ').join(' | ')),
     '',
-    ...cierre.flatMap((t) => [t, '']),
-  ]
-    .join('\n')
-    .trimEnd();
+  ];
+  const partes: PartesMail = { saludo, cierre, seccionHtml, seccionTexto, cliente: e.cliente, libroPropio: !!ctx.libroPropio?.(e.cliente) };
+  const { html, texto } = cuerpoMail(partes.saludo, [partes], partes.cierre);
 
   const asuntoBase =
     aviso === 'a_cargar' && e.tipo !== 'total_no_cierra' && e.tipo !== 'faltante_en_arca'
@@ -1079,7 +1081,38 @@ export function armarMail(e: Advertencia, ctx: ContextoVentana, tabla?: TablaMai
   const base = { cuenta: ctx.cuenta, para, asunto };
   const url = urlComposeGmail(base);
   const urlConTexto = texto.length <= MAX_CUERPO_URL ? urlComposeGmail({ ...base, cuerpo: texto }) : null;
-  return { url, para, urlConTexto, html, texto };
+  return { url, para, urlConTexto, html, texto, partes };
+}
+
+/** Saludo, una o más secciones (pedido + tabla) y cierre: en HTML y en texto. */
+function cuerpoMail(saludo: string, secciones: readonly Pick<PartesMail, 'seccionHtml' | 'seccionTexto'>[], cierre: readonly string[]) {
+  const parrafo = (t: string) => `<p style="margin:0 0 12px">${esc(t)}</p>`;
+  const html =
+    '<div style="font-family:Arial,sans-serif;font-size:13px">' +
+    parrafo(saludo) +
+    secciones.map((s) => s.seccionHtml).join('') +
+    cierre.map(parrafo).join('') +
+    '</div>';
+  const texto = [saludo, '', ...secciones.flatMap((s) => s.seccionTexto), ...cierre.flatMap((t) => [t, ''])].join('\n').trimEnd();
+  return { html, texto };
+}
+
+/**
+ * «Subir todos a Gmail»: los mails de un cliente en uno solo, con un saludo, cada
+ * pedido con su tabla y un cierre. Null si no hay mails para juntar.
+ */
+export function unirMails(mails: readonly MailArmado[], ctx: ContextoVentana): MailArmado | null {
+  const partes = mails.map((m) => m.partes).filter((p): p is PartesMail => !!p);
+  const primera = partes[0];
+  if (!primera) return null;
+  if (partes.length === 1) return mails.find((m) => m.partes === primera) ?? null;
+  const { html, texto } = cuerpoMail(primera.saludo, partes, primera.cierre);
+  const asuntoBase = `Consulta de comprobantes · ${ctx.periodo} · ${primera.cliente}`;
+  const asunto = primera.libroPropio ? sinXubio(asuntoBase) : asuntoBase;
+  const para = mails[0].para;
+  const base = { cuenta: ctx.cuenta, para, asunto };
+  const urlConTexto = texto.length <= MAX_CUERPO_URL ? urlComposeGmail({ ...base, cuerpo: texto }) : null;
+  return { url: urlComposeGmail(base), para, urlConTexto, html, texto };
 }
 
 /**
@@ -1196,7 +1229,7 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   // Con Ventas y Compras en el mismo bloque hay un mail por operación: el botón dice cuál.
   const nombre = aviso === 'cargadas' ? 'Avisar que se cargaron' : aviso === 'a_cargar' ? 'Pedir que las carguen' : 'Consultar al cliente';
   const texto = `✉ ${nombre}${conOperacion && e.operacion ? ` · ${esc(e.operacion)}` : ''}`;
-  if (!canEdit) return `<button type="button" class="ve-boton" disabled title="${BLOQUEADO}">${texto}</button>`;
+  if (!canEdit) return `<button type="button" class="ve-boton ve-boton-gmail" disabled title="${BLOQUEADO}">${texto}</button>`;
   const destino = contexto.emails[e.cliente]
     ? `Abre Gmail con un mail a ${contexto.emails[e.cliente]}`
     : 'El cliente no tiene email cargado: se abre Gmail sin destinatario (cargalo en Clientes)';
@@ -1214,8 +1247,29 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   if (aviso === 'a_cargar') adjuntos.set(id, { cliente: e.cliente, operacion: e.operacion ?? null });
   // Debajo, cómo sigue: Gmail se abre adelante y tapa el aviso de «copiado».
   return (
-    `<span class="ve-mail-con-pista"><a class="ve-boton" data-mail="${id}" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>` +
+    `<span class="ve-mail-con-pista"><a class="ve-boton ve-boton-gmail" data-mail="${id}"${aviso ? ` data-aviso="${aviso}"` : ''} href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>` +
     '<span class="ve-mail-pista">Copia el mensaje: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span></span>'
+  );
+}
+
+/**
+ * «✉ Subir todos a Gmail»: arriba de cada cliente, si tiene más de un mail. Junta todos
+ * en un solo mail (un saludo, cada pedido con su tabla y un cierre) y lo copia de una vez.
+ */
+const BARRA_MAIL_TODOS =
+  '<div class="ve-mail-todos" data-mail-todos hidden>' +
+  '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Subir todos a Gmail</button>' +
+  '<span class="ve-mail-pista">Copia todo en un solo mail: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>' +
+  '</div>';
+
+/**
+ * Los mails de un cliente que entran en «Subir todos a Gmail». Quedan afuera los de
+ * «Partidas de ARCA no encontradas» (se mandan con sus propios botones) y, en «A revisar»
+ * con pills, los de la operación no elegida.
+ */
+function mailsDelGrupo(grupo: HTMLElement): HTMLElement[] {
+  return [...grupo.querySelectorAll<HTMLElement>('a[data-mail]')].filter(
+    (a) => !a.closest('[data-bloque="subir"]') && !a.closest('.ve-mail-op[hidden]'),
   );
 }
 
@@ -1796,6 +1850,7 @@ export function mostrarVentanaDeErrores(
         const marcado: Marcado = { canEdit, hechas, ejecucionId, cliente, conAplicar: !!aplicar };
         return `<section class="ve-grupo" data-cliente="${esc(cliente)}">
         ${unSoloCliente ? '' : `<p class="ve-cliente">${esc(cliente)}</p>`}
+        ${canEdit ? BARRA_MAIL_TODOS : ''}
         ${items.filter(esSuelta).map((e) => tarjeta(e, canEdit)).join('')}
         ${bloqueSubir(items, cliente, excelDelCliente(hojas?.sinLibro, cliente), canEdit, registrar, !!alSubirAXubio, marcado)}
         ${bloqueError(items, marcado)}
@@ -2076,10 +2131,11 @@ export function mostrarVentanaDeErrores(
       // «Consultar al cliente»: el mail con la tabla queda copiado mientras se abre Gmail.
       popup.addEventListener('click', (ev) => {
         const boton = (ev.target as HTMLElement).closest<HTMLElement>('a[data-mail]');
-        const m = boton ? mailsArmados.get(boton.dataset['mail'] ?? '') : undefined;
+        const id = boton?.dataset['mail'] ?? '';
+        const m = mailsArmados.get(id);
         if (!boton || !m) return;
         ev.preventDefault();
-        const adjunto = adjuntos.get(boton.dataset['mail'] ?? '');
+        const adjunto = adjuntos.get(id);
         const descargar = adjunto && contexto.descargarExcelFaltantes;
         void abrirMail(m, contexto.pegarEnGmail, descargar ? ' El Excel de las partidas se descargó: adjuntalo al mail.' : '');
         if (descargar) {
@@ -2088,6 +2144,21 @@ export function mostrarVentanaDeErrores(
           );
         }
       });
+      // «Subir todos a Gmail»: con más de un mail en el cliente, todos juntos en uno.
+      for (const grupo of popup.querySelectorAll<HTMLElement>('.ve-grupo')) {
+        const barra = grupo.querySelector<HTMLElement>('[data-mail-todos]');
+        const boton = barra?.querySelector<HTMLButtonElement>('button[data-mail-todos-btn]');
+        if (!barra || !boton) continue;
+        barra.hidden = mailsDelGrupo(grupo).length < 2;
+        boton.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          const mails = mailsDelGrupo(grupo)
+            .map((a) => mailsArmados.get(a.dataset['mail'] ?? ''))
+            .filter((m): m is MailArmado => !!m);
+          const m = unirMails(mails, contexto);
+          if (m) void abrirMail(m, contexto.pegarEnGmail, ` Van ${mails.length} avisos en un solo mail.`);
+        });
+      }
       // Copia rápida: clic en el comprobante o la CUIT.
       popup.addEventListener('click', (ev) => {
         const celda = (ev.target as HTMLElement).closest<HTMLElement>('[data-copiar]');
