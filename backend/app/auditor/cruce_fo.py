@@ -315,12 +315,21 @@ ALICUOTAS_LIBRO_PROPIO = {
 
 
 
+# Xubio contestó «No hay registros» con la empresa del cliente ya activa (el bot la
+# confirma antes de abrir el libro): lo normal es que ese mes no esté cargado.
+_XUBIO_VACIO_DETALLE = (
+    "En Xubio no hay ninguno cargado en esas fechas. Si ya los cargaron, "
+    "revisá que estén en esta empresa y en este período."
+)
+
 # Para el Libro IVA propio los textos no hablan de Xubio (el orden importa).
 _SIN_XUBIO = [
     ("Subir desde Faltantes a Xubio", "Cargar en el Libro IVA"),
     ("subilos a Xubio desde «Faltantes a Xubio»", "cargalos en el Libro IVA"),
     ("No está subido a Xubio", "No está en el Libro IVA"),
-    ("La empresa en Xubio tiene que llamarse igual que el cliente.", "Revisá el archivo que se cargó."),
+    ("Xubio no tiene nada cargado en el", "No hay nada cargado en el"),
+    (_XUBIO_VACIO_DETALLE, "El Libro IVA que se cargó no tiene ninguno en esas fechas: revisá el archivo."),
+    ("Subir a Xubio", "Cargar en el Libro IVA"),
     ("Revisar empresa en Xubio", "Revisar el Libro IVA"),
     ("Faltante en XUBIO", "Faltante en el Libro IVA"),
     ("la carga en Xubio", "el Libro IVA"),
@@ -683,10 +692,9 @@ def diagnosticar(
     if len(df_xubio) == 0 and len(df_arca) > 0:
         errores.append(error(
             "xubio_vacio", "grave",
-            f"Xubio no devolvió el {libro}",
-            f"ARCA tiene {len(df_arca)}; Xubio, ninguno. "
-            "La empresa en Xubio tiene que llamarse igual que el cliente.",
-            ["Revisar empresa en Xubio"],
+            f"Xubio no tiene nada cargado en el {libro}",
+            f"ARCA tiene {len(df_arca)}. {_XUBIO_VACIO_DETALLE}",
+            ["Subir a Xubio"],
             [],
         ))
         return errores

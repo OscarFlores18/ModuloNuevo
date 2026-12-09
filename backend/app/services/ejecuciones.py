@@ -59,7 +59,8 @@ from ..core.errors import (
     SesionVencida,
 )
 from ..core.logging import get_logger
-from ..core.mensajes_bot import mensaje_legible, portal_de_paso
+from ..core import mensajes_bot
+from ..core.mensajes_bot import CAUSAS_DE_RED, causa_de, con_diagnostico_de_red, mensaje_legible, portal_de_paso, portal_del_texto
 from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
 from ..core.saneo import sanear
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
@@ -174,6 +175,8 @@ class Ejecucion:
     # id() de los pasos que fallaron por algo que reintentar no arregla (clave
     # mal, empresa que no existe...): el reintento del final los saltea.
     _no_reintentar: set = field(default_factory=set)
+    # La última causa explicada en el registro (clave, cuándo): no se repite al toque.
+    _ultima_causa: tuple = ("", 0.0)
 
     def registrar(self, texto: str, tipo: str | None = None) -> None:
         texto = sanear(_EMOJIS.sub("", str(texto))).rstrip()
@@ -191,6 +194,23 @@ class Ejecucion:
             cantidad, _ = self._errores_hilo.get(hilo, (0, ""))
             self._errores_hilo[hilo] = (cantidad + 1, texto.strip())
         self._a_disco(texto)
+        self._explicar(texto)
+
+    def _explicar(self, texto: str) -> None:
+        """Si la línea trae un error técnico (lo registran los bots tal cual), suma
+        debajo qué significa: «net::ERR_NAME_NOT_RESOLVED» no le dice nada a nadie."""
+        if (_tipo_de_linea(texto) not in ("error", "aviso")) or "Qué pasó:" in texto:
+            return
+        causa = causa_de(texto.split(":", 1)[-1], portal_del_texto(texto))
+        # Los tiempos agotados y las pantallas distintas los manejan los bots (reintentan).
+        if causa is None or causa[0] in ("timeout", "pantalla"):
+            return
+        clave, ahora = causa[0], time.monotonic()
+        anterior, cuando = self._ultima_causa
+        if clave == anterior and ahora - cuando < 60:
+            return
+        self._ultima_causa = (clave, ahora)
+        self.registrar(f"      Qué pasó: {causa[1]}", "info")
 
     def _a_disco(self, texto: str) -> None:
         # También al log técnico (logs/backend.log, rota solo): ahí queda qué
@@ -932,9 +952,13 @@ def _correr_paso(ej: Ejecucion, paso: Paso, funcion) -> BaseException | None:
         if isinstance(exc, _NO_SE_REINTENTA):
             ej._no_reintentar.add(id(paso))
         crudo = " ".join(str(exc).split())[:400] or type(exc).__name__
-        # En pantalla, en criollo; el texto técnico queda en el registro.
-        paso.mensaje = mensaje_legible(crudo, portal_de_paso(paso.id))
-        ej.registrar(f" [ERROR] {paso.etiqueta}: {exc}", "error")
+        # En pantalla y en el registro, en criollo; debajo, el texto técnico.
+        paso.mensaje = _mensaje_de_error(crudo, portal_de_paso(paso.id))
+        # Esta línea ya explica la causa: que el registro no la repita al toque.
+        ej._ultima_causa = ((causa_de(crudo) or ("", ""))[0], time.monotonic())
+        ej.registrar(f" [ERROR] {paso.etiqueta}: {paso.mensaje}", "error")
+        if paso.mensaje != crudo:
+            ej.registrar(f"      Detalle técnico: {crudo}", "info")
     else:
         # Algunos bots atrapan su propio error y solo lo registran.
         errores_despues, ultimo = ej._errores_hilo.get(hilo, (0, ""))
@@ -947,10 +971,30 @@ def _correr_paso(ej: Ejecucion, paso: Paso, funcion) -> BaseException | None:
     return error
 
 
+def _mensaje_de_error(crudo: str, portal: str | None) -> str:
+    """El error en criollo; si es de red, dice además si la PC tiene internet."""
+    causa = causa_de(crudo, portal)
+    if causa is None:
+        return crudo
+    if causa[0] not in CAUSAS_DE_RED:
+        return causa[1]
+    try:
+        internet = mensajes_bot.hay_internet()
+    except Exception:
+        internet = None
+    return con_diagnostico_de_red(causa[0], causa[1], portal, internet)
+
+
 def _acciones_de_paso(paso: Paso) -> tuple[str, list[str]]:
     """Qué pasó (en criollo) y qué hacer, según el paso que falló."""
     m = (paso.mensaje or "").lower()
     portal = "ARCA" if paso.id.startswith("arca_") else "Xubio"
+    if "sin internet" in m:
+        return "La PC se quedó sin internet.", ["Volver a correr"]
+    if "no hubo conexión" in m:
+        return f"No hubo conexión con {portal}.", ["Volver a correr"]
+    if "está abierto en otro programa" in m:
+        return "Un archivo del control estaba abierto en otro programa.", ["Volver a correr"]
     # «No apareció el campo de la clave en 45 s (… o ARCA muy lenta)»: no se sabe
     # si fue el CUIT o ARCA caída. Mandar a «Corregí el CUIT» confundía cuando ARCA
     # estaba lenta: primero se reintenta y, si se repite, se revisan los datos.
@@ -1084,6 +1128,11 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             f" Período {p['desde']} al {p['hasta']} · "
             f"{len(ej.clientes)} cliente(s) · usuario {ej.usuario}"
         )
+        if not mensajes_bot.hay_internet():
+            ej.registrar(
+                " [AVISO] La PC no tiene internet en este momento: ARCA y Xubio van a "
+                "fallar. Revisá la conexión (wifi o cable); si vuelve, el control sigue solo."
+            )
 
         # Cuándo empezó cada cliente (para listar sus archivos también al reintentar).
         inicios: dict[int, float] = {}

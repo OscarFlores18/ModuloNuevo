@@ -121,6 +121,9 @@ export const ESTILOS = `
     .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: var(--color-panel-alt); color: var(--color-tenue) !important; }
     .ve-mail-con-pista { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; vertical-align: top; }
     .ve-mail-pista { font-size: 12px; font-weight: 500; color: var(--color-tenue); white-space: nowrap; }
+    .ve-mail-manual { padding: 0; border: 0; background: none; font: 600 12px/1.4 inherit; color: var(--color-acento-texto); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+    .ve-mail-manual:hover { color: #1d4ed8; }
+    .ve-mail-manual:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; border-radius: 3px; }
     .ve-mail-pista kbd { padding: 0 5px; border: 1px solid var(--color-borde); border-radius: 4px; background: var(--color-panel-alt); font: 700 11px/1.5 inherit; color: var(--color-texto); }
     .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 10px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
     .ve-boton:hover:not(:disabled) { background: #1d4ed8; }

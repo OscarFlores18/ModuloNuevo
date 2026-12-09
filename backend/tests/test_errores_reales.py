@@ -165,6 +165,23 @@ def test_libro_xubio_sin_registros_no_es_error(tmp_path: Path):
     assert Path(salida).exists()
     # ARCA tiene uno y Xubio ninguno: es el aviso de siempre, no un archivo faltante.
     assert [e["tipo"] for e in errores] == ["xubio_vacio"]
+    # La empresa ya estaba confirmada: el aviso manda a cargarlos, no a revisar el nombre.
+    (vacio,) = errores
+    assert vacio["titulo"] == "Xubio no tiene nada cargado en el Libro IVA Compras"
+    assert "ARCA tiene 1." in vacio["detalle"] and "llamarse igual" not in vacio["detalle"]
+    assert vacio["acciones"] == ["Subir a Xubio"]
+
+
+def test_libro_propio_vacio_no_habla_de_xubio():
+    from backend.app.auditor.cruce_fo import _XUBIO_VACIO_DETALLE, sin_xubio
+
+    aviso = sin_xubio({
+        "titulo": "Xubio no tiene nada cargado en el Libro IVA Compras",
+        "detalle": f"ARCA tiene 3. {_XUBIO_VACIO_DETALLE}",
+        "acciones": ["Subir a Xubio"],
+    })
+    assert "Xubio" not in str(aviso)
+    assert aviso["titulo"] == "No hay nada cargado en el Libro IVA Compras"
 
 
 def test_sin_libro_xubio_y_sin_aviso_sigue_siendo_error(tmp_path: Path):

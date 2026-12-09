@@ -1,5 +1,5 @@
 import { Advertencia, FilaConError } from '../../core/models';
-import { abrirMail, armarMail, copiarMail, saludoFinal, saludoInicial, tablaMail } from './ventana-errores';
+import { abrirMail, armarMail, copiarMail, copiarSinAbrir, saludoFinal, saludoInicial, tablaMail } from './ventana-errores';
 
 const fila = (pares: [string, string | number | null][]) => pares.map(([columna, valor]) => ({ columna, valor }));
 
@@ -141,6 +141,29 @@ describe('Mail «Consultar al cliente»', () => {
       await abrirMail(m);
       expect(pasos).toEqual(['copia:text/html,text/plain', `abre:${m.url}`]);
       expect(document.querySelector('.ve-aviso-mail')?.textContent).toBe('Correo con tabla copiado al portapapeles. Presiona Ctrl + V en Gmail');
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+      abrir.mockRestore();
+      g.ClipboardItem = tenia;
+      document.querySelector('.ve-aviso-mail')?.remove();
+    }
+  });
+
+  it('caso especial: copia el mail sin abrir Gmail y avisa a quién y con qué asunto iba', async () => {
+    const m = armarMail(faltante, { emails: { 'PICCININI y ASOCIADOS S.A': 'a@b.com' }, periodo: '10/2025' });
+    const pasos: string[] = [];
+    const g = globalThis as { ClipboardItem?: unknown };
+    const tenia = g.ClipboardItem;
+    g.ClipboardItem = class {};
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async () => void pasos.push('copia') } });
+    const abrir = vi.spyOn(window, 'open').mockImplementation(() => (pasos.push('abre'), null));
+    try {
+      expect(await copiarSinAbrir(m)).toBe(true);
+      expect(pasos).toEqual(['copia']);
+      const aviso = document.querySelector('.ve-aviso-mail')?.textContent ?? '';
+      expect(aviso).toContain('Ctrl + V');
+      expect(aviso).toContain('Para: a@b.com');
+      expect(aviso).toContain('Asunto: ');
     } finally {
       delete (navigator as { clipboard?: unknown }).clipboard;
       abrir.mockRestore();
