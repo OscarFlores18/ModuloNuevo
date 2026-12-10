@@ -1047,7 +1047,8 @@ def marcar_errores(wb, errores: list[dict], operacion: str) -> None:
     def resaltar(ws, fila, hasta):
         for c in range(1, hasta + 1):
             celda = ws.cell(row=fila, column=c)
-            celda.font = negrita
+            # Negrita sin perder el color (las NC siguen en rojo).
+            celda.font = Font(bold=True, color=celda.font.color) if celda.font.color is not None else negrita
             if not str(celda.fill.start_color.rgb or "").endswith("FFFF00"):
                 celda.fill = rojo_claro
 
@@ -1169,6 +1170,35 @@ def conciliar_exacto(wb) -> None:
 AZUL_IVA = PatternFill(start_color="CCE8FF", end_color="CCE8FF", fill_type="solid")
 
 
+# «Banco …», «Bco. Galicia», «HSBC Bank», o el banco cargado solo con su marca
+# («BBVA», «ICBC»…). Solo cuenta junto con una nota de débito sin nada en ARCA.
+_ES_BANCO = re.compile(
+    r"\bBANCO\b|\bBANK\b|\bBCO\b|\bBBVA\b|\bHSBC\b|\bICBC\b|\bCREDICOOP\b|\bSUPERVIELLE\b|\bSANTANDER\b",
+    re.IGNORECASE,
+)
+
+
+def _debitos_bancarios_como_extracto(df_libro: pd.DataFrame, cuits_arca: pd.Series) -> pd.Series:
+    """Las notas de débito de un banco que no tiene ningún comprobante en ARCA en el
+    período son débitos del resumen bancario (comisiones, mantenimiento, IVA): se
+    computan con el resumen y no pasan por «Mis Comprobantes». Se tratan como un
+    extracto («no figura en ARCA (normal)»), no como un faltante a revisar.
+
+    Si el banco sí emite comprobantes electrónicos (ej. COMAFI), sus notas de débito
+    se cruzan como cualquier otra: ahí un faltante es real.
+    """
+    tipos = df_libro['Tipo'].copy()
+    if 'Proveedor' not in df_libro.columns or 'CUIT' not in df_libro.columns:
+        return tipos
+    en_arca = set(cuits_arca.map(_solo_digitos)) - {""}
+    tipo_txt = tipos.astype(str).str.lower()
+    es_nd = tipo_txt.str.contains(r"d[ée]bito", na=False) & ~tipo_txt.str.contains("extracto", na=False)
+    es_banco = df_libro['Proveedor'].astype(str).str.contains(_ES_BANCO, na=False)
+    sin_arca = ~df_libro['CUIT'].map(_solo_digitos).isin(en_arca)
+    tipos[es_nd & es_banco & sin_arca] = "Extracto Bancario"
+    return tipos
+
+
 def _es_nc(tipo) -> bool:
     t = str(tipo or "").lower()
     return ("crédito" in t or "credito" in t) and "factura" not in t
@@ -1245,6 +1275,7 @@ def pintar_iva_distinto(wb, operacion: str) -> int:
         arca_por_comp.setdefault(str(wa.cell(r, 1).value or comp).strip(), r)
 
     marcados: set[str] = set()
+    marcados_doc: set[tuple[str, str]] = set()
     for r in range(2, wx.max_row + 1):
         if str(wx.cell(r, 1).value or "").startswith("Partidas de ARCA"):
             break
@@ -1276,15 +1307,23 @@ def pintar_iva_distinto(wb, operacion: str) -> int:
                 wa.cell(fa, c).fill = AZUL_IVA
                 wa.cell(fa, c).font = Font(bold=True, color=wa.cell(fa, c).font.color)
         marcados.add(comp)
+        # El CUIT de ARCA: dos proveedores pueden compartir número de comprobante.
+        if fa and a_doc:
+            marcados_doc.add((_solo_digitos(wa.cell(fa, a_doc).value), comp))
 
     if marcados and "Resumen" in wb.sheetnames:
         wr = wb["Resumen"]
         cr = _columnas(wr)
         r_tipo, r_pto, r_num = cr.get("tipo"), cr.get("punto de venta"), cr.get("número desde")
+        r_doc = next((v for k, v in cr.items() if k.startswith("nro. doc")), None)
         if r_tipo and r_pto and r_num:
             for r in range(2, wr.max_row + 1):
                 comp = _comp_arca(wr.cell(r, r_tipo).value, wr.cell(r, r_pto).value, wr.cell(r, r_num).value)
-                if comp in marcados:
+                if r_doc and marcados_doc:
+                    marcar = (_solo_digitos(wr.cell(r, r_doc).value), comp) in marcados_doc
+                else:
+                    marcar = comp in marcados
+                if marcar:
                     for c in range(1, wr.max_column + 1):
                         wr.cell(r, c).fill = AZUL_IVA
                         wr.cell(r, c).font = Font(bold=True, color=wr.cell(r, c).font.color)
@@ -1626,8 +1665,11 @@ def procesar_cruce(
         for col in nuevas_cols[6:22]:
             df_xubio[col] = df_xubio[col].apply(parse_num)
 
+    if operacion == "Compras" and col_doc_arca is not None:
+        df_xubio['Tipo'] = _debitos_bancarios_como_extracto(df_xubio, df_arca_temp[col_doc_arca])
+
     c_fec_x_clean = next((c for c in df_xubio.columns if 'fecha' in str(c).lower()), None)
-    if c_fec_x_clean: 
+    if c_fec_x_clean:
         df_xubio = df_xubio.dropna(subset=[c_fec_x_clean])
         df_xubio = df_xubio[df_xubio[c_fec_x_clean].astype(str).str.strip() != '']
         df_xubio = df_xubio[~df_xubio[c_fec_x_clean].astype(str).str.upper().str.contains('TOTAL', na=False)]
@@ -2231,20 +2273,35 @@ def procesar_cruce(
     cols_faltantes = get_money_cols(ws_faltantes)
     aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, cols_faltantes)
 
-    # Notas de crédito en «Mis Comprobantes»: se ven en negativo y con letra
-    # roja (el azul es solo para las diferencias de IVA). Solo cambia el formato: el valor guardado sigue positivo (las
-    # columnas «Ajustado» ya le ponen el signo y nada más se toca).
-    if col_tipo_arca:
-        fmt_nc = '-#,##0.00;#,##0.00;"-"'
-        cols_nc = [c for c in money_cols_arca if c not in (idx_iva_ajust, idx_tot_ajust)]
-        for r in range(2, max_row_arca + 1):
-            tipo = str(ws_arca[f"{col_tipo_arca}{r}"].value or "").lower()
-            if ("crédito" in tipo or "credito" in tipo) and "factura" not in tipo:
-                for c in range(1, n_col_arca + 1):
-                    celda = ws_arca.cell(r, c)
-                    celda.font = Font(bold=celda.font.bold, color="C00000")
-                for c in cols_nc:
-                    ws_arca.cell(r, c).number_format = fmt_nc
+    # Notas de crédito: letra roja y en negativo en todas las hojas (el azul es
+    # solo para las diferencias de IVA). ARCA las trae en positivo: ahí solo cambia
+    # el formato, el valor guardado no se toca (las columnas «Ajustado» ya le
+    # ponen el signo). El Libro IVA ya las trae en negativo: solo la letra.
+    fmt_nc = '-#,##0.00;#,##0.00;"-"'
+
+    def pintar_nc(ws, hasta_fila: int, cols_monto: list[int]) -> list[int]:
+        col_tipo = get_col_letter_by_name(ws, 'tipo')
+        if not col_tipo:
+            return []
+        ancho = ws.max_column
+        filas_nc = []
+        for r in range(2, hasta_fila + 1):
+            tipo = str(ws[f"{col_tipo}{r}"].value or "").lower()
+            if not (("crédito" in tipo or "credito" in tipo) and "factura" not in tipo):
+                continue
+            filas_nc.append(r)
+            for c in range(1, ancho + 1):
+                celda = ws.cell(r, c)
+                celda.font = Font(bold=celda.font.bold, color="C00000")
+            for c in cols_monto:
+                celda = ws.cell(r, c)
+                if isinstance(celda.value, (int, float)) and not isinstance(celda.value, bool) and celda.value > 0:
+                    celda.number_format = fmt_nc
+        return filas_nc
+
+    pintar_nc(ws_arca, max_row_arca, [c for c in money_cols_arca if c not in (idx_iva_ajust, idx_tot_ajust)])
+    pintar_nc(ws_xubio, max_row_xubio, [c for c in money_cols_xubio if c < idx_s_iva])
+    nc_faltantes = pintar_nc(ws_faltantes, ws_faltantes.max_row, cols_faltantes)
 
     # Totales de los faltantes, separados por una fila vacía: el CSV para Xubio
     # lee la tabla hasta la primera fila vacía, así que no los toma.
@@ -2255,21 +2312,30 @@ def procesar_cruce(
         ws_faltantes.cell(f_tot, 1, "TOTALES").font = bold_font
         ws_faltantes.cell(f_tot + 1, 1, "TOTAL DE FACTURAS").font = bold_font
         ws_faltantes.cell(f_tot + 1, 2, n_falt).font = bold_font
+        # Las NC están guardadas en positivo pero se ven en negativo: restan.
+        tipo_f = get_col_letter_by_name(ws_faltantes, 'tipo') if nc_faltantes else None
         for c in cols_faltantes:
             let = get_column_letter(c)
-            celda = ws_faltantes.cell(f_tot, c, f"=SUM({let}2:{let}{fila_fin})")
+            formula = f"=SUM({let}2:{let}{fila_fin})"
+            if tipo_f:
+                formula += f'-2*SUMIFS({let}2:{let}{fila_fin},{tipo_f}2:{tipo_f}{fila_fin},"*Nota de Cr*",{let}2:{let}{fila_fin},">0")'
+            celda = ws_faltantes.cell(f_tot, c, formula)
             celda.font = bold_font
             celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
     if not df_faltantes_usd_pesos.empty:
         cols_usd = get_money_cols(ws_usd)
         fin_usd = ws_usd.max_row
         aplicar_moneda(ws_usd, fin_usd, fin_usd, cols_usd)
+        tipo_u = get_col_letter_by_name(ws_usd, 'tipo') if pintar_nc(ws_usd, fin_usd, cols_usd) else None
         # Total en pesos de cada importe, con fórmula (como en Excel a mano).
         fila_total = fin_usd + 2
         ws_usd.cell(fila_total, 1, "TOTAL").font = Font(bold=True)
         for c in cols_usd:
             letra = get_column_letter(c)
-            celda = ws_usd.cell(fila_total, c, f"=SUM({letra}2:{letra}{fin_usd})")
+            formula = f"=SUM({letra}2:{letra}{fin_usd})"
+            if tipo_u:
+                formula += f'-2*SUMIFS({letra}2:{letra}{fin_usd},{tipo_u}2:{tipo_u}{fin_usd},"*Nota de Cr*",{letra}2:{letra}{fin_usd},">0")'
+            celda = ws_usd.cell(fila_total, c, formula)
             celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
             celda.font = Font(bold=True)
 

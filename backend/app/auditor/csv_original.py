@@ -144,6 +144,31 @@ def filtrar_csv_arca(contenido: bytes, operacion: str, buscadas: dict[Clave, str
     return b"".join(salida), faltan
 
 
+def zip_como_arca(zip_original: bytes, csv_nuevo: bytes) -> bytes | None:
+    """El .zip de ARCA con otro contenido en su CSV: mismo nombre de adentro, misma
+    fecha y misma compresión. Antes se rearmaba con otro nombre («Partidas de ARCA…»)
+    y Xubio no lo tomaba; así lo único que cambia son las líneas que no van.
+    None si lo que bajó ARCA no es un .zip (se sube entero)."""
+    if not zip_original.startswith(b"PK"):
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_original)) as z:
+            infos = [i for i in z.infolist() if i.filename.lower().endswith(".csv")]
+            if len(infos) != 1:
+                return None
+            original = infos[0]
+    except zipfile.BadZipFile:
+        return None
+    info = zipfile.ZipInfo(original.filename, date_time=original.date_time)
+    info.compress_type = original.compress_type
+    info.external_attr = original.external_attr
+    info.create_system = original.create_system
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr(info, csv_nuevo)
+    return buffer.getvalue()
+
+
 def unir_partes(partes: list[bytes]) -> bytes:
     """Las partes que bajó ARCA (un período largo se pide en tramos) en un solo
     CSV: el encabezado una vez y las filas de cada parte tal cual."""

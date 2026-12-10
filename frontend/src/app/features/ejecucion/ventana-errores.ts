@@ -1256,7 +1256,7 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
       : aviso === 'a_cargar'
         ? 'Le pide al cliente que las cargue él en Xubio y descarga el Excel de las partidas para adjuntarlo'
         : '';
-  const ayuda = `${queDice ? `${queDice}. ` : ''}${destino}. El mail con la tabla queda copiado: pegalo en Gmail con Ctrl+V.`;
+  const ayuda = `${queDice ? `${queDice}. ` : ''}${destino}. El mail con la tabla queda copiado: pegalo en Gmail con Ctrl + V.`;
   const id = String(mailsArmados.size + 1);
   mailsArmados.set(id, m);
   // Al pedir que las carguen, va con el Excel de las partidas (se descarga para adjuntarlo).
@@ -1264,8 +1264,7 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   // Debajo, cómo sigue: Gmail se abre adelante y tapa el aviso de «copiado».
   return (
     `<span class="ve-mail-con-pista"><a class="ve-boton ve-boton-gmail" data-mail="${id}"${aviso ? ` data-aviso="${aviso}"` : ''} href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>` +
-    '<span class="ve-mail-pista">Copia el mensaje: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>' +
-    `<button type="button" class="ve-mail-manual" data-mail-copiar="${id}" title="Copia el mail con la tabla sin abrir Gmail: para mandarlo desde otro lado o cambiarlo antes">Caso especial: solo copiar el mail</button></span>`
+    `<button type="button" class="ve-mail-manual" data-mail-copiar="${id}" title="Caso especial: copia el mail con la tabla sin abrir Gmail, para mandarlo desde otro lado o cambiarlo antes">Solo copiar</button></span>`
   );
 }
 
@@ -1275,8 +1274,8 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
  */
 const BARRA_MAIL_TODOS =
   '<div class="ve-mail-todos" data-mail-todos hidden>' +
-  '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Subir todos a Gmail</button>' +
-  '<span class="ve-mail-pista">Copia todo en un solo mail: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>' +
+  '<span class="ve-mail-pista">¿Varios avisos para el mismo cliente? Mandalos juntos.</span>' +
+  '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail y lo copia: pegalo en Gmail con Ctrl + V (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Todo en un solo mail</button>' +
   '</div>';
 
 /**
@@ -1744,7 +1743,7 @@ function bloqueResumen(
         return {
           pendientes,
           html: `<span class="ve-kpi-mod${pendientes ? ' ve-kpi-mod-mal' : ''}">
-            <span class="ve-kpi-op">${esc(r.operacion)}</span>
+            <span class="ve-kpi-mod-cab"><span class="ve-kpi-op">${esc(r.operacion)}</span><span class="ve-kpi-mod-estado">${pendientes ? `${pendientes} a gestionar` : '✓ Al día'}</span></span>
             <span class="ve-kpi-num"><b>${r.coinciden}</b> de ${r.arca} comprobantes de ARCA coinciden con Xubio</span>
           </span>`,
         };
@@ -1905,7 +1904,7 @@ export function mostrarVentanaDeErrores(
         ${vacio}
         ${lista}
       </div>`),
-    width: 'min(1080px, calc(96vw / var(--zoom)))',
+    width: 'min(1480px, 94vw)',
     customClass: { popup: 've-popup' },
     confirmButtonText: 'Cerrar',
     showCloseButton: true,
