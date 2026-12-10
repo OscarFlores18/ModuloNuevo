@@ -1166,6 +1166,131 @@ def conciliar_exacto(wb) -> None:
         )
 
 
+AZUL_IVA = PatternFill(start_color="CCE8FF", end_color="CCE8FF", fill_type="solid")
+
+
+def _es_nc(tipo) -> bool:
+    t = str(tipo or "").lower()
+    return ("crédito" in t or "credito" in t) and "factura" not in t
+
+
+def _comp_arca(tipo, pto, num) -> str | None:
+    """«A-00001-00000123» de una fila de ARCA (tipo «1 - Factura A»)."""
+    tipo = str(tipo or "").strip()
+    if not tipo or pto in (None, "") or num in (None, ""):
+        return None
+    try:
+        return f"{tipo[-1:].upper()}-{int(float(pto)):05d}-{int(float(num)):08d}"
+    except (TypeError, ValueError):
+        return None
+
+
+def _estado_iva(iva_libro: float, tot_libro: float, iva_arca: float, tot_arca: float) -> str:
+    """La misma regla que `formula_estado`, en Python."""
+    di, dt = iva_libro - iva_arca, tot_libro - tot_arca
+    if abs(di) <= 0.02 and abs(dt) <= 0.02:
+        return "Ok"
+    if iva_arca == 0 and tot_arca == 0:
+        return "Faltante en ARCA"
+    if abs(dt) > TOLERANCIA_IMPORTE:
+        return "Importe distinto"
+    if abs(di) <= max(TOLERANCIA_IMPORTE, abs(iva_arca) * 0.0005):
+        return "Ok (redondeo)"
+    return "IVA distinto"
+
+
+def pintar_iva_distinto(wb, operacion: str) -> int:
+    """Pinta de azul clarito (fondo real, no formato condicional) las filas con
+    «IVA distinto» en «Libro Iva», su par en «Mis Comprobantes» y en «Resumen».
+
+    El estado lo da una fórmula de Excel que openpyxl no calcula: acá se repite
+    la cuenta con los valores de las celdas y la misma regla (`_estado_iva`).
+    Devuelve cuántas filas del libro quedaron marcadas."""
+    if "Mis Comprobantes" not in wb.sheetnames or "Libro Iva" not in wb.sheetnames:
+        return 0
+    wa, wx = wb["Mis Comprobantes"], wb["Libro Iva"]
+    ca, cx = _columnas(wa), _columnas(wx)
+    a_tipo, a_pto, a_num = ca.get("tipo"), ca.get("punto de venta"), ca.get("número desde")
+    a_doc = next((v for k, v in ca.items() if k.startswith("nro. doc")), None)
+    a_iva = ca.get("total iva") or ca.get("iva")
+    a_tot = ca.get("imp. total")
+    a_tc = ca.get("tipo cambio")
+    a_hasta = ca.get("total ajustado", wa.max_column)
+    x_tipo, x_comp, x_cuit = cx.get("tipo"), cx.get("comprobante"), cx.get("cuit")
+    x_tot, x_est = cx.get("total"), cx.get("estado conciliación")
+    x_ivas = [c for k, c in cx.items() if "iva" in k and "%" in k]
+    if not all((a_tipo, a_pto, a_num, a_iva, a_tot, x_comp, x_tot, x_est)):
+        return 0
+
+    # ARCA: importes ya con signo y tipo de cambio (como «IVA/Total Ajustado»).
+    arca_por_clave: dict[tuple, list[int]] = {}
+    arca_por_comp: dict[str, int] = {}
+    importes: dict[int, tuple[float, float]] = {}
+    for r in range(2, wa.max_row + 1):
+        if str(wa.cell(r, 1).value or "").startswith("Partidas del Libro IVA"):
+            break
+        tipo = wa.cell(r, a_tipo).value
+        comp = _comp_arca(tipo, wa.cell(r, a_pto).value, wa.cell(r, a_num).value)
+        if not comp:
+            continue
+        signo = -1 if _es_nc(tipo) else 1
+        tc = _numero(wa.cell(r, a_tc).value) if a_tc else None
+        tc = tc if tc and tc > 1 else 1.0
+        iva = abs(_numero(wa.cell(r, a_iva).value) or 0.0) * signo * tc
+        tot = abs(_numero(wa.cell(r, a_tot).value) or 0.0) * signo * tc
+        importes[r] = (iva, tot)
+        if a_doc:
+            arca_por_clave.setdefault(_clave_fila(wa.cell(r, a_doc).value, comp, tipo), []).append(r)
+        # Ventas busca por la columna A (la clave del VLOOKUP): el primero gana.
+        arca_por_comp.setdefault(str(wa.cell(r, 1).value or comp).strip(), r)
+
+    marcados: set[str] = set()
+    for r in range(2, wx.max_row + 1):
+        if str(wx.cell(r, 1).value or "").startswith("Partidas de ARCA"):
+            break
+        estado = wx.cell(r, x_est).value
+        # Solo las filas que concilia la fórmula: las que ya tienen un estado
+        # escrito (duplicado, letra distinta…) se dejan como están.
+        if not (isinstance(estado, str) and estado.startswith("=IF(")):
+            continue
+        comp = str(wx.cell(r, x_comp).value or "").strip()
+        tipo = wx.cell(r, x_tipo).value if x_tipo else ""
+        if not comp or "extracto" in str(tipo or "").lower():
+            continue
+        fa = None
+        if operacion == "Compras" and a_doc and x_cuit:
+            lista = arca_por_clave.get(_clave_fila(wx.cell(r, x_cuit).value, comp, tipo))
+            fa = lista.pop(0) if lista else None
+        else:
+            fa = arca_por_comp.get(comp)
+        iva_arca, tot_arca = importes.get(fa, (0.0, 0.0))
+        iva_libro = sum(_numero(wx.cell(r, c).value) or 0.0 for c in x_ivas)
+        tot_libro = _numero(wx.cell(r, x_tot).value) or 0.0
+        if _estado_iva(iva_libro, tot_libro, iva_arca, tot_arca) != "IVA distinto":
+            continue
+        for c in range(1, x_est + 1):
+            wx.cell(r, c).fill = AZUL_IVA
+            wx.cell(r, c).font = Font(bold=True, color=wx.cell(r, c).font.color)
+        if fa:
+            for c in range(1, a_hasta + 1):
+                wa.cell(fa, c).fill = AZUL_IVA
+                wa.cell(fa, c).font = Font(bold=True, color=wa.cell(fa, c).font.color)
+        marcados.add(comp)
+
+    if marcados and "Resumen" in wb.sheetnames:
+        wr = wb["Resumen"]
+        cr = _columnas(wr)
+        r_tipo, r_pto, r_num = cr.get("tipo"), cr.get("punto de venta"), cr.get("número desde")
+        if r_tipo and r_pto and r_num:
+            for r in range(2, wr.max_row + 1):
+                comp = _comp_arca(wr.cell(r, r_tipo).value, wr.cell(r, r_pto).value, wr.cell(r, r_num).value)
+                if comp in marcados:
+                    for c in range(1, wr.max_column + 1):
+                        wr.cell(r, c).fill = AZUL_IVA
+                        wr.cell(r, c).font = Font(bold=True, color=wr.cell(r, c).font.color)
+    return len(marcados)
+
+
 def _etiqueta_xubio(item: dict) -> str:
     f = {c["columna"]: c["valor"] for c in item.get("fila", [])}
     tipo = str(f.get("Tipo") or "").lower()
@@ -1656,7 +1781,9 @@ def procesar_cruce(
                 
         if arca_map['exe']:
             ek = next((k for k in row.keys() if 'exent' in str(k).lower() or 'no gravado' in str(k).lower()), 'Exento')
-            nueva_fila[arca_map['exe']] = abs(parse_num(row.get(ek))) * signo_nc
+            # Con el signo que trae (en una FC el no gravado puede venir negativo).
+            exento = parse_num(row.get(ek))
+            nueva_fila[arca_map['exe']] = -abs(exento) if es_nota_credito else exento
                 
         if arca_map['iva']:
             ivas = [parse_num(row.get(c)) for c in row.keys() if 'iva' in str(c).lower() and '%' in str(c)]
@@ -2101,7 +2228,38 @@ def procesar_cruce(
     
     aplicar_moneda(ws_arca, max_row_arca, t_a3, money_cols_arca, filas_a_saltar)
     aplicar_moneda(ws_xubio, max_row_xubio, t_x3, money_cols_xubio, filas_a_saltar_xubio, fila_titulo_xubio, idx_v_iva)
-    aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, get_money_cols(ws_faltantes))
+    cols_faltantes = get_money_cols(ws_faltantes)
+    aplicar_moneda(ws_faltantes, ws_faltantes.max_row, ws_faltantes.max_row, cols_faltantes)
+
+    # Notas de crédito en «Mis Comprobantes»: se ven en negativo y con letra
+    # roja (el azul es solo para las diferencias de IVA). Solo cambia el formato: el valor guardado sigue positivo (las
+    # columnas «Ajustado» ya le ponen el signo y nada más se toca).
+    if col_tipo_arca:
+        fmt_nc = '-#,##0.00;#,##0.00;"-"'
+        cols_nc = [c for c in money_cols_arca if c not in (idx_iva_ajust, idx_tot_ajust)]
+        for r in range(2, max_row_arca + 1):
+            tipo = str(ws_arca[f"{col_tipo_arca}{r}"].value or "").lower()
+            if ("crédito" in tipo or "credito" in tipo) and "factura" not in tipo:
+                for c in range(1, n_col_arca + 1):
+                    celda = ws_arca.cell(r, c)
+                    celda.font = Font(bold=celda.font.bold, color="C00000")
+                for c in cols_nc:
+                    ws_arca.cell(r, c).number_format = fmt_nc
+
+    # Totales de los faltantes, separados por una fila vacía: el CSV para Xubio
+    # lee la tabla hasta la primera fila vacía, así que no los toma.
+    n_falt = ws_faltantes.max_row - 1
+    if n_falt > 0:
+        f_tot = ws_faltantes.max_row + 2
+        fila_fin = ws_faltantes.max_row
+        ws_faltantes.cell(f_tot, 1, "TOTALES").font = bold_font
+        ws_faltantes.cell(f_tot + 1, 1, "TOTAL DE FACTURAS").font = bold_font
+        ws_faltantes.cell(f_tot + 1, 2, n_falt).font = bold_font
+        for c in cols_faltantes:
+            let = get_column_letter(c)
+            celda = ws_faltantes.cell(f_tot, c, f"=SUM({let}2:{let}{fila_fin})")
+            celda.font = bold_font
+            celda.number_format = '#,##0.00;[Red]-#,##0.00;"-"'
     if not df_faltantes_usd_pesos.empty:
         cols_usd = get_money_cols(ws_usd)
         fin_usd = ws_usd.max_row
@@ -2163,6 +2321,13 @@ def procesar_cruce(
         agregar_hoja_resumen(wb, operacion, df_arca_resumen, df_faltantes_arca, df_faltantes_xubio)
     except Exception as exc:
         log(f"      [AVISO] No se pudo armar la hoja Resumen de {operacion}: {exc}")
+    # Diferencia de IVA: fondo azul clarito en «Libro Iva», «Mis Comprobantes» y «Resumen».
+    try:
+        n_iva = pintar_iva_distinto(wb, operacion)
+        if n_iva:
+            log(f"      [INFO] {n_iva} comprobante(s) con IVA distinto marcados en azul.")
+    except Exception as exc:
+        log(f"      [AVISO] No se pudieron marcar las diferencias de IVA de {operacion}: {exc}")
 
     guardar_excel(wb, ruta_salida)
     log(f"      [OK] Control de facturas generado: {ruta_salida}")

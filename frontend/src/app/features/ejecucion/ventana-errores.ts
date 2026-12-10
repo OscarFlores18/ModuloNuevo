@@ -1224,6 +1224,22 @@ export async function abrirMail(m: MailArmado, pegar?: () => Promise<void>, adju
   window.open(m.urlConTexto ?? m.url, '_blank', 'noopener,noreferrer');
 }
 
+/**
+ * La opción manual, para los casos especiales: copia el mail con la tabla y NO abre
+ * Gmail. Se pega donde haga falta (otra cuenta, Outlook, un mail ya empezado) y se
+ * edita antes de mandarlo. El aviso dice a quién y con qué asunto iba.
+ */
+export async function copiarSinAbrir(m: MailArmado, adjunto = ''): Promise<boolean> {
+  if (!(await copiarMailConFormato(m))) {
+    avisoMail('No se pudo copiar el correo. Probá con «Consultar al cliente», que abre Gmail con el texto.', 'error');
+    return false;
+  }
+  const asunto = new URL(m.url).searchParams.get('su') ?? '';
+  const datos = [m.para && `Para: ${m.para}`, asunto && `Asunto: ${asunto}`].filter(Boolean).join(' · ');
+  avisoMail(`Correo con tabla copiado. Pegalo con Ctrl + V donde lo vayas a mandar y editalo antes de enviarlo.${datos ? ` ${datos.replace(/\.?$/, '.')}` : ''}${adjunto}`);
+  return true;
+}
+
 /** «✉ Consultar al cliente»: abre Gmail con el mail armado (o bloqueado en Empleado). */
 function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOperacion = false, aviso?: AvisoCarga): string {
   // Con Ventas y Compras en el mismo bloque hay un mail por operación: el botón dice cuál.
@@ -1248,7 +1264,8 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   // Debajo, cómo sigue: Gmail se abre adelante y tapa el aviso de «copiado».
   return (
     `<span class="ve-mail-con-pista"><a class="ve-boton ve-boton-gmail" data-mail="${id}"${aviso ? ` data-aviso="${aviso}"` : ''} href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" title="${esc(ayuda)}">${texto}</a>` +
-    '<span class="ve-mail-pista">Copia el mensaje: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span></span>'
+    '<span class="ve-mail-pista">Copia el mensaje: pegalo en Gmail con <kbd>Ctrl</kbd> + <kbd>V</kbd></span>' +
+    `<button type="button" class="ve-mail-manual" data-mail-copiar="${id}" title="Copia el mail con la tabla sin abrir Gmail: para mandarlo desde otro lado o cambiarlo antes">Caso especial: solo copiar el mail</button></span>`
   );
 }
 
@@ -2129,15 +2146,18 @@ export function mostrarVentanaDeErrores(
       contarAplicar();
       for (const grupo of popup.querySelectorAll<HTMLElement>('.ve-grupo')) sincronizar(grupo);
       // «Consultar al cliente»: el mail con la tabla queda copiado mientras se abre Gmail.
+      // La opción manual (`copiarSinAbrir`) hace lo mismo pero sin abrir Gmail.
       popup.addEventListener('click', (ev) => {
-        const boton = (ev.target as HTMLElement).closest<HTMLElement>('a[data-mail]');
-        const id = boton?.dataset['mail'] ?? '';
-        const m = mailsArmados.get(id);
+        const boton = (ev.target as HTMLElement).closest<HTMLElement>('a[data-mail], button[data-mail-copiar]');
+        const id = boton?.dataset['mail'] ?? boton?.dataset['mailCopiar'] ?? '';
+        const m = boton ? mailsArmados.get(id) : undefined;
         if (!boton || !m) return;
         ev.preventDefault();
         const adjunto = adjuntos.get(id);
         const descargar = adjunto && contexto.descargarExcelFaltantes;
-        void abrirMail(m, contexto.pegarEnGmail, descargar ? ' El Excel de las partidas se descargó: adjuntalo al mail.' : '');
+        const avisoAdjunto = descargar ? ' El Excel de las partidas se descargó: adjuntalo al mail.' : '';
+        if (boton.dataset['mailCopiar']) void copiarSinAbrir(m, avisoAdjunto);
+        else void abrirMail(m, contexto.pegarEnGmail, avisoAdjunto);
         if (descargar) {
           descargar(adjunto.cliente, adjunto.operacion).catch(() =>
             avisoMail('No se pudo descargar el Excel de las partidas para adjuntar.', 'error'),

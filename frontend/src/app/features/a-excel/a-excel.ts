@@ -1549,8 +1549,8 @@ export class PasarAExcel implements OnDestroy {
     const sinProducto = this.agrupado() ? 0 : l.items.filter((_, i) => !this.productoDe(i)).length;
     const errores = this.aMirar().filter((v) => v.nivel === 'error').length;
     const avisos = [
-      `El bot abre Xubio, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel.`,
-      'La ventana de Chrome queda abierta: revisalo ahí y apretá «Importar».',
+      `El bot abre Xubio, entra a ${f.empresa}, carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo.`,
+      'Al terminar te avisa lo que contestó Xubio.',
       'Importar no se deshace: si ya la subiste, no lo hagas de nuevo (quedaría repetida).',
     ];
     if (errores) avisos.unshift(`Quedan ${errores} ${errores === 1 ? 'dato mal leído' : 'datos mal leídos'} sin corregir.`);
@@ -1666,7 +1666,7 @@ export class PasarAExcel implements OnDestroy {
       [
         ...lote.avisos,
         `Va un solo Excel con ${n} facturas separadas (una por tique, cada una con su número): Xubio no las junta.`,
-        `El bot abre Xubio, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel. Revisalo en Chrome y apretá «Importar».`,
+        `El bot abre Xubio, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo. Al terminar te avisa lo que contestó Xubio.`,
         'Importar no se deshace: si alguno ya está subido, quedaría repetido.',
       ],
     );

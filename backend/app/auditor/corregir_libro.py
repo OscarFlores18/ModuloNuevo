@@ -86,12 +86,23 @@ def _cabecera(ws) -> tuple[int, dict[str, int]]:
 
 def _signo_de_nota(ws, fila: int, fila_tit: int, es_nc: bool) -> None:
     """En el Libro IVA propio las notas de crédito van en negativo: si cambia el tipo,
-    cambia el signo de todos los importes de la fila (si no, la factura restaría)."""
+    cambia el signo de todos los importes de la fila (si no, la factura restaría).
+
+    Se invierte la fila entera en vez de forzar cada importe a positivo/negativo:
+    una factura puede traer un no gravado negativo y tiene que seguir restando."""
     titulos = {TITULOS_GUARDADO[c].lower() for c in IMPORTES}
-    for c in range(1, ws.max_column + 1):
-        celda = ws.cell(fila, c)
-        if str(ws.cell(fila_tit, c).value or "").strip().lower() in titulos and isinstance(celda.value, (int, float)):
-            celda.value = (-abs(celda.value) if es_nc else abs(celda.value)) or 0
+    celdas = [
+        ws.cell(fila, c) for c in range(1, ws.max_column + 1)
+        if str(ws.cell(fila_tit, c).value or "").strip().lower() in titulos
+        and isinstance(ws.cell(fila, c).value, (int, float))
+    ]
+    # Hoy es NC si la fila suma en negativo (el total manda; sin total, la suma).
+    total_tit = TITULOS_GUARDADO.get("total", "total").lower()
+    total = next((c.value for c in celdas if str(ws.cell(fila_tit, c.column).value or "").strip().lower() == total_tit), None)
+    hoy_nc = (total if total is not None else sum(c.value for c in celdas)) < 0
+    if hoy_nc != es_nc:
+        for celda in celdas:
+            celda.value = -celda.value or 0
 
 
 def corregir_libro(origen: Path | str, destino: Path | str, cambios: list[dict]) -> dict:

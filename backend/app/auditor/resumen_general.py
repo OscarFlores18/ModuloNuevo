@@ -169,9 +169,10 @@ def _filas_libro(df_libro: pd.DataFrame, columnas: list[str]) -> list[list]:
             fila[i_doc] = _celda(r.get("CUIT"))
         if i_den is not None:
             fila[i_den] = _celda(r.get("Proveedor", r.get("Cliente")))
-        for i, v in zip(i_tot, valores):
+        for n, (i, v) in enumerate(zip(i_tot, valores)):
             if i is not None and v:
-                fila[i] = round(abs(v) * signo, 2)
+                # El no gravado / exento (2º) va con su signo en una factura: puede ser negativo.
+                fila[i] = round(v if n == 1 and signo == 1 else abs(v) * signo, 2)
         filas.append(fila)
     return filas
 

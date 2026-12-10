@@ -89,6 +89,25 @@
       <div class="mf-barra" role="progressbar" [attr.aria-valuenow]="progreso()" aria-valuemin="0" aria-valuemax="100" aria-label="Avance del control">
         <div class="mf-barra-relleno" [style.width.%]="progreso()"></div>
       </div>
+      <!-- Lo último que hizo el bot, en una línea discreta -->
+      <app-registro-control class="mt-2" [lineas]="store.log()" />
+    }
+
+    <!-- 2. Pestañas: lo que hay que hacer primero; los clientes y sus Excel al lado -->
+    @if (hayTareas()) {
+      <div class="ej-pestanas" role="tablist" aria-label="Qué ver del control">
+        <button type="button" role="tab" id="tab-tareas" class="ej-pestana" aria-controls="t-tareas" [attr.aria-selected]="vista() === 'tareas'" [attr.tabindex]="vista() === 'tareas' ? 0 : -1" (click)="pestana.set('tareas')" (keydown.arrowRight)="pestana.set('clientes')" data-tour="tareas">
+          Qué hay que hacer
+          @if (pendientes()) {
+            <span class="ej-pestana-num" [class.ej-pestana-num-grave]="conteoErrores().grave">{{ pendientes() }}</span>
+          } @else {
+            <span class="ej-pestana-num ej-pestana-num-ok" aria-label="todo hecho">✓</span>
+          }
+        </button>
+        <button type="button" role="tab" id="tab-clientes" class="ej-pestana" aria-controls="t-clientes" [attr.aria-selected]="vista() === 'clientes'" [attr.tabindex]="vista() === 'clientes' ? 0 : -1" (click)="pestana.set('clientes')" (keydown.arrowLeft)="pestana.set('tareas')" data-tour="clientes-ej">
+          Clientes y archivos <span class="ej-pestana-num ej-pestana-num-tenue">{{ clientes().length }}</span>
+        </button>
+      </div>
     }
   </section>
 
@@ -108,23 +127,6 @@
         <button type="button" class="mf-btn mf-btn-peligro" (click)="store.responder('cancelar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Cancelar todo</button>
       </div>
     </section>
-  }
-
-  <!-- 2. Pestañas: lo que hay que hacer primero; los clientes y sus Excel al lado -->
-  @if (hayTareas()) {
-    <div class="ej-pestanas" role="tablist" aria-label="Qué ver del control">
-      <button type="button" role="tab" id="tab-tareas" class="ej-pestana" aria-controls="t-tareas" [attr.aria-selected]="vista() === 'tareas'" [attr.tabindex]="vista() === 'tareas' ? 0 : -1" (click)="pestana.set('tareas')" (keydown.arrowRight)="pestana.set('clientes')" data-tour="tareas">
-        Qué hay que hacer
-        @if (pendientes()) {
-          <span class="ej-pestana-num" [class.ej-pestana-num-grave]="conteoErrores().grave">{{ pendientes() }}</span>
-        } @else {
-          <span class="ej-pestana-num ej-pestana-num-ok" aria-label="todo hecho">✓</span>
-        }
-      </button>
-      <button type="button" role="tab" id="tab-clientes" class="ej-pestana" aria-controls="t-clientes" [attr.aria-selected]="vista() === 'clientes'" [attr.tabindex]="vista() === 'clientes' ? 0 : -1" (click)="pestana.set('clientes')" (keydown.arrowLeft)="pestana.set('tareas')" data-tour="clientes-ej">
-        Clientes y archivos <span class="ej-pestana-num ej-pestana-num-tenue">{{ clientes().length }}</span>
-      </button>
-    </div>
   }
 
   <!-- Qué hay que hacer: los hallazgos como órdenes, en el orden en que conviene hacerlas -->
@@ -374,7 +376,7 @@
               @if (!activa() && c.pendientes) {
                 <div class="ej-cli-tareas">
                   <span><strong>{{ c.pendientes }} {{ c.pendientes === 1 ? 'tarea' : 'tareas' }}</strong> por hacer con este cliente</span>
-                  <button type="button" class="mf-btn" (click)="verTareasDe(c.nombre)">Ver sus tareas →</button>
+                  <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="verTareasDe(c.nombre)">Ver sus tareas →</button>
                 </div>
               }
               @for (p of c.problemas; track p.titulo) {
@@ -463,16 +465,12 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></svg>
                 </button>
               }
-              <a [routerLink]="['/ejecuciones', h.id]" class="ej-hist-item" [class.activo]="h.id === e?.id" [attr.aria-current]="h.id === e?.id ? 'page' : null" [title]="tituloHist(h) + (h.nombres?.length ? ' · ' + clientesHist(h) : '')">
+              <a [routerLink]="['/ejecuciones', h.id]" [class]="'ej-hist-item ' + claseResultado(h)" [class.activo]="h.id === e?.id" [attr.aria-current]="h.id === e?.id ? 'page' : null" [title]="tituloHist(h) + (h.nombres?.length ? ' · ' + clientesHist(h) : '') + ' · ' + insH.texto">
                 <span class="ej-hist-fila">
-                  <span class="ej-hist-periodo">{{ tituloHist(h) }}</span>
-                  <span class="mf-punto shrink-0" [class]="'ej-hist-punto ej-hist-' + h.estado" [class.mf-latido]="insH.latido" [title]="insH.texto"></span>
+                  <span class="ej-hist-cliente">{{ clienteHist(h) }}</span>
+                  <span class="ej-hist-res" [class.mf-latido]="insH.latido">{{ resultadoCorto(h) }}</span>
                 </span>
-                <span class="ej-hist-meta">{{ metaHist(h) }}</span>
-                @if (h.nombres?.length) {
-                  <span class="ej-hist-clientes">{{ clientesHist(h) }}</span>
-                }
-                <span class="ej-hist-res" [class]="'ej-hist-res ' + claseResultado(h)">{{ textoResultado(h) }}</span>
+                <span class="ej-hist-meta"><span class="ej-hist-periodo">{{ tituloHist(h) }}</span><span class="ej-hist-hora">{{ horaDe(h.creada) }}</span></span>
               </a>
             </li>
           }

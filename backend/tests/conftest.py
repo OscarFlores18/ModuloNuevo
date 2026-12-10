@@ -85,6 +85,26 @@ def _gemini_sin_memoria_de_opciones(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _nunca_xubio_de_verdad(monkeypatch):
+    """La subida a Xubio aprieta «Importar» sola: un test que se olvide de poner su bot
+    falso falla acá, en vez de abrir Xubio y subir algo de verdad."""
+    from backend.app.services import importacion_xubio
+
+    def _prohibido(*a, **k):
+        raise AssertionError("Un test intentó abrir Xubio de verdad: usá un bot falso.")
+
+    monkeypatch.setattr(importacion_xubio, "SesionXubio", _prohibido)
+
+
+@pytest.fixture(autouse=True)
+def _internet_sin_salir_a_la_red(monkeypatch):
+    """El control prueba si la PC tiene internet: en los tests no se sale a la red."""
+    from backend.app.core import mensajes_bot
+
+    monkeypatch.setattr(mensajes_bot, "hay_internet", lambda timeout=2.5: True)
+
+
+@pytest.fixture(autouse=True)
 def _reintentos_sin_espera(monkeypatch):
     """El reintento del control espera unos segundos entre vueltas: en los tests, no."""
     from backend.app.core import config
