@@ -259,13 +259,53 @@ def preparar_importacion_arca(
 
 
 # Lo que dice Xubio después de «Importar». Nunca se vio la pantalla de resultado
-# (no se puede probar sin importar de verdad), así que se reconoce por palabras.
+# (no se puede probar sin importar de verdad), así que se reconoce por palabras,
+# con cuidado: un «Archivo cargado correctamente» o «0 comprobantes importados» no
+# es una importación, y si dice que importó algunos y rechazó otros hay que mirar.
 _RESULTADO_OK = re.compile(
-    r"import(?:aron|ó|ado|ados|ada|adas)\b|correctamente|con [ée]xito|exitosa|se (?:generaron|crearon|registraron)", re.IGNORECASE
+    r"import(?:aron|ó|ado|ados|ada|adas)\b|se (?:generaron|crearon|registraron)|importaci[oó]n (?:exitosa|finalizada|completa)",
+    re.IGNORECASE,
+)
+_EXITO_SUELTO = re.compile(r"correctamente|con [ée]xito|exitos[ao]", re.IGNORECASE)
+_HABLA_DE_IMPORTAR = re.compile(r"import|comprobante|registro|factura", re.IGNORECASE)
+_SOLO_CARGA = re.compile(r"archivo\b.*\b(?:cargad|subid|seleccionad|adjuntad)", re.IGNORECASE)
+_CERO = re.compile(
+    r"\b0\s+(?:comprobantes?|registros?|facturas?)\b|import\w*\W{0,3}0\b|ning[uú]n (?:comprobante|registro)",
+    re.IGNORECASE,
+)
+_ALGUNO = re.compile(
+    r"\b[1-9]\d*\s+(?:comprobantes?|registros?|facturas?)\b|import\w*\W{0,3}[1-9]|\b[1-9]\d*\s+import",
+    re.IGNORECASE,
+)
+_MAL_EN_CERO = re.compile(
+    r"\b0\s+(?:con\s+)?(?:rechaz\w*|errore?s?|duplicad\w*|fallid\w*)|(?:rechaz\w*|errore?s?|duplicad\w*|fallid\w*)\W{0,3}0\b",
+    re.IGNORECASE,
 )
 _RESULTADO_MAL = re.compile(
     r"\berror|no se pudo|no se pudieron|inv[aá]lid|rechaz|fall[oó]|ya (?:existe|fue|est[aá])|duplicad", re.IGNORECASE
 )
+
+
+def clasificar_respuesta(textos: list[str]) -> tuple[bool | None, str] | None:
+    """De los carteles nuevos después de «Importar»: (True, texto) si importó,
+    (False, texto) si no, (None, texto) si importó en parte o no queda claro, y
+    None si todavía no hay nada que diga cómo terminó (se sigue esperando)."""
+    for t in textos:
+        ok = bool(_RESULTADO_OK.search(t)) or bool(_EXITO_SUELTO.search(t) and _HABLA_DE_IMPORTAR.search(t))
+        # «0 rechazados» / «errores: 0» no es un problema.
+        mal = bool(_RESULTADO_MAL.search(_MAL_EN_CERO.sub("", t)))
+        if _SOLO_CARGA.search(t) and not re.search(r"import", t, re.IGNORECASE) and not mal:
+            continue  # el aviso de que se cargó el archivo, no el resultado
+        # «0 importados» es que no entró nada; «4 importados, 0 rechazados» no.
+        if _CERO.search(t) and not _ALGUNO.search(t):
+            return False, t
+        if ok and mal:
+            return None, t
+        if mal:
+            return False, t
+        if ok:
+            return True, t
+    return None
 # Si Xubio pide confirmar («¿Desea importar…?»), estos botones siguen adelante.
 _CONFIRMAR = re.compile(r"^\s*(Aceptar|Confirmar|S[ií]|Continuar|Importar)\s*$", re.IGNORECASE)
 ESPERA_RESULTADO_MS = 120_000
@@ -312,7 +352,24 @@ def _confirmar_si_pide(page: Page, log: Callable[[str], None]) -> bool:
                 return True
         except Exception:
             continue
+    # Sin cuadro: un segundo paso dentro de la misma pantalla de importación
+    # («Confirmar» debajo de la lista). «Importar» no, para no importar dos veces.
+    for marco in page.frames:
+        if "importacion" not in (marco.url or ""):
+            continue
+        try:
+            boton = marco.locator("button:visible", has_text=_SEGUIR_EN_PANTALLA).first
+            if boton.count() and boton.is_enabled():
+                texto = (boton.inner_text(timeout=2000) or "").strip()
+                boton.click(timeout=5000)
+                log(f"      [INFO]: Xubio pidió un paso más: se apretó «{texto}».")
+                return True
+        except Exception:
+            continue
     return False
+
+
+_SEGUIR_EN_PANTALLA = re.compile(r"^\s*(Confirmar|Aceptar|Continuar|Finalizar)\s*$", re.IGNORECASE)
 
 
 def _guardar_resultado(page: Page, log: Callable[[str], None]) -> None:
@@ -370,18 +427,14 @@ def importar_arca(
     while time.monotonic() < limite:
         page.wait_for_timeout(700)
         nuevos = [t for t in _textos_visibles(page) if t not in antes]
-        mal = [t for t in nuevos if _RESULTADO_MAL.search(t)]
-        ok = [t for t in nuevos if _RESULTADO_OK.search(t)]
-        if mal:
-            salida.update(importado=False, mensaje=mal[0])
-            break
-        if ok:
-            salida.update(importado=True, mensaje=ok[0])
+        decision = clasificar_respuesta(nuevos)
+        if decision is not None:
+            salida.update(importado=decision[0], mensaje=decision[1])
             break
         if not confirmado and _confirmar_si_pide(page, log):
             confirmado = True
             antes |= set(nuevos)
-    if salida["importado"] is None:
+    if salida["importado"] is None and not salida["mensaje"]:
         salida["mensaje"] = nuevos[0] if nuevos else "Xubio no mostró ningún mensaje después de «Importar»."
     _guardar_resultado(page, log)
     if salida["importado"]:
@@ -466,20 +519,22 @@ def importar_excel(
     while time.monotonic() < limite:
         page.wait_for_timeout(700)
         nuevos = [t for t in _carteles(page) if t not in antes]
-        mal = [t for t in nuevos if _RESULTADO_MAL.search(t)]
-        ok = [t for t in nuevos if _RESULTADO_OK.search(t)]
-        if mal:
-            salida.update(importado=False, mensaje=mal[0])
-            break
-        if ok:
-            salida.update(importado=True, mensaje=ok[0])
+        decision = clasificar_respuesta(nuevos)
+        if decision is not None:
+            salida.update(importado=decision[0], mensaje=decision[1])
             break
         if not confirmado and _confirmar_si_pide(page, log):
             confirmado = True
             antes |= set(nuevos)
-    if salida["importado"] is None:
+    if salida["importado"] is None and not salida["mensaje"]:
         salida["mensaje"] = nuevos[0] if nuevos else "Xubio no mostró ningún mensaje después de «Importar»."
     _guardar_resultado(page, log)
+    if salida["importado"]:
+        log(f"      [OK]: Xubio importó el Excel: «{salida['mensaje']}»")
+    elif salida["importado"] is False:
+        log(f"      [ERROR]: Xubio no importó el Excel: «{salida['mensaje']}»")
+    else:
+        log(f"      [AVISO]: No se reconoció la respuesta de Xubio: «{salida['mensaje']}». Revisá en Xubio si se importó.")
     return salida
 
 

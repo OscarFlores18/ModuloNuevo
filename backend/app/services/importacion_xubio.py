@@ -2,12 +2,12 @@
 
 Abre Xubio en la PC del backend, entra a la empresa del cliente y, en
 Compras/Ventas > Comprobantes > Acciones > Importar > Desde Mis Comprobantes
-(ARCA), carga el .zip con el CSV de esa operación y **frena antes de «Importar»**:
-la ventana queda abierta para que la persona revise y apriete «Importar» ella
-(se cierra cuando la cierra o a los 15 minutos).
+(ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo
+que contesta Xubio (si dice que importó, Chrome se cierra solo; si no, la ventana
+queda abierta para que la persona mire).
 
-Con ``MODULONUEVO_XUBIO_IMPORTAR=1`` el bot además aprieta «Importar» y lee lo que
-contesta Xubio (si dice que importó, Chrome se cierra solo).
+Solo con ``MODULONUEVO_XUBIO_IMPORTAR=0`` frena antes de «Importar» y deja que lo
+apriete la persona (se cierra cuando la cierra o a los 15 minutos).
 """
 
 from __future__ import annotations
@@ -31,12 +31,14 @@ logger = logging.getLogger(__name__)
 # Login, empresa, carga del archivo y la importación (hasta 2 minutos).
 ESPERA_RESULTADO_S = 360
 VENTANA_ABIERTA_S = 15 * 60
+# Importó bien: Chrome queda unos segundos con la respuesta de Xubio y se cierra.
+VER_RESULTADO_S = 5
 _en_curso = threading.Lock()
 
 
 def importa_solo() -> bool:
-    """¿El bot aprieta «Importar»? Apagado por defecto: frena con el archivo cargado."""
-    return os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower() in ("1", "true", "si", "sí", "yes")
+    """¿El bot aprieta «Importar»? Sí, siempre; solo con la variable en 0 frena con el archivo cargado."""
+    return os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower() not in ("0", "false", "no")
 
 
 class ErrorImportacion(Exception):
@@ -126,8 +128,8 @@ def subir_excel(
     log=logger.info,
 ) -> dict:
     """El .xls del Conversor (modelo de Xubio) en Compras o Ventas > Importar >
-    Desde Excel, en la empresa del cliente. Como la carga de ARCA: frena antes de
-    «Importar» salvo con MODULONUEVO_XUBIO_IMPORTAR=1."""
+    Desde Excel, en la empresa del cliente. Como la carga de ARCA: aprieta «Importar»
+    (salvo con MODULONUEVO_XUBIO_IMPORTAR=0)."""
     _validar(cliente, operacion, clientes)
     if not xls.startswith(bytes.fromhex("D0CF11E0")):
         raise ErrorImportacion("Xubio pide el Excel en formato 2003 (.xls): generalo de nuevo desde el Conversor.")
@@ -184,9 +186,9 @@ def _correr(
 
     def trabajar() -> None:
         try:
-            # La ventana se abre solo si la persona tiene que apretar «Importar»;
-            # si el bot importa solo, corre oculto como los controles.
-            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=None if importar else True) as sesion:
+            # En la PC la ventana de Chrome siempre se ve: la persona mira cómo el bot
+            # sube a Xubio. En el servidor de la página no hay pantalla: va oculto.
+            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True if os.name == "nt" else None) as sesion:
                 sesion.cambiar_empresa(cliente)
                 if importar:
                     salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))
@@ -201,7 +203,13 @@ def _correr(
                     ))
                     anotar(f"      [INFO]: {salida['mensaje']}")
                 listo.set()
-                if salida.get("importado") is not True:
+                if salida.get("importado") is True:
+                    # Que se alcance a ver lo que contestó Xubio antes de cerrar.
+                    try:
+                        sesion._page.wait_for_timeout(VER_RESULTADO_S * 1000)
+                    except Exception:
+                        pass
+                else:
                     # Freno, error o respuesta dudosa: la ventana queda para que la persona mire.
                     try:
                         sesion._page.wait_for_event("close", timeout=VENTANA_ABIERTA_S * 1000)

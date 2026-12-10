@@ -305,16 +305,22 @@ def faltantes_excel_ejecucion(ejecucion_id: str, indice: int, operacion: str | N
 
 class CsvXubioRequest(BaseModel):
     operacion: Literal["Ventas", "Compras"]
-    # Ya no se usa: va el archivo de ARCA entero (queda por compatibilidad).
+    # Destildadas en la pantalla («CUIT|comprobante»): no van a Xubio.
     excluir: list[str] = Field(default_factory=list, max_length=5000)
 
 
 @router.post("/ejecuciones/{ejecucion_id}/clientes/{indice}/csv-xubio")
 def csv_xubio_ejecucion(ejecucion_id: str, indice: int, body: CsvXubioRequest) -> dict:
     """«Subir a Xubio» desde un control: el .zip que exportó ARCA con «CSV» en ese
-    control, tal cual (Xubio no acepta un archivo armado por la app). Devuelve un
-    ResultadoConversion, como /convertir-aux, con ``zips[op].original = True``."""
-    from ...auditor.csv_arca import filas_de_tabla
+    control, con su nombre y su CSV de adentro tal cual, pero solo con las líneas de
+    los comprobantes tildados (los que no están en el Libro IVA). Subir el período
+    entero mandaba de nuevo lo que ya está en Xubio y la importación fallaba o quedaba
+    a medias. Con ``MODULONUEVO_XUBIO_ARCHIVO_ENTERO=1`` va el archivo entero, como antes.
+    Devuelve un ResultadoConversion, como /convertir-aux, con ``zips[op].original = True``."""
+    import os
+
+    from ...auditor.csv_arca import clave_fila, filas_de_tabla
+    from ...auditor.csv_original import CsvArcaIlegible, claves_de_faltantes, filtrar_csv_arca, zip_como_arca
 
     op = body.operacion
     try:
@@ -344,6 +350,45 @@ def csv_xubio_ejecucion(ejecucion_id: str, indice: int, body: CsvXubioRequest) -
             comprobantes = sum(1 for linea in z.read(csv_adentro).splitlines()[1:] if linea.strip())
     except (importacion_srv.ErrorImportacion, zipfile.BadZipFile, ValueError, OSError) as exc:
         item["error"] = f"No se pudo leer el archivo de ARCA «{ruta.name}»: {getattr(exc, 'mensaje', exc)}"
+        return {"resultados": [item]}
+
+    entero = os.getenv("MODULONUEVO_XUBIO_ARCHIVO_ENTERO", "").strip().lower() in ("1", "true", "si", "sí")
+    if aux and not entero:
+        tabla = leer_faltantes_de_control(ejecuciones_srv.ruta_archivo(ej, indice, aux), op)
+        buscadas = claves_de_faltantes(tabla, op, set(body.excluir))
+        if not buscadas:
+            item["partidas"][op] = 0
+            item["avisos"].append(f"{op}: no hay comprobantes para subir (se destildaron todos).")
+            return {"resultados": [item]}
+        try:
+            filtrado, faltan = filtrar_csv_arca(contenido, op, buscadas)
+        except CsvArcaIlegible as exc:
+            item["error"] = f"No se pudo leer el archivo de ARCA «{ruta.name}»: {exc}"
+            return {"resultados": [item]}
+        nuevo = zip_como_arca(contenido, filtrado)
+        if nuevo is None:
+            item["error"] = f"El archivo de ARCA «{ruta.name}» no es el .zip de siempre: volvé a correr el control."
+            return {"resultados": [item]}
+        quedan = set(buscadas.values()) - set(faltan)
+        van = [clave_fila(fila, op) in quedan for _, fila in tabla.iterrows()]
+        # Las líneas que lleva el archivo (una factura y su NC con el mismo número
+        # comparten «CUIT|comprobante» pero son dos líneas).
+        n_van = len(buscadas) - len(faltan)
+        item["partidas"][op] = n_van
+        item["filas"][op] = filas_de_tabla(tabla[van], op)
+        if n_van:
+            item["zips"][op] = {"nombre": nombre, "contenido": base64.b64encode(nuevo).decode("ascii"), "original": True}
+            item["avisos"].append(
+                f"{op}: va el archivo de ARCA solo con los {n_van} comprobante(s) tildados "
+                f"(de {comprobantes} del período); lo que ya está en Xubio no se vuelve a subir."
+            )
+        else:
+            item["avisos"].append(f"{op}: ninguno de los tildados está en el archivo de ARCA: no hay nada para subir.")
+        if faltan:
+            item["avisos"].append(
+                f"{op}: {len(faltan)} no están en el archivo de ARCA y no van ({', '.join(faltan[:5])}"
+                + ("…" if len(faltan) > 5 else "") + "). Cargalos a mano o volvé a correr el control."
+            )
         return {"resultados": [item]}
 
     item["partidas"][op] = comprobantes

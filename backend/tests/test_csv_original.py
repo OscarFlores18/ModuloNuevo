@@ -109,8 +109,14 @@ def _ejecucion(tmp_path, con_csv: bool = True, viejo: bool = False):
     return ej, carpeta
 
 
+def _csv_del_zip(datos: bytes) -> tuple[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        (nombre,) = z.namelist()
+        return nombre, z.read(nombre)
+
+
 @pytest.mark.parametrize("viejo", [False, True])
-def test_endpoint_devuelve_el_zip_de_arca_sin_tocar(entorno, tmp_path, viejo):
+def test_endpoint_sube_solo_los_tildados_con_el_zip_de_arca(entorno, tmp_path, viejo):
     client, _ = entorno
     ej, carpeta = _ejecucion(tmp_path, viejo=viejo)
     nombre = "Mis comprobantes - Recibidos - Acme - 03-2025 al 03-2025.csv" if viejo else ZIP_ARCA
@@ -118,11 +124,31 @@ def test_endpoint_devuelve_el_zip_de_arca_sin_tocar(entorno, tmp_path, viejo):
     r = client.post(f"/api/ejecuciones/{ej.id}/clientes/0/csv-xubio", json={"operacion": "Compras"})
     assert r.status_code == 200, r.text
     item = r.json()["resultados"][0]
-    assert item["error"] is None and item["partidas"] == {"Compras": 3}
+    assert item["error"] is None and item["partidas"] == {"Compras": 2}
     z = item["zips"]["Compras"]
     assert z["original"] is True and z["nombre"] == ZIP_ARCA
-    assert base64.b64decode(z["contenido"]) == original  # byte por byte
+    # Mismo CSV de adentro (nombre y líneas tal cual), sin la fila 9 que ya está en Xubio.
+    nombre_orig, csv_orig = _csv_del_zip(original)
+    nombre_nuevo, csv_nuevo = _csv_del_zip(base64.b64decode(z["contenido"]))
+    lineas = csv_orig.splitlines(keepends=True)
+    assert nombre_nuevo == nombre_orig and csv_nuevo == lineas[0] + lineas[2] + lineas[3]
     assert len(item["filas"]["Compras"]) == 2
+
+    r = client.post(f"/api/ejecuciones/{ej.id}/clientes/0/csv-xubio",
+                    json={"operacion": "Compras", "excluir": ["30500000000|A-00001-00000010"]})
+    item = r.json()["resultados"][0]
+    assert item["partidas"] == {"Compras": 1} and len(item["filas"]["Compras"]) == 1
+
+
+def test_endpoint_con_archivo_entero_lo_sube_sin_tocar(entorno, tmp_path, monkeypatch):
+    client, _ = entorno
+    monkeypatch.setenv("MODULONUEVO_XUBIO_ARCHIVO_ENTERO", "1")
+    ej, carpeta = _ejecucion(tmp_path)
+    original = (carpeta / ZIP_ARCA).read_bytes()
+    r = client.post(f"/api/ejecuciones/{ej.id}/clientes/0/csv-xubio", json={"operacion": "Compras"})
+    item = r.json()["resultados"][0]
+    assert item["partidas"] == {"Compras": 3}
+    assert base64.b64decode(item["zips"]["Compras"]["contenido"]) == original  # byte por byte
 
 
 def test_endpoint_sin_csv_pide_volver_a_correr(entorno, tmp_path):

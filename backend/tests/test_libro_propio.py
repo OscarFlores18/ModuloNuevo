@@ -109,7 +109,8 @@ def test_cruza_el_libro_propio_como_el_programa_original(tmp_path):
     mc = _hoja(v, "Mis Comprobantes")
     cab_a = mc["filas"][0]
     nd = next(f for f in mc["filas"] if f and f[0] == "A-00015-00000099")
-    assert nd[cab_a.index("Tipo")] == "Nota de Débito"
+    # Nota de débito de un banco sin comprobantes en ARCA: va como «Extracto Bancario».
+    assert nd[cab_a.index("Tipo")] == "Extracto Bancario"
     assert nd[cab_a.index("IVA 10,5%")] == "105"
     assert nd[cab_a.index("Neto Grav. IVA 10,5%")] == "1000"
     assert nd[cab_a.index("Otros Tributos")] == "50"

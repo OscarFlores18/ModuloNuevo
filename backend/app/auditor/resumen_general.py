@@ -26,6 +26,7 @@ HOJA = "Resumen"
 FORMATO_IMPORTE = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-'
 NARANJA = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
 AMARILLO = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
+ROJO_NC = Font(color="C00000")
 
 
 def titulo_arca_no_en_libro(operacion: str) -> str:
@@ -169,9 +170,10 @@ def _filas_libro(df_libro: pd.DataFrame, columnas: list[str]) -> list[list]:
             fila[i_doc] = _celda(r.get("CUIT"))
         if i_den is not None:
             fila[i_den] = _celda(r.get("Proveedor", r.get("Cliente")))
-        for i, v in zip(i_tot, valores):
+        for n, (i, v) in enumerate(zip(i_tot, valores)):
             if i is not None and v:
-                fila[i] = round(abs(v) * signo, 2)
+                # El no gravado / exento (2º) va con su signo en una factura: puede ser negativo.
+                fila[i] = round(v if n == 1 and signo == 1 else abs(v) * signo, 2)
         filas.append(fila)
     return filas
 
@@ -209,12 +211,18 @@ def agregar_hoja_resumen(
             celda.font = negrita
             celda.fill = AMARILLO if c in i_tot else relleno
 
+    i_tipo = _col_exacta(columnas, "tipo")
+
     def renglones(filas: list[list], relleno) -> None:
         for fila in filas:
             ws.append(fila)
             if relleno is not None:
                 for celda in ws[ws.max_row]:
                     celda.fill = relleno
+            # Notas de crédito: letra roja, como en «Mis Comprobantes» (ya restan).
+            if i_tipo is not None and _es_nota_credito(fila[i_tipo]):
+                for celda in ws[ws.max_row]:
+                    celda.font = ROJO_NC
             for c in i_tot:
                 ws.cell(ws.max_row, c).fill = AMARILLO
 
