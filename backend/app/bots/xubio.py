@@ -480,6 +480,12 @@ def importar_excel(
     if salida["importado"] is None:
         salida["mensaje"] = nuevos[0] if nuevos else "Xubio no mostró ningún mensaje después de «Importar»."
     _guardar_resultado(page, log)
+    if salida["importado"]:
+        log(f"      [OK]: Xubio importó el Excel: «{salida['mensaje']}»")
+    elif salida["importado"] is False:
+        log(f"      [ERROR]: Xubio no importó el Excel: «{salida['mensaje']}»")
+    else:
+        log(f"      [AVISO]: No se reconoció la respuesta de Xubio: «{salida['mensaje']}». Revisá en Xubio si se importó.")
     return salida
 
 
