@@ -43,11 +43,26 @@ if (Get-Process ControlFCT -ErrorAction SilentlyContinue |
 
 function Paso($texto) { Write-Host "`n==> $texto" -ForegroundColor Cyan }
 
+# En Windows PowerShell 5.1, $ErrorActionPreference='Stop' convierte cualquier
+# línea que un programa externo escriba en stderr (por ejemplo, los warnings de
+# presupuesto de Angular) en un error terminating, aunque el programa termine
+# bien. Los comandos externos se evalúan con $LASTEXITCODE, que se comprueba
+# después de cada llamada; el texto de stderr no es una falla.
+function Externo([scriptblock]$Comando) {
+    $anterior = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $Comando
+    } finally {
+        $ErrorActionPreference = $anterior
+    }
+}
+
 # --- Python ---------------------------------------------------------------------
 $python = Join-Path $raiz '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) {
     Paso 'Creando el entorno de Python (.venv)'
-    py -3 -m venv .venv
+    Externo { py -3 -m venv .venv }
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear .venv (¿está instalado Python?).' }
 }
 
@@ -65,10 +80,10 @@ Paso '1/4 Compilando Angular (producción)'
 Push-Location (Join-Path $raiz 'frontend')
 try {
     if (-not (Test-Path 'node_modules')) {
-        npm ci
+        Externo { npm ci }
         if ($LASTEXITCODE -ne 0) { throw 'npm ci falló.' }
     }
-    npx ng build --configuration production
+    Externo { npx ng build --configuration production }
     if ($LASTEXITCODE -ne 0) { throw 'ng build falló.' }
 } finally {
     Pop-Location
@@ -78,7 +93,7 @@ if (-not (Test-Path (Join-Path $front 'index.html'))) { throw "No está el build
 
 # --- 2. Dependencias de escritorio ----------------------------------------------
 Paso '2/4 Verificando pywebview y PyInstaller'
-& $python -m pip install --disable-pip-version-check -q -r (Join-Path $raiz 'backend\requirements-desktop.txt')
+Externo { & $python -m pip install --disable-pip-version-check -q -r (Join-Path $raiz 'backend\requirements-desktop.txt') }
 if ($LASTEXITCODE -ne 0) { throw 'pip install falló.' }
 
 # --- 3. PyInstaller -------------------------------------------------------------
@@ -125,7 +140,7 @@ $origenTess = @(
 ) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'tesseract.exe')) } | Select-Object -First 1
 if ($origenTess) {
     $tess = Join-Path $raiz 'build\tesseract'
-    & $python (Join-Path $raiz 'installer\preparar_tesseract.py') $origenTess $tess
+    Externo { & $python (Join-Path $raiz 'installer\preparar_tesseract.py') $origenTess $tess }
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar Tesseract.' }
     $argumentos += @('--add-data', "$tess;tesseract")
     Write-Host "Tesseract incluido desde $origenTess"
@@ -137,7 +152,7 @@ if ($origenTess) {
 $icono = Join-Path $raiz 'assets\icono.ico'
 if (Test-Path $icono) { $argumentos += @('--icon', $icono) }
 
-& $python @argumentos
+Externo { & $python @argumentos }
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller falló.' }
 # Ya quedó adentro del .exe: afuera, la app corriendo desde el código vuelve a ser «sin fecha».
 Remove-Item $archivoCompilacion -Force -ErrorAction SilentlyContinue
@@ -161,7 +176,7 @@ if (Test-Path $tessArmado) {
     # recién armado: eso no es una falla del armado, solo no se puede probar acá.
     $arranca = $null
     try {
-        & (Join-Path $tessArmado 'tesseract.exe') --version | Out-Null
+        Externo { & (Join-Path $tessArmado 'tesseract.exe') --version | Out-Null }
         $arranca = $LASTEXITCODE -eq 0
     } catch {
         Write-Host "Windows no dejó probar el Tesseract armado: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -195,7 +210,7 @@ $setup = Join-Path $raiz 'dist\ControlFCT-Setup.exe'
 if (Test-Path $setup) { Remove-Item $setup -Force }
 if ($iscc) {
     Paso '4/4 Armando el instalador (Inno Setup)'
-    & $iscc /Q "/DVersion=$version" (Join-Path $raiz 'installer\ControlFCT.iss')
+    Externo { & $iscc /Q "/DVersion=$version" (Join-Path $raiz 'installer\ControlFCT.iss') }
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup falló.' }
 } else {
     Write-Host "`nSin Inno Setup 6: no se arma ControlFCT-Setup.exe (opcional)." -ForegroundColor Yellow
