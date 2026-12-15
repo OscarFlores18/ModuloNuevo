@@ -38,12 +38,20 @@
         <p class="mf-sub m-0 mt-1">{{ bajada() }}</p>
       </div>
       @if (activa()) {
+        <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="mf-btn mf-btn-suave inline-flex items-center gap-2" (click)="frenar()" [disabled]="e.frenar_pedido || e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Para al terminar el paso en curso. Después lo podés reanudar.'">
+          @if (e.frenar_pedido && !e.cancelar_pedido) {
+            <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+          }
+          {{ e.frenar_pedido ? 'Frenando…' : 'Frenar' }}
+        </button>
         <button type="button" class="mf-btn mf-btn-rojo inline-flex items-center gap-2" (click)="detener()" [disabled]="e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">
           @if (e.cancelar_pedido) {
             <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true"></span>
           }
           {{ e.cancelar_pedido ? 'Cancelando…' : 'Cancelar control' }}
         </button>
+        </div>
       } @else if (perspectiva.canEdit() && reintento()) {
         @let r = reintento()!;
         <button type="button" class="mf-btn mf-btn-suave" (click)="reintentar()" [title]="'Arma un control nuevo con: ' + r.clientes.join(', ')">
@@ -51,6 +59,21 @@
         </button>
       }
     </div>
+
+    <!-- Frenado: qué falta y el botón para seguir -->
+    @if (e.estado === 'frenada') {
+      <div class="mf-aviso mf-aviso-alerta mt-4 flex flex-wrap items-center gap-4" role="status">
+        <div class="min-w-0 flex-1">
+          @if (porHacer().length; as n) {
+            <strong>Frenado: {{ e.clientes - n }} de {{ e.clientes }} {{ e.clientes === 1 ? 'cliente hecho' : 'clientes hechos' }}.</strong>
+            <p class="m-0 mt-1">{{ n === 1 ? 'Falta' : 'Faltan' }}: {{ porHacer().join(', ') }}.</p>
+          } @else {
+            <strong>Frenado antes de volver a probar lo que falló.</strong>
+          }
+        </div>
+        <button type="button" class="mf-btn" (click)="reanudar()" [disabled]="reanudando() || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">{{ reanudando() ? 'Reanudando…' : 'Reanudar control' }}</button>
+      </div>
+    }
 
     <!-- Mientras corre: las cajas de siempre (estado, avance, qué se está haciendo, errores) y la barra -->
     @if (activa()) {
@@ -72,7 +95,7 @@
                 <small class="block truncate" [title]="cc">{{ cc }}</small>
               </span>
             } @else {
-              <small>{{ e.pausa ? 'Pausa entre clientes' : 'Arrancando…' }}</small>
+              <small>{{ e.pausa ? 'Pausa entre clientes' : e.frenar_pedido ? 'Frenando…' : 'Arrancando…' }}</small>
             }
           </dd>
         </div>
@@ -124,6 +147,7 @@
       <div class="flex flex-wrap gap-2">
         <button type="button" class="mf-btn" (click)="store.responder('continuar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Continuar ahora</button>
         <button type="button" class="mf-btn mf-btn-suave" (click)="store.responder('no_preguntar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">No preguntar más</button>
+        <button type="button" class="mf-btn mf-btn-suave" (click)="frenar()" [disabled]="e.frenar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Frenar acá</button>
         <button type="button" class="mf-btn mf-btn-peligro" (click)="store.responder('cancelar')" [disabled]="!perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">Cancelar todo</button>
       </div>
     </section>

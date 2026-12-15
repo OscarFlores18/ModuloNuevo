@@ -60,6 +60,7 @@ from ..core.errors import (
 )
 from ..core.logging import get_logger
 from ..core import mensajes_bot
+from ..core.secreto import Secreto
 from ..core.mensajes_bot import CAUSAS_DE_RED, causa_de, con_diagnostico_de_red, mensaje_legible, portal_de_paso, portal_del_texto
 from ..core.paths import SUBCARPETA_CONTROL, carpeta_cliente, nombre_carpeta
 from ..core.saneo import sanear
@@ -80,7 +81,8 @@ MAX_BYTES_DEBUG_LOG = 2_000_000
 
 _log_tecnico = get_logger("modulonuevo.ejecucion")
 
-ESTADOS_FINALES = {"finalizada", "cancelada", "error"}
+# «frenada»: la persona lo paró; no corre nada y se puede reanudar (`reanudar`).
+ESTADOS_FINALES = {"finalizada", "cancelada", "error", "frenada"}
 
 
 class ErrorEjecucion(Exception):
@@ -143,6 +145,9 @@ class ClienteEnCurso:
     corregidos: dict = field(default_factory=dict)
     # Por operación: cuándo se cargaron sus faltantes y cómo («xubio» el bot, «manual»).
     subidos: dict = field(default_factory=dict)
+    # Libros de Xubio («Ventas»/«Compras») que no se pudieron bajar: no se auditan
+    # contra un libro vacío, tampoco si la auditoría se hace después de reanudar.
+    xubio_fallidos: list = field(default_factory=list)
 
 
 @dataclass
@@ -158,6 +163,7 @@ class Ejecucion:
     preguntar: bool = True
     pausa: dict | None = None
     cancelar_pedido: bool = False
+    frenar_pedido: bool = False
     mensaje: str = ""
     log: list[dict] = field(default_factory=list)
     log_base: int = 0  # líneas viejas descartadas (el front pide por índice absoluto)
@@ -177,6 +183,15 @@ class Ejecucion:
     _no_reintentar: set = field(default_factory=set)
     # La última causa explicada en el registro (clave, cuándo): no se repite al toque.
     _ultima_causa: tuple = ("", 0.0)
+    # El hilo que corre y, mientras está frenada, la clave de Xubio que se escribió al
+    # empezar (solo en memoria: nunca va al disco ni a la base).
+    _hilo: threading.Thread | None = None
+    _xubio_clave: object = None
+
+    @property
+    def corte_pedido(self) -> bool:
+        """Hay que parar al terminar el paso en curso (por cancelar o por frenar)."""
+        return self.cancelar_pedido or self.frenar_pedido
 
     def registrar(self, texto: str, tipo: str | None = None) -> None:
         texto = sanear(_EMOJIS.sub("", str(texto))).rstrip()
@@ -265,6 +280,7 @@ class Ejecucion:
             "cliente_actual": self.cliente_actual,
             "preguntar": self.preguntar,
             "cancelar_pedido": self.cancelar_pedido,
+            "frenar_pedido": self.frenar_pedido,
             "pausa": self.pausa,
             "advertencias": self.advertencias,
             "resumenes": self.resumenes,
@@ -307,6 +323,7 @@ class Ejecucion:
                     "xubio_url": c.xubio_url,
                     "corregidos": c.corregidos,
                     "subidos": c.subidos,
+                    "xubio_fallidos": c.xubio_fallidos,
                     "pasos": [p.__dict__ for p in c.pasos],
                 }
                 for c in self.clientes
@@ -335,6 +352,7 @@ class Ejecucion:
                     xubio_url=c.get("xubio_url"),
                     corregidos=dict(c.get("corregidos") or {}),
                     subidos=dict(c.get("subidos") or {}),
+                    xubio_fallidos=list(c.get("xubio_fallidos") or []),
                 )
                 for c in datos.get("clientes") or []
             ],
@@ -721,7 +739,7 @@ def _iniciar(
 ) -> Ejecucion:
     if activa() is not None:
         raise ErrorEjecucion(
-            "Ya hay un control en curso. Esperá a que termine o cancelalo.", 409
+            "Ya hay un control en curso. Esperá a que termine, frenalo o cancelalo.", 409
         )
 
     nombres = [n for n in dict.fromkeys(pedido.get("clientes") or []) if n]
@@ -857,18 +875,24 @@ def _iniciar(
     if base_datos.activa():
         _guardar(ej)  # si el servidor se reinicia en el medio, queda que se cortó
 
-    hilo = threading.Thread(
-        target=_correr,
-        args=(ej, xubio_clave, servicio),
-        name=f"control-{ej.id}",
-        daemon=True,
-    )
-    hilo.start()
+    _arrancar(ej, xubio_clave, servicio)
     return ej
 
 
+def _arrancar(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudado: bool = False) -> None:
+    # Una copia: el bot borra la suya de la memoria al terminar.
+    ej._xubio_clave = xubio_clave.copia() if isinstance(xubio_clave, Secreto) else xubio_clave
+    ej._hilo = threading.Thread(
+        target=_correr,
+        args=(ej, xubio_clave, servicio, reanudado),
+        name=f"control-{ej.id}",
+        daemon=True,
+    )
+    ej._hilo.start()
+
+
 def responder_pausa(ej: Ejecucion, accion: str) -> None:
-    if accion not in ("continuar", "cancelar", "no_preguntar"):
+    if accion not in ("continuar", "cancelar", "frenar", "no_preguntar"):
         raise ErrorEjecucion("Acción desconocida.", 422)
     if ej.pausa is None:
         raise ErrorEjecucion("La ejecución no está esperando una respuesta.", 409)
@@ -886,6 +910,94 @@ def cancelar(ej: Ejecucion) -> None:
     if ej.pausa is not None:
         ej._respuesta = "cancelar"
         ej._evento.set()
+
+
+def frenar(ej: Ejecucion) -> None:
+    """Para el control al terminar el paso en curso, para seguirlo después: lo que
+    falta queda pendiente (no omitido, como al cancelar)."""
+    if ej.estado in ESTADOS_FINALES:
+        raise ErrorEjecucion("La ejecución ya terminó.", 409)
+    if ej.cancelar_pedido:
+        raise ErrorEjecucion("El control ya se está cancelando.", 409)
+    if ej.frenar_pedido:
+        return
+    ej.frenar_pedido = True
+    ej.registrar("[AVISO] Freno pedido: se para al terminar el paso en curso.", "aviso")
+    if ej.pausa is not None:
+        ej._respuesta = "frenar"
+        ej._evento.set()
+
+
+def _falta_hacer(cli: ClienteEnCurso) -> bool:
+    return any(x.estado == "pendiente" for x in cli.pasos)
+
+
+def _empezado(cli: ClienteEnCurso) -> bool:
+    return any(x.inicio for x in cli.pasos)
+
+
+def reanudar(
+    ejecucion_id: str,
+    usuario: str,
+    clientes_repo: ClientesRepository,
+    credenciales_repo: CredencialesXubioRepository,
+) -> Ejecucion:
+    """Sigue un control frenado: hace solo lo que quedó pendiente."""
+    ej = obtener(ejecucion_id)
+    with _lock_inicio:
+        if ej.estado != "frenada":
+            raise ErrorEjecucion("Este control no está frenado: no hay nada para reanudar.", 409)
+        if activa() is not None:
+            raise ErrorEjecucion(
+                "Hay otro control en curso. Esperá a que termine, frenalo o cancelalo para reanudar este.", 409
+            )
+        if _lock_aplicar.locked():
+            raise ErrorEjecucion("Se están aplicando cambios en un control. Esperá a que termine.", 409)
+        if ej._hilo is not None:
+            # El hilo anterior todavía puede estar guardando lo que se frenó.
+            ej._hilo.join(timeout=10)
+            if ej._hilo.is_alive():
+                raise ErrorEjecucion("El control se está terminando de frenar. Probá en unos segundos.", 409)
+
+        servicio = ServicioCredenciales(clientes_repo, credenciales_repo)
+        propios = ej.parametros.get("libro_propio") or []
+        clave: object = ""
+        if any(x.id == "xubio" and x.estado in ("pendiente", "error") for c in ej.clientes if c.nombre not in propios for x in c.pasos):
+            # En la web, la clave que escribió otra persona (y no guardó) no se usa.
+            if ej._xubio_clave and (not config.LOGIN or ej.usuario == usuario):
+                clave = ej._xubio_clave
+            else:
+                try:
+                    guardada = servicio.xubio()
+                except BotError as exc:
+                    raise ErrorEjecucion(
+                        "Para seguir hace falta la clave de Xubio, que no quedó guardada.", 422
+                    ) from exc
+                clave = guardada.clave
+                ej.parametros["xubio_usuario"] = guardada.usuario
+
+        for cli in ej.clientes:
+            if not (_falta_hacer(cli) and _empezado(cli)):
+                continue
+            # Quedó por la mitad. Si ya no están los archivos que había bajado, se hace
+            # de nuevo entero: la auditoría los necesita.
+            carpeta = Path(cli.carpeta) if cli.carpeta else None
+            if any(carpeta is None or not (carpeta / a["nombre"]).is_file() for a in cli.archivos):
+                ej.registrar(f"[AVISO] {cli.nombre}: faltan archivos de los que se habían bajado. Se hace de nuevo.", "aviso")
+                for x in cli.pasos:
+                    x.estado, x.mensaje, x.inicio, x.fin = "pendiente", "", None, None
+                cli.archivos, cli.carpeta, cli.xubio_fallidos = [], "", []
+                ej.resumenes[:] = [r for r in ej.resumenes if r.get("cliente") != cli.nombre]
+                ej.advertencias[:] = [a for a in ej.advertencias if a.get("cliente") != cli.nombre]
+
+        ej.frenar_pedido = ej.cancelar_pedido = False
+        ej.terminada = None
+        ej.mensaje = ""
+        ej.estado = "en_curso"
+        # En el disco o la base sigue «frenada» hasta que termine: si la app se cierra
+        # en el medio, se puede volver a reanudar desde acá.
+        _arrancar(ej, clave, servicio, reanudado=True)
+    return ej
 
 
 # --- El recorrido ---------------------------------------------------------------
@@ -1038,6 +1150,13 @@ def _error_de_paso(cliente: str, paso: Paso) -> dict:
     }
 
 
+def _olvidar_errores_de_paso(ej: Ejecucion, cli: ClienteEnCurso) -> None:
+    """Se vuelven a armar cuando el cliente termina otra vez."""
+    ej.advertencias[:] = [
+        a for a in ej.advertencias if not (a.get("cliente") == cli.nombre and a.get("tipo") == "paso_error")
+    ]
+
+
 def _pasos_a_reintentar(ej: Ejecucion, cli: ClienteEnCurso) -> list[Paso]:
     """Pasos de ARCA o Xubio que fallaron por algo que un segundo intento puede arreglar."""
     return [
@@ -1050,13 +1169,36 @@ def _pasos_a_reintentar(ej: Ejecucion, cli: ClienteEnCurso) -> list[Paso]:
 
 
 def _esperar_o_cancelar(ej: Ejecucion, segundos: float) -> bool:
-    """Espera antes de un reintento; False si en el medio se canceló el control."""
+    """Espera antes de un reintento; False si en el medio se canceló o frenó el control."""
     fin = time.monotonic() + max(0.0, segundos)
     while time.monotonic() < fin:
-        if ej.cancelar_pedido:
+        if ej.corte_pedido:
             return False
         time.sleep(min(0.5, max(0.0, fin - time.monotonic())))
-    return not ej.cancelar_pedido
+    return not ej.corte_pedido
+
+
+def _cerrar_cancelado(ej: Ejecucion) -> None:
+    for c in ej.clientes:
+        if c.estado in ("pendiente", "cancelado") or _falta_hacer(c):
+            c.estado = "cancelado"
+            for x in c.pasos:
+                if x.estado == "pendiente":
+                    x.estado = "omitido"
+    ej.estado = "cancelada"
+    ej.mensaje = "Se canceló el control."
+    ej.registrar("[CANCELADO] PROCESO CANCELADO.", "aviso")
+
+
+def _inicio_de(cli: ClienteEnCurso) -> float | None:
+    """Cuándo empezó el cliente (antes de frenar), para listar los archivos que ya bajó."""
+    inicios = []
+    for x in cli.pasos:
+        try:
+            inicios.append(datetime.fromisoformat(x.inicio or "").timestamp())
+        except ValueError:
+            continue
+    return min(inicios, default=None)
 
 
 def _pausa(ej: Ejecucion, cliente: str) -> str:
@@ -1071,7 +1213,9 @@ def _pausa(ej: Ejecucion, cliente: str) -> str:
         "segundos": segundos,
     }
     ej.estado = "esperando"
-    ej._evento.wait(segundos)
+    # Si se pidió frenar o cancelar justo antes de abrir la pausa, no se espera.
+    if not ej.corte_pedido:
+        ej._evento.wait(segundos)
     ej.pausa = None
     ej.estado = "en_curso"
     return ej._respuesta or "continuar"
@@ -1117,13 +1261,18 @@ class _HiloBot:
         self._ejecutor = None
 
 
-def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> None:
+def _correr(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudado: bool = False) -> None:
     p = ej.parametros
     _, mes, anio = p["desde"].split("/")
+    frenado = False
     hilo_arca = _HiloBot("arca", ej.registrar)
     hilo_xubio = _HiloBot("xubio", ej.registrar)
     try:
-        ej.registrar("[INICIO] CONTROL DE FACTURAS")
+        if reanudado:
+            faltan = [c.nombre for c in ej.clientes if _falta_hacer(c)]
+            ej.registrar(f"[REANUDADO] Sigue el control: {len(faltan)} cliente(s) por hacer. {', '.join(faltan)}".rstrip())
+        else:
+            ej.registrar("[INICIO] CONTROL DE FACTURAS")
         ej.registrar(
             f" Período {p['desde']} al {p['hasta']} · "
             f"{len(ej.clientes)} cliente(s) · usuario {ej.usuario}"
@@ -1135,16 +1284,22 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             )
 
         # Cuándo empezó cada cliente (para listar sus archivos también al reintentar).
-        inicios: dict[int, float] = {}
+        inicios: dict[int, float] = {
+            i: t for i, c in enumerate(ej.clientes) if (t := _inicio_de(c)) is not None
+        }
 
-        def procesar_cliente(indice: int, cli: ClienteEnCurso, reintento: bool = False) -> None:
+        def procesar_cliente(indice: int, cli: ClienteEnCurso, reintento: bool = False, sigue: bool = False) -> None:
             """Un cliente: ARCA y Xubio en paralelo y después la auditoría.
 
             `reintento`: vuelve a correr solo los pasos que fallaron (y las
             auditorías que no se pudieron hacer), en la misma carpeta del control.
+            `sigue`: se había frenado por la mitad; hace los pasos que quedaron
+            pendientes (los que fallaron los vuelve a probar el reintento del final).
             """
 
             def toca(paso: Paso) -> bool:
+                if sigue:
+                    return paso.estado == "pendiente"
                 return not reintento or paso.estado in ("pendiente", "error")
 
             # Su período y sus operaciones (pueden ser distintos a los del resto).
@@ -1155,6 +1310,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             cli.estado = "en_curso"
             if reintento:
                 ej.registrar(f"[REINTENTO {indice + 1}/{len(ej.clientes)}] {cli.nombre}")
+            elif sigue:
+                ej.registrar(f"[{indice + 1}/{len(ej.clientes)}] SIGUE: {cli.nombre}")
             else:
                 ej.registrar(f"[{indice + 1}/{len(ej.clientes)}] PROCESANDO: {cli.nombre}")
             if cli.nombre in (ej.parametros.get("por_cliente") or {}):
@@ -1177,7 +1334,7 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
 
             # Cada control tiene su carpeta: Control de facturas/1er control, 2do...
             # El reintento usa la misma (si no se borró por quedar vacía).
-            if reintento and cli.carpeta and Path(cli.carpeta).is_dir():
+            if (reintento or sigue) and cli.carpeta and Path(cli.carpeta).is_dir():
                 carpeta = Path(cli.carpeta)
             else:
                 carpeta, _ = nueva_carpeta_control(
@@ -1188,8 +1345,10 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             inicio_cliente = inicios.setdefault(indice, time.time())
 
             servicio_arca = None
-            # Libros de Xubio («Ventas»/«Compras») que no se pudieron bajar.
-            xubio_fallidos: set[str] = set()
+
+            def no_llego(paso: Paso) -> None:
+                # Al cancelar no se hace; al frenar queda pendiente para cuando se reanude.
+                paso.estado = "omitido" if ej.cancelar_pedido else "pendiente"
 
             def hacer_arca(sesion, tipo, _cuit_repres=cuit_repres, _cli=cli.nombre):
                 nonlocal servicio_arca
@@ -1248,8 +1407,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                 nonlocal servicio_arca
                 try:
                     for paso in _pasos:
-                        if ej.cancelar_pedido:
-                            paso.estado = "omitido"
+                        if ej.corte_pedido:
+                            no_llego(paso)
                             continue
                         ej.registrar(f" -> {paso.etiqueta}")
                         tipo = "Emitidos" if paso.id == "arca_ventas" else "Recibidos"
@@ -1273,10 +1432,11 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             def correr_paso_xubio(gestor, _pasos=[x for x in cli.pasos if x.id == "xubio" and toca(x)]):
                 """Hilo de Xubio: corre a la par de ARCA."""
                 for paso in _pasos:
-                    if ej.cancelar_pedido:
-                        paso.estado = "omitido"
+                    if ej.corte_pedido:
+                        no_llego(paso)
                         continue
                     ej.registrar(f" -> {paso.etiqueta}")
+                    cli.xubio_fallidos = []
 
                     def hacer_libro_propio(_cli=cli.nombre, _carpeta=carpeta):
                         """Copia el Libro IVA cargado a mano con el nombre que espera la auditoría."""
@@ -1318,7 +1478,7 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                         for e in getattr(resultado, "errores", None) or []:
                             tipo_fallido = (e.get("detalle") or {}).get("tipo")
                             if tipo_fallido:
-                                xubio_fallidos.add(tipo_fallido)
+                                cli.xubio_fallidos.append(tipo_fallido)
                         return resultado
 
                     if _correr_paso(ej, paso, hacer_xubio) is not None:
@@ -1338,8 +1498,8 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             for paso in cli.pasos:
                 if not paso.id.startswith("auditoria_") or not toca(paso):
                     continue
-                if ej.cancelar_pedido:
-                    paso.estado = "omitido"
+                if ej.corte_pedido:
+                    no_llego(paso)
                     continue
                 operacion = "Ventas" if paso.id == "auditoria_ventas" else "Compras"
                 # Sin la descarga de ARCA o de Xubio no hay nada que cruzar: el
@@ -1352,7 +1512,7 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     if (x.id == f"arca_{operacion.lower()}" and x.estado in ("error", "aviso"))
                     or (x.id == "xubio" and x.estado == "error")
                 ]
-                if operacion in xubio_fallidos:
+                if operacion in cli.xubio_fallidos:
                     fallidos.append(f"Xubio (Libro IVA {operacion})")
                 if fallidos:
                     paso.estado = "omitido"
@@ -1407,17 +1567,25 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             )
             if ej.cancelar_pedido and any(x.estado == "omitido" for x in cli.pasos):
                 cli.estado = "cancelado"
+            elif _falta_hacer(cli):
+                cli.estado = "pendiente"  # se frenó por la mitad: lo que falta se hace al reanudar
             ej.registrar("-----------------------------------------")
 
-        for indice, cli in enumerate(ej.clientes):
-            if ej.cancelar_pedido:
+        # Al reanudar, los que ya se hicieron no se tocan.
+        por_hacer = [(i, c) for i, c in enumerate(ej.clientes) if c.estado == "pendiente"]
+        for n, (indice, cli) in enumerate(por_hacer):
+            if ej.corte_pedido:
                 break
-            procesar_cliente(indice, cli)
+            if _empezado(cli):
+                _olvidar_errores_de_paso(ej, cli)
+            procesar_cliente(indice, cli, sigue=_empezado(cli))
 
-            if indice < len(ej.clientes) - 1 and not ej.cancelar_pedido:
+            if n < len(por_hacer) - 1 and not ej.corte_pedido:
                 accion = _pausa(ej, cli.nombre)
                 if accion == "cancelar":
                     ej.cancelar_pedido = True
+                elif accion == "frenar":
+                    ej.frenar_pedido = True
                 elif accion == "no_preguntar":
                     ej.preguntar = False
 
@@ -1431,7 +1599,7 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             a_reintentar = [
                 (indice, cli) for indice, cli in enumerate(ej.clientes) if _pasos_a_reintentar(ej, cli)
             ]
-            if not a_reintentar or ej.cancelar_pedido:
+            if not a_reintentar or ej.corte_pedido:
                 break
             espera = config.REINTENTO_ESPERA_S * vuelta
             ej.registrar(
@@ -1446,7 +1614,7 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
             if not _esperar_o_cancelar(ej, espera):
                 break
             for indice, cli in a_reintentar:
-                if ej.cancelar_pedido:
+                if ej.corte_pedido:
                     break
                 fallidos = _pasos_a_reintentar(ej, cli)
                 etiquetas = [x.etiqueta for x in fallidos]
@@ -1460,12 +1628,10 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     if x.id.startswith("auditoria_") and x.id.split("_", 1)[1] in ops and x.estado != "ok":
                         x.estado, x.mensaje, x.inicio, x.fin = "pendiente", "", None, None
                 # Los errores de paso de este cliente se vuelven a armar al terminar.
-                ej.advertencias[:] = [
-                    a
-                    for a in ej.advertencias
-                    if not (a.get("cliente") == cli.nombre and a.get("tipo") == "paso_error")
-                ]
+                _olvidar_errores_de_paso(ej, cli)
                 procesar_cliente(indice, cli, reintento=True)
+                if any(x.estado in ("pendiente", "omitido") for x in fallidos):
+                    break  # se frenó o canceló antes de volver a probarlos todos
                 siguen = [x for x in cli.pasos if x.etiqueta in etiquetas and x.estado == "error"]
                 if not siguen:
                     ej.registrar(
@@ -1482,14 +1648,11 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
                     )
 
         if ej.cancelar_pedido:
-            for c in ej.clientes:
-                if c.estado == "pendiente":
-                    c.estado = "cancelado"
-                    for x in c.pasos:
-                        x.estado = "omitido"
-            ej.estado = "cancelada"
-            ej.mensaje = "Se canceló el control."
-            ej.registrar("[CANCELADO] PROCESO CANCELADO.", "aviso")
+            _cerrar_cancelado(ej)
+        elif ej.frenar_pedido and any(_falta_hacer(c) or _pasos_a_reintentar(ej, c) for c in ej.clientes):
+            # El estado cambia al final, con los navegadores cerrados: si no, se podría
+            # reanudar mientras este hilo todavía está terminando.
+            frenado = True
         else:
             ej.estado = "finalizada"
             con_errores = sum(1 for c in ej.clientes if c.estado == "con_errores")
@@ -1509,6 +1672,22 @@ def _correr(ej: Ejecucion, xubio_clave: str, servicio: ServicioCredenciales) -> 
         ej.pausa = None
         ej.cliente_actual = -1
         ej.terminada = _ahora()
+        if frenado and ej.cancelar_pedido:
+            _cerrar_cancelado(ej)  # se canceló mientras se terminaba de frenar
+        elif frenado:
+            faltan = sum(1 for c in ej.clientes if _falta_hacer(c))
+            ej.mensaje = (
+                f"Frenado: {len(ej.clientes) - faltan} de {len(ej.clientes)} cliente(s) hechos."
+                if faltan
+                else "Frenado antes de volver a probar lo que falló."
+            )
+            ej.registrar(f"[FRENADO] {ej.mensaje} «Reanudar» sigue con lo que falta.", "aviso")
+            ej.estado = "frenada"
+        if ej.estado != "frenada":
+            if isinstance(ej._xubio_clave, Secreto):
+                ej._xubio_clave.borrar()
+            ej._xubio_clave = None
+        ej.frenar_pedido = False
         _guardar(ej)
 
 

@@ -83,7 +83,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
       objetivo: 'estado',
       titulo: 'Qué control es',
       texto: 'El mes, cuándo empezó, cuántos clientes y comprobantes, y cómo terminó.',
-      puntos: ['Mientras corre ves quién se está procesando y cuánto falta, y lo podés cancelar.'],
+      puntos: ['Mientras corre ves quién se está procesando y cuánto falta. Con «Frenar» para y después lo reanudás con los clientes que faltan; «Cancelar» lo corta del todo.'],
     },
     {
       objetivo: 'tareas',

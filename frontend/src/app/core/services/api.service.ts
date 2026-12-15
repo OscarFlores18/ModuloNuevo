@@ -242,6 +242,13 @@ export class ApiService {
   cancelar(id: string): Promise<ResumenEjecucion> {
     return firstValueFrom(this.http.post<ResumenEjecucion>(`${this.url}/ejecuciones/${id}/cancelar`, {}));
   }
+  /** Para al terminar el paso en curso; lo que falta se sigue con `reanudar`. */
+  frenar(id: string): Promise<ResumenEjecucion> {
+    return firstValueFrom(this.http.post<ResumenEjecucion>(`${this.url}/ejecuciones/${id}/frenar`, {}));
+  }
+  reanudar(id: string): Promise<ResumenEjecucion> {
+    return firstValueFrom(this.http.post<ResumenEjecucion>(`${this.url}/ejecuciones/${id}/reanudar`, {}));
+  }
   /** Escribe los datos de ARCA elegidos en el Libro IVA, vuelve a cruzar y devuelve el control nuevo. */
   aplicarCambios(id: string, cambios: CambioElegido[]): Promise<ResultadoAplicar> {
     return firstValueFrom(

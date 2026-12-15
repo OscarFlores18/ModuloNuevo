@@ -122,6 +122,26 @@ export class EjecucionStore {
     }
   }
 
+  /** Para al terminar el paso en curso, para seguirlo después. */
+  async frenar(): Promise<void> {
+    const ej = this.actual();
+    if (!ej) return;
+    await this.api.frenar(ej.id);
+    this.actual.update((a) => (a?.id === ej.id ? { ...a, frenar_pedido: true } : a));
+    void this.consultar();
+  }
+
+  /** Sigue un control frenado con lo que le quedó por hacer. */
+  async reanudar(): Promise<void> {
+    const ej = this.actual();
+    if (!ej) return;
+    const r = await this.api.reanudar(ej.id);
+    if (this.siguiendo !== ej.id) return;
+    this.actual.update((a) => (a?.id === ej.id ? { ...a, estado: r.estado, frenar_pedido: false } : a));
+    this.hayActiva.set(true);
+    void this.consultar();
+  }
+
   /** El control ya re-chequeado («Aplicar cambios»): reemplaza al que se ve. */
   reemplazar(ej: DetalleEjecucion): void {
     if (this.siguiendo === ej.id) this.mostrar(ej, true);
@@ -140,6 +160,10 @@ export class EjecucionStore {
     if (ej.estado === 'cancelada') {
       titulo = 'Control cancelado';
       resumen = `${ok} de ${clientes} llegaron a terminar.`;
+      this.toast.info(titulo, resumen);
+    } else if (ej.estado === 'frenada') {
+      titulo = 'Control frenado';
+      resumen = `${n - ej.totales.pendientes} de ${clientes} hechos. Tocá «Reanudar» para seguir con lo que falta.`;
       this.toast.info(titulo, resumen);
     } else if (ej.estado === 'error' || (con_errores && !ok)) {
       titulo = 'El control terminó con errores';

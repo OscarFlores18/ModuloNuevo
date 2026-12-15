@@ -108,7 +108,8 @@ export interface PedidoEjecucion {
   por_cliente?: Record<string, { desde?: string; hasta?: string; ventas?: boolean; compras?: boolean }>;
 }
 
-export type EstadoEjecucion = 'en_curso' | 'esperando' | 'finalizada' | 'cancelada' | 'error';
+/** «frenada»: la persona lo paró y se puede reanudar (no está corriendo). */
+export type EstadoEjecucion = 'en_curso' | 'esperando' | 'frenada' | 'finalizada' | 'cancelada' | 'error';
 export type EstadoCliente = 'pendiente' | 'en_curso' | 'ok' | 'con_errores' | 'cancelado';
 export type EstadoPaso = 'pendiente' | 'en_curso' | 'ok' | 'aviso' | 'error' | 'omitido';
 
@@ -309,6 +310,8 @@ export interface DetalleEjecucion extends ResumenEjecucion {
   cliente_actual: number;
   preguntar: boolean;
   cancelar_pedido: boolean;
+  /** Se pidió frenar: para al terminar el paso en curso. */
+  frenar_pedido?: boolean;
   /** El control espera una respuesta: `vence` en segundos epoch. */
   pausa: Pausa | null;
   /** Avisos que no frenan el control; se muestran al terminar. */
@@ -440,7 +443,7 @@ export interface Pausa {
   segundos: number;
 }
 
-export type AccionPausa = 'continuar' | 'cancelar' | 'no_preguntar';
+export type AccionPausa = 'continuar' | 'cancelar' | 'frenar' | 'no_preguntar';
 
 export function estaActiva(estado: EstadoEjecucion | undefined | null): boolean {
   return estado === 'en_curso' || estado === 'esperando';

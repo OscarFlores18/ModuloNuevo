@@ -195,6 +195,32 @@ def cancelar_ejecucion(ejecucion_id: str) -> dict:
     return ej.resumen()
 
 
+@router.post("/ejecuciones/{ejecucion_id}/frenar")
+def frenar_ejecucion(ejecucion_id: str) -> dict:
+    """Para al terminar el paso en curso; lo que falta se sigue con «reanudar»."""
+    try:
+        ej = ejecuciones_srv.obtener(ejecucion_id)
+        ejecuciones_srv.frenar(ej)
+    except ejecuciones_srv.ErrorEjecucion as exc:
+        raise _http_error(exc) from exc
+    return ej.resumen()
+
+
+@router.post("/ejecuciones/{ejecucion_id}/reanudar")
+def reanudar_ejecucion(
+    ejecucion_id: str,
+    usuario: Usuario = Depends(usuario_actual),
+    clientes: ClientesRepository = Depends(get_clientes),
+    creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
+) -> dict:
+    """Sigue un control frenado con los clientes y los pasos que le quedaron."""
+    try:
+        ej = ejecuciones_srv.reanudar(ejecucion_id, usuario.nombre, clientes, creds)
+    except ejecuciones_srv.ErrorEjecucion as exc:
+        raise _http_error(exc) from exc
+    return ej.resumen()
+
+
 @router.get("/ejecuciones/{ejecucion_id}/clientes/{indice}/archivos/{nombre}")
 def descargar_archivo_ejecucion(
     ejecucion_id: str, indice: int, nombre: str

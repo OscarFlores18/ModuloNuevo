@@ -533,8 +533,50 @@ export class EjecucionPantalla {
   /** Terminado y con clientes que fallaron o no llegaron a correr: se pueden reintentar. */
   protected readonly reintento = computed(() => {
     const e = this.ej();
-    return e && !this.activa() ? reintentoDe(e) : null;
+    return e && !this.activa() && e.estado !== 'frenada' ? reintentoDe(e) : null;
   });
+
+  // --- Frenar y reanudar ----------------------------------------------------------------
+
+  /** Los clientes que quedaron por hacer en un control frenado. */
+  protected readonly porHacer = computed(() => {
+    const e = this.ej();
+    return e?.estado === 'frenada' ? e.detalle_clientes.filter((c) => c.estado === 'pendiente').map((c) => c.nombre) : [];
+  });
+  protected readonly reanudando = signal(false);
+
+  protected async frenar(): Promise<void> {
+    if (!this.perspectiva.canEdit()) return;
+    try {
+      await this.store.frenar();
+      this.toast.info('Frenando el control', 'Termina el paso en curso y se frena. Después lo podés reanudar.');
+    } catch (e) {
+      this.toast.error('No se pudo frenar el control', mensajeDeError(e));
+    }
+  }
+
+  protected async reanudar(): Promise<void> {
+    const e = this.ej();
+    if (!e || !this.perspectiva.canEdit() || this.reanudando()) return;
+    this.reanudando.set(true);
+    try {
+      await this.store.reanudar();
+    } catch (err) {
+      // 422: se cerró la app y la clave de Xubio no estaba guardada. Nuevo control la pide.
+      const r = (err as { status?: number })?.status === 422 ? reintentoDe(e) : null;
+      if (!r) this.toast.error('No se pudo reanudar', mensajeDeError(err));
+      else if (
+        await this.alertas.confirmar(
+          'Falta la clave de Xubio',
+          `${mensajeDeError(err)} Se puede armar un control nuevo con lo que falta (${r.clientes.join(', ')}) y escribirla ahí.`,
+          'Armar control nuevo',
+        )
+      )
+        void this.router.navigate(['/control'], { state: { reintento: r } });
+    } finally {
+      this.reanudando.set(false);
+    }
+  }
 
   /** Abre Nuevo control con esos clientes, el mismo período y las mismas operaciones. */
   protected reintentar(): void {
@@ -575,6 +617,7 @@ export class EjecucionPantalla {
     if (h.estado === 'en_curso') return 'En curso…';
     if (h.estado === 'esperando') return 'Esperando tu respuesta';
     if (h.estado === 'cancelada') return 'Cancelado';
+    if (h.estado === 'frenada') return h.totales.pendientes ? `Frenado · ${h.totales.pendientes} sin hacer` : 'Frenado';
     if (h.estado === 'error') return 'Se cortó';
     const t = h.totales;
     const partes = [t.con_errores && `${t.con_errores} con errores`, t.ok && `${t.ok} OK`, t.pendientes && `${t.pendientes} sin hacer`].filter(Boolean);
@@ -585,6 +628,7 @@ export class EjecucionPantalla {
     if (h.estado === 'en_curso' || h.estado === 'esperando') return 'ej-hist-res-curso';
     if (h.estado === 'cancelada') return 'ej-hist-res-gris';
     if (h.estado === 'error') return 'ej-hist-res-error';
+    if (h.estado === 'frenada') return 'ej-hist-res-mal';
     return h.totales.con_errores > 0 ? 'ej-hist-res-mal' : 'ej-hist-res-ok';
   }
 
@@ -634,7 +678,7 @@ export class EjecucionPantalla {
         indice,
         nombre: c.nombre,
         insignia: INSIGNIA_CLIENTE[c.estado],
-        etapas: etapasDe(c.pasos, this.esPropio(c.nombre)),
+        etapas: etapasDe(c.pasos, this.esPropio(c.nombre), this.activa()),
         avance: avanceDe(this.pasosVisibles(c)),
         pasoActual: c.pasos.find((p) => p.estado === 'en_curso')?.etiqueta ?? null,
         conError: c.estado === 'con_errores',
@@ -860,8 +904,8 @@ export class EjecucionPantalla {
   protected async detener(): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
     const ok = await this.alertas.confirmarAccionPeligrosa(
-      '¿Detener el bot?',
-      'El paso que se está haciendo termina igual; después se frena y los clientes que faltan quedan sin hacer.',
+      '¿Cancelar el control?',
+      'El paso que se está haciendo termina igual y los clientes que faltan quedan sin hacer. Para seguirlo más tarde, usá «Frenar».',
     );
     if (ok) await this.cancelar();
   }
