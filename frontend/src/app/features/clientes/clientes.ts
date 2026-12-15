@@ -2,7 +2,7 @@ import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { CuitPipe, formatearCuit } from '../../core/cuit.pipe';
-import { Cliente, mensajeDeError } from '../../core/models';
+import { Cliente, ClienteEntrada, mensajeDeError } from '../../core/models';
 import { AccesoClientesService } from '../../core/services/acceso-clientes.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
@@ -11,6 +11,7 @@ import { Alerta } from '../../core/ui/alerta';
 import { Encabezado } from '../../core/ui/encabezado';
 import { ClienteForm } from './cliente-form';
 import { leerClientesJson } from './clientes-json';
+import { leerClientesExcel } from './clientes-excel';
 
 @Component({
   selector: 'app-clientes',
@@ -172,6 +173,7 @@ import { leerClientesJson } from './clientes-json';
               <p class="mf-tenue m-0 text-sm">Tocá un cliente de la lista para ver y editar sus datos acá.</p>
               <button type="button" class="mf-btn w-full" (click)="abrir(null)" data-tour="nuevo-cliente" [disabled]="!perspectiva.editaClientes()" [attr.title]="bloqueoClientes()">+ Nuevo cliente</button>
             </section>
+            <ng-container *ngTemplateOutlet="cuadroExcel" />
             <ng-container *ngTemplateOutlet="cuadroJson" />
           }
         </aside>
@@ -179,10 +181,66 @@ import { leerClientesJson } from './clientes-json';
     </div>
 
     @if (!anchoGrande()) {
-      <div class="mt-4"><ng-container *ngTemplateOutlet="cuadroJson" /></div>
+      <div class="mt-4 flex flex-col gap-4">
+        <ng-container *ngTemplateOutlet="cuadroExcel" />
+        <ng-container *ngTemplateOutlet="cuadroJson" />
+      </div>
     }
 
     }
+
+    <!-- Cargar clientes desde un Excel: se lee en el navegador y se guarda igual que el JSON. -->
+    <ng-template #cuadroExcel>
+      <section class="mf-panel cl-json" aria-labelledby="t-excel-clientes" data-tour="excel-clientes" style="border:1px solid var(--color-borde); border-radius:12px;">
+        <div class="cl-json-cab" style="margin-bottom:10px;">
+          <div style="min-width:0;">
+            <h2 id="t-excel-clientes" style="margin:0;">Cargar desde Excel</h2>
+            <p style="margin:2px 0 0;">Subí un <code>.xlsx</code>/<code>.csv</code> (monotributistas: nombre y CUIT). El mismo CUIT se usa como ingreso y representado; la clave fiscal se carga a mano.</p>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 12px; border:1px solid var(--color-borde); border-radius:10px; background:var(--color-fondo, #f8fafc);">
+          <input
+            #inputExcel
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            aria-label="Archivo Excel de clientes"
+            aria-describedby="cl-excel-estado"
+            (change)="alElegirExcel($event)"
+            [disabled]="!perspectiva.editaClientes() || importandoExcel()"
+            style="flex:1; min-width:160px; font-size:.88rem; color:var(--color-texto);"
+          />
+          <button type="button" class="mf-btn mf-btn-chico" (click)="importarExcel()" [disabled]="!lecturaExcel()?.clientes?.length || !perspectiva.editaClientes() || importandoExcel()" [attr.title]="bloqueoClientes()">
+            {{ importandoExcel() ? 'Guardando…' : textoCargarExcel() }}
+          </button>
+          @if (nombreArchivoExcel()) {
+            <button type="button" class="mf-btn-link" (click)="limpiarExcel(inputExcel)" [disabled]="importandoExcel()">Quitar</button>
+          }
+        </div>
+
+        <div id="cl-excel-estado" class="cl-json-estado" aria-live="polite" style="margin-top:8px;">
+          @if (leyendoExcel()) {
+            <span class="mf-tenue">Leyendo archivo…</span>
+          } @else if (lecturaExcel(); as l) {
+            @if (l.error) {
+              <span class="cl-json-mal">{{ l.error }}</span>
+            } @else {
+              <p class="mf-tenue" style="margin:0 0 6px; font-size:.85rem;">{{ l.clientes.length }} {{ l.clientes.length === 1 ? 'cliente detectado' : 'clientes detectados' }}.</p>
+              <ul class="cl-json-detectados" style="max-height:180px; overflow:auto;">
+                @for (c of l.clientes; track c.nombre) {
+                  <li>
+                    <span class="cl-json-nombre" [title]="c.nombre">{{ c.nombre }}</span>
+                    <span class="mf-badge" [class.mf-badge-acento]="!c.existe" [class.mf-badge-aviso]="c.existe">{{ c.existe ? 'Se actualiza' : 'Nuevo' }}</span>
+                  </li>
+                }
+              </ul>
+            }
+          } @else {
+            <span class="mf-tenue" style="font-size:.85rem;">Si ya existe, se actualiza.</span>
+          }
+        </div>
+      </section>
+    </ng-template>
 
     <!-- Pegar clientes en JSON (formato del config.json): se ve qué detectó y se guarda con «Cargar». -->
     <ng-template #cuadroJson>
@@ -203,7 +261,7 @@ import { leerClientesJson } from './clientes-json';
             @if (l.error) {
               <span class="cl-json-mal">{{ l.error }}</span>
             } @else {
-              <ul class="cl-json-detectados">
+              <ul class="cl-json-detectados" style="max-height:180px; overflow:auto;">
                 @for (c of l.clientes; track c.nombre) {
                   <li>
                     <span class="cl-json-nombre" [title]="c.nombre">{{ c.nombre }}</span>
@@ -411,6 +469,86 @@ export class ClientesPantalla {
     ];
     this.avisoPrecarga.set({ nivel: errores.length ? 'error' : 'ok', mensajes });
     if (!errores.length) this.json.set('');
+  }
+
+  // --- Cargar desde Excel -------------------------------------------------
+
+  protected readonly nombreArchivoExcel = signal('');
+  protected readonly leyendoExcel = signal(false);
+  protected readonly importandoExcel = signal(false);
+  protected readonly lecturaExcel = signal<{ clientes: { nombre: string; existe: boolean }[]; error: string | null } | null>(null);
+  private clientesExcel: ClienteEntrada[] = [];
+
+  protected readonly textoCargarExcel = computed(() => {
+    const n = this.lecturaExcel()?.clientes.length ?? 0;
+    return n > 1 ? `Cargar ${n} clientes` : 'Cargar cliente';
+  });
+
+  protected async alElegirExcel(evento: Event): Promise<void> {
+    const input = evento.target as HTMLInputElement;
+    const archivo = input.files?.[0];
+    if (!archivo) {
+      this.limpiarExcel(input);
+      return;
+    }
+    this.nombreArchivoExcel.set(archivo.name);
+    this.leyendoExcel.set(true);
+    this.lecturaExcel.set(null);
+    this.clientesExcel = [];
+    try {
+      const clientes = await leerClientesExcel(archivo);
+      this.clientesExcel = clientes;
+      this.lecturaExcel.set({
+        clientes: clientes.map((c) => ({ nombre: c.nombre, existe: !!this.existente(c.nombre) })),
+        error: null,
+      });
+    } catch (e) {
+      this.lecturaExcel.set({ clientes: [], error: mensajeDeError(e, 'No se pudo leer el Excel.') });
+    } finally {
+      this.leyendoExcel.set(false);
+    }
+  }
+
+  protected limpiarExcel(input?: HTMLInputElement): void {
+    this.nombreArchivoExcel.set('');
+    this.lecturaExcel.set(null);
+    this.clientesExcel = [];
+    if (input) input.value = '';
+  }
+
+  /** Da de alta (o actualiza) cada cliente detectado en el Excel. */
+  protected async importarExcel(): Promise<void> {
+    if (!this.perspectiva.editaClientes() || this.importandoExcel() || !this.clientesExcel.length) return;
+    const clientes = this.clientesExcel;
+    this.importandoExcel.set(true);
+    this.avisoPrecarga.set(null);
+    this.guardadoRecien.set(null);
+    const agregados: string[] = [];
+    const actualizados: string[] = [];
+    const errores: string[] = [];
+    for (const datos of clientes) {
+      const existente = this.existente(datos.nombre);
+      try {
+        await this.store.guardar(existente?.nombre ?? null, {
+          ...datos,
+          nombre: existente?.nombre ?? datos.nombre,
+          email: datos.email ?? existente?.email,
+        });
+        (existente ? actualizados : agregados).push(existente?.nombre ?? datos.nombre);
+      } catch (e) {
+        errores.push(`${datos.nombre}: ${mensajeDeError(e, 'no se pudo guardar.')}`);
+      }
+    }
+    this.importandoExcel.set(false);
+    const mensajes = [
+      ...(agregados.length ? [`Se agregó: ${agregados.join(', ')}.`] : []),
+      ...(actualizados.length ? [`Se actualizó: ${actualizados.join(', ')}.`] : []),
+      ...errores,
+    ];
+    this.avisoPrecarga.set({ nivel: errores.length ? 'error' : 'ok', mensajes });
+    if (!errores.length) {
+      this.limpiarExcel();
+    }
   }
 
   protected abrir(c: Cliente | null): void {
