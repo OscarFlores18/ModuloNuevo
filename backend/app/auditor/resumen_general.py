@@ -122,9 +122,14 @@ def _filas_arca(df_arca: pd.DataFrame, columnas: list[str]) -> list[list]:
         signo = -1 if i_tipo is not None and _es_nota_credito(fila[i_tipo]) else 1
         tc = _num(fila[i_tc]) if i_tc is not None else 1.0
         tc = tc if tc > 1 else 1.0
+        # ARCA informa las notas de crédito en positivo: se dan vuelta enteras. En una
+        # factura cada importe va con su signo (el no gravado puede restar).
+        total = _num(fila[i_tot[-1]]) if i_tot else 0.0
+        if total < 0:
+            signo = 1
         for i in i_tot:
             if fila[i] is not None:
-                fila[i] = _celda(round(abs(_num(fila[i])) * tc * signo, 2))
+                fila[i] = _celda(round(_num(fila[i]) * tc * signo, 2))
         filas.append(fila)
     return filas
 
@@ -149,7 +154,8 @@ def _filas_libro(df_libro: pd.DataFrame, columnas: list[str]) -> list[list]:
         tipo = str(r.get("Tipo", "") or "")
         if "extracto" in tipo.lower():
             continue
-        signo = -1 if _es_nota_credito(tipo) else 1
+        # La nota de crédito puede venir ya en negativo: no se invierte dos veces.
+        signo = -1 if _es_nota_credito(tipo) and _num(r.get("Total")) > 0 else 1
         valores = (
             suma(lambda k: k.startswith("neto gravado")),
             suma(lambda k: "exent" in k or "no gravado" in k),
@@ -170,10 +176,9 @@ def _filas_libro(df_libro: pd.DataFrame, columnas: list[str]) -> list[list]:
             fila[i_doc] = _celda(r.get("CUIT"))
         if i_den is not None:
             fila[i_den] = _celda(r.get("Proveedor", r.get("Cliente")))
-        for n, (i, v) in enumerate(zip(i_tot, valores)):
+        for i, v in zip(i_tot, valores):
             if i is not None and v:
-                # El no gravado / exento (2º) va con su signo en una factura: puede ser negativo.
-                fila[i] = round(v if n == 1 and signo == 1 else abs(v) * signo, 2)
+                fila[i] = round(v * signo, 2)
         filas.append(fila)
     return filas
 

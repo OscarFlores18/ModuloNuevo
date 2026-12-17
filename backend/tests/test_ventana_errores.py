@@ -183,7 +183,7 @@ def test_resumen_por_operacion(tmp_path: Path):
         ruta_arca_manual=str(arca), ruta_xubio_manual=str(xubio),
         log=lambda _: None, avisar_resumen=resumenes.append,
     )
-    assert resumenes == [{"operacion": "Compras", "arca": 1, "xubio": 1, "coinciden": 1, "a_corregir": 0}]
+    assert resumenes == [{"operacion": "Compras", "arca": 1, "xubio": 1, "fuera_de_arca": 0, "coinciden": 1, "a_corregir": 0}]
 
 
 def test_columnas_de_arca_que_no_suman_el_total():

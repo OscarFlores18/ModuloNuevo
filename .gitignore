@@ -15,6 +15,8 @@ backend/salidas/
 
 # Salidas de las corridas
 *.xlsx
+# La plantilla del auxiliar en blanco es parte de la app (no tiene datos).
+!backend/app/auditor/plantillas/*.xlsx
 *.csv
 debug_log.txt
 

@@ -36,6 +36,8 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from ..auditor import procesar_cruce
+from ..auditor.auxiliar_blanco import PREFIJO as PREFIJO_AUXILIAR_BLANCO
+from ..auditor.auxiliar_blanco import crear_auxiliar_blanco, nombre_auxiliar_blanco
 from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
 from ..bots.sesiones import GestorSesiones
@@ -1019,6 +1021,8 @@ def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
             tipo = (
                 "auditoria"
                 if a.name.startswith(("AUX - ", "Control de facturas "))
+                else "auxiliar_blanco"
+                if a.name.startswith(PREFIJO_AUXILIAR_BLANCO)
                 else "arca"
                 if a.name.startswith("Mis comprobantes")
                 else "xubio"
@@ -1048,6 +1052,15 @@ _NO_SE_REINTENTA = (
     EmpresaNoEncontrada,
     Cancelado,
 )
+
+
+def _dejar_auxiliar_blanco(ej: Ejecucion, cliente: str, operacion: str, desde: str, carpeta: Path) -> None:
+    """El FO 04-01 en blanco, con sus fórmulas, al lado del AUX: para cargar o revisar
+    a mano. Si no se puede armar, el control sigue igual."""
+    try:
+        crear_auxiliar_blanco(carpeta / nombre_auxiliar_blanco(operacion, desde, cliente), operacion)
+    except Exception as exc:
+        ej.registrar(f"      [AVISO] No se pudo dejar el auxiliar en blanco de {operacion}: {exc}", "aviso")
 
 
 def _correr_paso(ej: Ejecucion, paso: Paso, funcion) -> BaseException | None:
@@ -1544,6 +1557,8 @@ def _correr(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudad
                 # (ventana de errores en la web).
                 for e in errores_auditoria:
                     ej.advertencias.append({**e, "cliente": cli.nombre})
+                if paso.estado == "ok":
+                    _dejar_auxiliar_blanco(ej, cli.nombre, operacion, p["desde"], carpeta)
 
             # Pasos que fallaron (login, empresa de Xubio, descargas...): también
             # van a la ventana de errores, con qué revisar.

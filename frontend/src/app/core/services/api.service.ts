@@ -1,5 +1,4 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import type { VistaPreviaArchivo } from '../ui/vista-previa';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -271,13 +270,6 @@ export class ApiService {
   faltantesExcel(id: string, indice: number, operacion: string | null): Promise<{ nombre: string; contenido: string }> {
     const params: Record<string, string> = operacion ? { operacion } : {};
     return firstValueFrom(this.http.get<{ nombre: string; contenido: string }>(`${this.url}/ejecuciones/${id}/clientes/${indice}/faltantes-excel`, { params }));
-  }
-
-  /** Un archivo del control como tablas (Excel, CSV o el .zip de ARCA), para la «Vista previa». */
-  vistaPrevia(id: string, indice: number, nombre: string): Promise<VistaPreviaArchivo> {
-    return firstValueFrom(
-      this.http.get<VistaPreviaArchivo>(`${this.url}/ejecuciones/${id}/clientes/${indice}/archivos/${encodeURIComponent(nombre)}/vista-previa`).pipe(errorLegible('No se pudo abrir la vista previa.')),
-    );
   }
 
   /** Un archivo del control como Blob, para bajarlo por el navegador (la descarga lleva los encabezados de sesión). */

@@ -38,6 +38,8 @@ export const ESTILOS = `
     .ve-kpi-op { font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--color-suave); }
     .ve-kpi-num { font-size: 14px; color: var(--color-suave); line-height: 1.4; }
     .ve-kpi-num b { display: block; margin-bottom: 2px; font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--color-texto); font-variant-numeric: tabular-nums; }
+    .ve-kpi-cant { display: block; margin-top: 4px; font-size: 13px; color: var(--color-suave); line-height: 1.4; font-variant-numeric: tabular-nums; }
+    .ve-kpi-cant b { font-weight: 700; color: var(--color-texto); }
     .ve-kpi-estado { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 700; white-space: nowrap; }
     .ve-kpi-ok .ve-kpi-estado { background: var(--color-ok-suave); color: var(--color-ok-texto); }
     .ve-kpi-mal { border-color: var(--color-aviso-borde); }

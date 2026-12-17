@@ -3884,6 +3884,7 @@ h2.mf-titulo-pantalla {
 }
 
 .ej-archivo[data-tipo='auditoria'] .ej-archivo-icono { background: #1d6f42; color: #fff; }
+.ej-archivo[data-tipo='auxiliar_blanco'] .ej-archivo-icono { background: #e3f1e8; color: #1d6f42; }
 .ej-archivo[data-tipo='arca'] .ej-archivo-icono,
 .ej-archivo[data-tipo='xubio'] .ej-archivo-icono { background: var(--color-acento-fondo); color: var(--color-acento); }
 .ej-archivo[data-tipo='otro'] .ej-archivo-icono { background: var(--color-panel-alt); color: var(--color-tenue); }

@@ -30,6 +30,7 @@ export const ETIQUETA_ARCHIVO: Record<string, string> = {
   arca: 'ARCA',
   xubio: 'Xubio',
   auditoria: 'Auditoría',
+  auxiliar_blanco: 'En blanco',
   otro: 'Archivo',
 };
 

@@ -167,7 +167,7 @@ export interface ArchivoGenerado {
   nombre: string;
   tamano: number;
   modificado: string;
-  tipo: 'arca' | 'xubio' | 'auditoria' | 'otro';
+  tipo: 'arca' | 'xubio' | 'auditoria' | 'auxiliar_blanco' | 'otro';
 }
 
 /** «Convertir AUX»: por cliente y período, el .zip (base64) y las partidas de ARCA no encontradas por operación. */
@@ -328,6 +328,8 @@ export interface ResumenOperacion {
   operacion: 'Ventas' | 'Compras';
   arca: number;
   xubio: number;
+  /** De los del libro, tiques y extractos sin par: ARCA no los informa. Los controles viejos no lo traen. */
+  fuera_de_arca?: number;
   coinciden: number;
   /** Hallazgos graves o a corregir de esa operación (0 = sin errores). */
   a_corregir: number;
@@ -395,7 +397,7 @@ export interface FilaConError {
   /** Solo ARCA: las columnas de «Mis Comprobantes» para la tabla del mail al cliente. */
   mail?: CeldaVista[];
   /** Partida sin ARCA que es normal: tique o extracto bancario, o proveedor del exterior. */
-  motivo?: 'tique' | 'exterior' | 'anulada' | 'liquidacion';
+  motivo?: 'tique' | 'exterior' | 'anulada' | 'liquidacion' | 'liquidacion_sin_extracto';
 }
 
 export type TipoError =

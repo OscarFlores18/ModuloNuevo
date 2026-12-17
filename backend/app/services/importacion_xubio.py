@@ -190,13 +190,9 @@ def _correr(
             # sube a Xubio. En el servidor de la página no hay pantalla: va oculto.
             with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True if os.name == "nt" else None) as sesion:
                 sesion.cambiar_empresa(cliente)
-<<<<<<< HEAD
                 if importar:
                     salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))
                 else:
-=======
-                if accion == "importar_arca" and not importar:
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
                     # Freno: el archivo queda cargado y «Importar» lo aprieta la persona.
                     preparar_accion = {"importar_arca": "preparar_importacion_arca", "importar_excel": "preparar_importacion_excel"}[accion]
                     salida.update(getattr(sesion, preparar_accion)(operacion, str(ruta_zip)))
@@ -206,11 +202,6 @@ def _correr(
                         else "Xubio no habilitó «Importar» con este archivo: revisalo en la ventana de Chrome."
                     ))
                     anotar(f"      [INFO]: {salida['mensaje']}")
-<<<<<<< HEAD
-=======
-                else:
-                    salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
                 listo.set()
                 if salida.get("importado") is True:
                     # Que se alcance a ver lo que contestó Xubio antes de cerrar.

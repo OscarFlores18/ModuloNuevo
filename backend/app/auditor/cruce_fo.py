@@ -726,10 +726,18 @@ def diagnosticar(
     if 'CUIT' in df_xubio.columns:
         es_extracto = df_xubio['Tipo'].astype(str).str.lower().str.contains('extracto', na=False)
         cuits_extracto = set(df_xubio.loc[es_extracto, 'CUIT'].map(_solo_digitos))
-    liquidaciones = [f for f in falta_x if 'liquidaci' in str(_valor(f, "Tipo") or "").lower()]
+    liquidaciones = [f for f in falta_x if _es_liquidacion(_valor(f, "Tipo"))]
     liq_con_extracto = [f for f in liquidaciones if _solo_digitos(_valor(f, "Nro. Doc.")) in cuits_extracto]
+    # De un banco pero sin su extracto en Xubio: lo que falta cargar es el extracto, no
+    # la liquidación suelta (cuando se cargue el extracto quedaría dos veces).
     con_extracto = {id(f) for f in liq_con_extracto}
-    falta_x = [f for f in falta_x if id(f) not in con_extracto]
+    liq_sin_extracto = [
+        f for f in liquidaciones
+        if id(f) not in con_extracto and not _total_cero(_valor(f, "Imp. Total"))
+        and any(_ES_BANCO.search(str(c["valor"] or "")) for c in f["fila"])
+    ]
+    apartadas = con_extracto | {id(f) for f in liq_sin_extracto}
+    falta_x = [f for f in falta_x if id(f) not in apartadas]
 
     # Factura y nota de crédito del mismo período quedan las dos como faltantes:
     # quien sube elige a mano cuáles cargar (no se emparejan solas).
@@ -900,13 +908,20 @@ def diagnosticar(
     # Todo lo de ARCA sin par en Xubio va junto, como el bloque «Partidas de
     # ARCA no encontradas en el Libro IVA …» del Excel. Las liquidaciones
     # bancarias se marcan como normales (`motivo`).
+    sin_extracto = [{**f, "motivo": "liquidacion_sin_extracto"} for f in liq_sin_extracto]
     normales_arca = [{**f, "motivo": "liquidacion"} for f in liq_con_extracto]
-    if falta_x or normales_arca:
+    if falta_x or sin_extracto or normales_arca:
         partes = []
         if falta_x:
             partes.append(
                 f"{len(falta_x)} no {'está' if len(falta_x) == 1 else 'están'} en el libro: "
                 "subilos a Xubio desde «Faltantes a Xubio»."
+            )
+        if sin_extracto:
+            uno = len(sin_extracto) == 1
+            partes.append(
+                f"{len(sin_extracto)} {'es liquidación bancaria' if uno else 'son liquidaciones bancarias'} "
+                "sin el extracto en Xubio: cargá el extracto del banco, no la liquidación suelta."
             )
         if liq_con_extracto:
             partes.append(
@@ -914,13 +929,15 @@ def diagnosticar(
                 "en Xubio están dentro del extracto del banco."
             )
         errores.append(error(
-            "faltante_en_xubio", "corregir" if falta_x else "info",
+            "faltante_en_xubio", "corregir" if falta_x or sin_extracto else "info",
             f"Partidas de ARCA no encontradas en el {libro}",
             " ".join(partes),
-            ["Subir desde Faltantes a Xubio"] if falta_x else ["Sin acción"],
-            falta_x + normales_arca,
+            ["Subir desde Faltantes a Xubio"] if falta_x
+            else ["Cargar el extracto del banco en Xubio"] if sin_extracto
+            else ["Sin acción"],
+            falta_x + sin_extracto + normales_arca,
             hoja=f"Faltantes en Libro IVA {operacion}",
-            a_corregir=len(falta_x),
+            a_corregir=len(falta_x) + len(sin_extracto),
         ))
     # Todo lo del Libro IVA sin par en ARCA va junto, como en la sección
     # «Partidas del Libro IVA … no encontradas en ARCA» del Excel. Los extractos,
@@ -1173,9 +1190,33 @@ AZUL_IVA = PatternFill(start_color="CCE8FF", end_color="CCE8FF", fill_type="soli
 # «Banco …», «Bco. Galicia», «HSBC Bank», o el banco cargado solo con su marca
 # («BBVA», «ICBC»…). Solo cuenta junto con una nota de débito sin nada en ARCA.
 _ES_BANCO = re.compile(
-    r"\bBANCO\b|\bBANK\b|\bBCO\b|\bBBVA\b|\bHSBC\b|\bICBC\b|\bCREDICOOP\b|\bSUPERVIELLE\b|\bSANTANDER\b",
+    r"\bBANCO\b|\w*BANK\b|\bBCO\b|\bBANCOR\b|\bBAPRO\b|\bBBVA\b|\bHSBC\b|\bICBC\b|\bCREDICOOP\b|"
+    r"\bSUPERVIELLE\b|\bSANTANDER\b|\bCOMAFI\b|\bITA[UÚ]\b",
     re.IGNORECASE,
 )
+
+
+def _es_liquidacion(tipo) -> bool:
+    """Tipos 60 a 64 de ARCA («63 - Liquidaciónes A»). Las de servicios públicos (luz,
+    gas, agua: tipos 17 y 18) son facturas comunes: se cargan como cualquier otra."""
+    t = str(tipo or "").lower()
+    return "liquidaci" in t and not re.search(r"servicios?\s+p[úu]b", t)
+
+
+def _fuera_de_arca(df_sin_par: pd.DataFrame) -> int:
+    """Cuántos del libro sin par son tiques o extractos: ARCA no los informa, así que
+    no cuentan al comparar cuántos comprobantes trajo cada uno."""
+    if df_sin_par.empty or "Tipo" not in df_sin_par.columns:
+        return 0
+    return int(df_sin_par["Tipo"].astype(str).str.lower().str.contains("tique|extracto", na=False).sum())
+
+
+def _signo_para_nc(es_nota_credito: bool, total: float) -> int:
+    """Por cuánto multiplicar los importes de una fila para que una nota de crédito
+    reste. Unos libros ya la traen en negativo (ahí no se toca). El resto va con el
+    signo que trae cada importe: un no gravado negativo en una factura tiene que
+    seguir restando (pasado a positivo, la fila sumaba de más)."""
+    return -1 if es_nota_credito and total > 0 else 1
 
 
 def _debitos_bancarios_como_extracto(df_libro: pd.DataFrame, cuits_arca: pd.Series) -> pd.Series:
@@ -1346,6 +1387,7 @@ ETIQUETA_ARCA = {
     "faltante_en_xubio": "No está subido a Xubio",
     "total_no_cierra": "Las columnas no suman el Imp. Total: revisar la factura",
     "liquidacion_bancaria": "Liquidación bancaria: en Xubio está como extracto",
+    "liquidacion_sin_extracto": "Liquidación bancaria: falta cargar el extracto en Xubio",
     "letra_distinta": "Letra distinta: corregir en Xubio",
     "tipo_distinto": "Tipo distinto: corregir en Xubio",
     "numero_distinto": "Número distinto: ya está en Xubio con otro número, no cargar de nuevo",
@@ -1376,7 +1418,10 @@ def etiquetar_filas(wb, errores: list[dict], libro_propio: bool = False) -> None
                 continue
             f = {c["columna"]: c["valor"] for c in item.get("fila", [])}
             if item.get("origen") == "arca":
-                motivo = {"liquidacion": "liquidacion_bancaria"}.get(item.get("motivo"))
+                motivo = {
+                    "liquidacion": "liquidacion_bancaria",
+                    "liquidacion_sin_extracto": "liquidacion_sin_extracto",
+                }.get(item.get("motivo"))
                 clave_tipo = motivo or e["tipo"]
                 if clave_tipo in ETIQUETA_ARCA:
                     de_arca[_clave_fila(f.get("Nro. Doc."), f.get("Comprobante"), f.get("Tipo"))] = ETIQUETA_ARCA[clave_tipo]
@@ -1738,6 +1783,7 @@ def procesar_cruce(
             "operacion": operacion,
             "arca": total_arca,
             "xubio": len(df_xubio),
+            "fuera_de_arca": _fuera_de_arca(df_faltantes_xubio),
             "coinciden": max(total_arca - len(df_faltantes_arca), 0),
             "a_corregir": a_corregir,
         })
@@ -1789,7 +1835,7 @@ def procesar_cruce(
         
         es_nota_credito = bool(re.search(r'\bnc\b', tipo_xubio) or (('crédito' in tipo_xubio or 'credito' in tipo_xubio) and 'factura' not in tipo_xubio))
         es_nota_debito = bool(re.search(r'\bnd\b', tipo_xubio) or 'débito' in tipo_xubio or 'debito' in tipo_xubio)
-        signo_nc = -1 if es_nota_credito else 1
+        signo_nc = _signo_para_nc(es_nota_credito, parse_num(row.get('Total')))
         
         nueva_fila['Clave_Conciliacion'] = row.get('Comprobante', '')
         if arca_map['fecha']: nueva_fila[arca_map['fecha']] = row.get('Fecha', '')
@@ -1815,26 +1861,24 @@ def procesar_cruce(
             dk = 'CUIT' if 'CUIT' in row else ('Documento' if 'Documento' in row else 'Nro. Doc. Emisor')
             nueva_fila[arca_map['cuit']] = row.get(dk, '')
             
-        if arca_map['tot']: nueva_fila[arca_map['tot']] = abs(parse_num(row.get('Total'))) * signo_nc
+        if arca_map['tot']: nueva_fila[arca_map['tot']] = parse_num(row.get('Total')) * signo_nc
         
         if arca_map['neto']:
             netos = [parse_num(row.get(c)) for c in row.keys() if 'neto' in str(c).lower()]
-            nueva_fila[arca_map['neto']] = abs(sum(netos)) * signo_nc
+            nueva_fila[arca_map['neto']] = sum(netos) * signo_nc
                 
         if arca_map['exe']:
             ek = next((k for k in row.keys() if 'exent' in str(k).lower() or 'no gravado' in str(k).lower()), 'Exento')
-            # Con el signo que trae (en una FC el no gravado puede venir negativo).
-            exento = parse_num(row.get(ek))
-            nueva_fila[arca_map['exe']] = -abs(exento) if es_nota_credito else exento
+            nueva_fila[arca_map['exe']] = parse_num(row.get(ek)) * signo_nc
                 
         if arca_map['iva']:
             ivas = [parse_num(row.get(c)) for c in row.keys() if 'iva' in str(c).lower() and '%' in str(c)]
-            nueva_fila[arca_map['iva']] = abs(sum(ivas)) * signo_nc
+            nueva_fila[arca_map['iva']] = sum(ivas) * signo_nc
             
         if arca_map['trib']:
             nt = ['perc. iva', 'ret. iva', 'perc. iibb', 'impuestos internos', 'otras perc', 'retención iva', 'percepción iva', 'percepción iibb']
             tribs = [parse_num(row.get(c)) for c in row.keys() if str(c).lower().strip() in nt]
-            nueva_fila[arca_map['trib']] = abs(sum(tribs)) * signo_nc
+            nueva_fila[arca_map['trib']] = sum(tribs) * signo_nc
             
         for t in tasas:
             n_val = parse_num(row.get(t['x_n']))
@@ -1843,8 +1887,8 @@ def procesar_cruce(
             c_na = next((c for c in df_arca.columns if 'neto' in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in t['a_keys'])), None)
             c_ia = next((c for c in df_arca.columns if 'iva' in str(c).lower() and 'neto' not in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in t['a_keys'])), None)
             
-            if c_na: nueva_fila[c_na] = abs(n_val) * signo_nc
-            if c_ia: nueva_fila[c_ia] = abs(i_val) * signo_nc
+            if c_na: nueva_fila[c_na] = n_val * signo_nc
+            if c_ia: nueva_fila[c_ia] = i_val * signo_nc
 
         if libro_propio:
             # Como el programa original: el neto de 10,5 / 27 / 2,5 / 5 sale del IVA
@@ -1855,20 +1899,18 @@ def procesar_cruce(
                 claves = [k for t in tasas if t['x_i'] == col_iva for k in t['a_keys']] or ([' 5%', '05%'] if '5.25' in col_iva else [])
                 c_na = next((c for c in df_arca.columns if 'neto' in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in claves)), None)
                 c_ia = next((c for c in df_arca.columns if 'iva' in str(c).lower() and 'neto' not in str(c).lower() and 'total' not in str(c).lower() and any(k in str(c).lower() for k in claves)), None)
-                i_val = abs(parse_num(row.get(col_iva)))
+                i_val = parse_num(row.get(col_iva))
                 if c_ia: nueva_fila[c_ia] = i_val * signo_nc
                 if col_iva == 'IVA 21%':
                     col_neto_21 = c_na
                 elif c_na and i_val:
                     nueva_fila[c_na] = (i_val / alicuota) * signo_nc
                     suma_otros += i_val / alicuota
-            resto = abs(parse_num(row.get('ImpNeto'))) - suma_otros
+            resto = parse_num(row.get('ImpNeto')) - suma_otros
             if col_neto_21 and (abs(resto) > 0.000001 or parse_num(row.get('IVA 21%'))):
-                nueva_fila[col_neto_21] = abs(resto) * signo_nc
-            # El exento va con el signo que trae (en una FC puede venir negativo).
+                nueva_fila[col_neto_21] = resto * signo_nc
             if arca_map['exe']:
-                exento = parse_num(row.get('No Gravado Exento'))
-                nueva_fila[arca_map['exe']] = -abs(exento) if es_nota_credito else exento
+                nueva_fila[arca_map['exe']] = parse_num(row.get('No Gravado Exento')) * signo_nc
 
         return nueva_fila
 
@@ -1944,6 +1986,10 @@ def procesar_cruce(
     importados_x_list = [inyectar_hacia_xubio(row) for _, row in df_faltantes_arca.iterrows()]
     df_importados_x = pd.DataFrame(importados_x_list) if importados_x_list else pd.DataFrame(columns=df_xubio.columns)
     df_importados_x = df_importados_x.dropna(how='all')
+
+    # Cuántos comprobantes trajo cada uno, antes de agregar los que faltan del otro lado.
+    cantidad_arca, cantidad_libro = len(df_arca_temp), len(df_xubio)
+    cantidad_fuera = _fuera_de_arca(df_faltantes_xubio)
 
     df_faltantes_arca = df_faltantes_arca.drop(columns=['Clave_Py', 'Clave_Unica', 'Clave_Conciliacion'], errors='ignore')
 
@@ -2068,6 +2114,10 @@ def procesar_cruce(
         
         if col_iva_arca: ws_arca[f"{letra_iva_ajust_arca}{row}"].value = f'=IF(ISNUMBER({col_iva_arca}{row}), ABS({col_iva_arca}{row}) * {signo}{tc_mult}, 0)'
         if col_tot_arca: ws_arca[f"{letra_tot_ajust_arca}{row}"].value = f'=IF(ISNUMBER({col_tot_arca}{row}), ABS({col_tot_arca}{row}) * {signo}{tc_mult}, 0)'
+        # Las partidas traídas del Libro IVA ya están en pesos y con su signo.
+        if fila_titulo_arca and row > fila_titulo_arca:
+            if col_iva_arca: ws_arca[f"{letra_iva_ajust_arca}{row}"].value = f'=IF(ISNUMBER({col_iva_arca}{row}), {col_iva_arca}{row}, 0)'
+            if col_tot_arca: ws_arca[f"{letra_tot_ajust_arca}{row}"].value = f'=IF(ISNUMBER({col_tot_arca}{row}), {col_tot_arca}{row}, 0)'
 
     # --- HOJA XUBIO ---
     ws_xubio = wb.create_sheet("Libro Iva")
@@ -2373,6 +2423,20 @@ def procesar_cruce(
                 adjusted_width = max(adjusted_width, 10)
                 adjusted_width = min(adjusted_width, 50)
                 ws.column_dimensions[letter].width = adjusted_width
+
+    # Cuántos comprobantes hay de cada lado: si uno trae 52 y el otro 51 se ve enseguida.
+    cantidades = [("COMPROBANTES ARCA", cantidad_arca), (f"COMPROBANTES LIBRO IVA {operacion.upper()}", cantidad_libro)]
+    if cantidad_fuera:
+        cantidades.append(("TIQUES Y EXTRACTOS (NO VAN EN ARCA)", cantidad_fuera))
+    cantidades.append(("DIFERENCIA DE CANTIDAD", cantidad_arca - (cantidad_libro - cantidad_fuera)))
+    for ws, col_texto, col_numero, fila in (
+        (ws_arca, col_label_arca, letra_tot_ajust_arca, t_a3 + 2),
+        (ws_xubio, col_label_xubio, letra_s_tot, t_x3 + 2),
+    ):
+        for i, (texto, n) in enumerate(cantidades):
+            etiqueta, celda = ws[f"{col_texto}{fila + i}"], ws[f"{col_numero}{fila + i}"]
+            etiqueta.value, etiqueta.font, etiqueta.alignment = texto, bold_font, right_align
+            celda.value, celda.font, celda.number_format = n, bold_font, '0;[Red]-0;0'
 
     # Después de los anchos: el aviso no tiene que ensanchar la columna de la fecha.
     if df_faltantes_usd_pesos.empty:

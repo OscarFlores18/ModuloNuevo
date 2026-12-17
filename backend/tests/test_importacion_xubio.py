@@ -81,15 +81,9 @@ def test_endpoint_corre_el_bot_e_importa(cliente_demo, monkeypatch):
     assert llamadas == [("empresa", cliente), ("zip", "Compras", [f"{PREFIJO_CSV} Compras - X.csv"])]
 
 
-<<<<<<< HEAD
 def test_con_la_variable_en_0_frena_antes_de_importar(cliente_demo, monkeypatch):
     """MODULONUEVO_XUBIO_IMPORTAR=0: carga el archivo y no aprieta «Importar» (la persona lo revisa)."""
     monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", "0")
-=======
-def test_por_defecto_frena_antes_de_importar(cliente_demo, monkeypatch):
-    """Sin la variable: carga el archivo y no aprieta «Importar» (la persona lo revisa)."""
-    monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
     monkeypatch.setattr(srv, "VENTANA_ABIERTA_S", 0)
 
     class Pagina:
@@ -140,7 +134,6 @@ class _Clientes:
 
 
 def _bot_falso(monkeypatch, llamadas):
-<<<<<<< HEAD
     import threading
 
     monkeypatch.setattr(srv, "VENTANA_ABIERTA_S", 0)
@@ -155,11 +148,6 @@ def _bot_falso(monkeypatch, llamadas):
     class SesionFalsa:
         def __init__(self, usuario, clave, log=print, visible=None):
             self._page = Pagina()
-=======
-    class SesionFalsa:
-        def __init__(self, usuario, clave, log=print, visible=None):
-            self._page = None
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
 
         def __enter__(self):
             return self
@@ -170,7 +158,6 @@ def _bot_falso(monkeypatch, llamadas):
         def cambiar_empresa(self, nombre):
             llamadas.append(("empresa", nombre))
 
-<<<<<<< HEAD
         def _anotar(self, que, operacion, ruta):
             with open(ruta, "rb") as f:
                 llamadas.append((que, operacion, ruta.rsplit("\\", 1)[-1].rsplit("/", 1)[-1], f.read()[:4]))
@@ -183,13 +170,6 @@ def _bot_falso(monkeypatch, llamadas):
             self._anotar("cargar", operacion, ruta)
             return {"archivo_cargado": True, "boton_importar_habilitado": True}
 
-=======
-        def importar_excel(self, operacion, ruta):
-            with open(ruta, "rb") as f:
-                llamadas.append(("xls", operacion, ruta.rsplit("\\", 1)[-1].rsplit("/", 1)[-1], f.read()[:4]))
-            return {"archivo_cargado": True, "boton_importar_habilitado": True, "importado": True, "mensaje": "Importación correcta"}
-
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
     class Cred:
         usuario, clave = "u", "c"
 
@@ -243,7 +223,6 @@ def test_lee_la_lista_de_productos_de_xubio():
         {"nombre": "Luz, Gas, Telefono e internet 21%", "codigo": ""},
     ]
     assert leer_productos("<root/>") == []
-<<<<<<< HEAD
 
 
 @pytest.mark.parametrize("valor,esperado", [(None, True), ("", True), ("1", True), ("0", False), ("no", False), ("false", False)])
@@ -253,5 +232,3 @@ def test_importa_solo_salvo_que_lo_apaguen(monkeypatch, valor, esperado):
     else:
         monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", valor)
     assert srv.importa_solo() is esperado
-=======
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75

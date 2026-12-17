@@ -342,19 +342,27 @@ function claveDe(e: Advertencia, bloque: string, datos: FilaVista['datos']): str
 /** Por qué una liquidación bancaria no se sube (el aviso del bloque y al tildarla). */
 const POR_QUE_LIQUIDACION = 'ya está cargada en Xubio dentro del extracto del banco; si la subís, queda repetida';
 
+const POR_QUE_SIN_EXTRACTO = 'lo que falta en Xubio es el extracto del banco; si subís la liquidación y después cargás el extracto, queda repetida';
+
 function esLiquidacion(g: Grupo): boolean {
   return g.filas[0]?.nota?.texto === NOTA_MOTIVO.liquidacion?.texto;
 }
 
+/** De un banco que todavía no tiene su extracto cargado en Xubio. */
+function esSinExtracto(g: Grupo): boolean {
+  return g.filas[0]?.nota?.texto === NOTA_MOTIVO.liquidacion_sin_extracto?.texto;
+}
+
 /**
- * Las liquidaciones bancarias de ARCA que en Xubio están dentro del extracto: van
- * destildadas para no subirlas dos veces (una sola vez; después manda el tilde).
+ * Las liquidaciones bancarias de ARCA van en Xubio dentro del extracto (esté cargado
+ * o falte): arrancan destildadas para no subirlas dos veces (una sola vez; después
+ * manda el tilde).
  */
 export function destildarLiquidaciones(errores: readonly Advertencia[], ejecucionId: string | undefined): void {
   for (const e of errores) {
     if (e.tipo !== 'faltante_en_xubio' || !e.operacion) continue;
     const claves = (e.comprobantes as FilaConError[])
-      .filter((f) => f.motivo === 'liquidacion' && 'fila' in f)
+      .filter((f) => (f.motivo === 'liquidacion' || f.motivo === 'liquidacion_sin_extracto') && 'fila' in f)
       .map((f) => {
         const d = normalizar(f.fila);
         return claveFila(d['CUIT'], d['Comprobante']);
@@ -464,7 +472,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
           const { op, fila, incluida } = g.subir;
           const m = montosConSigno(g.filas[0]);
           const montos = ` data-iva="${m.iva}" data-total="${m.total}"`;
-          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${montos}${esLiquidacion(g) ? ' data-liquidacion' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
+          return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-incluir data-op="${esc(op)}" data-fila="${esc(fila)}"${montos}${esLiquidacion(g) ? ' data-liquidacion' : esSinExtracto(g) ? ' data-sin-extracto' : ''} aria-label="Subir a Xubio"${incluida ? ' checked' : ''}${bloqueo}></td>`;
         }
         if (!g.clave) return `<td class="hecho" rowspan="${g.filas.length}"></td>`;
         return `<td class="hecho" rowspan="${g.filas.length}"><input type="checkbox" data-hecho="${esc(g.clave)}" aria-label="Cargado / resuelto"${hecha ? ' checked' : ''}${bloqueo}></td>`;
@@ -1450,6 +1458,11 @@ function bloqueSubir(
   const avisoLiq = liquidaciones.length
     ? `<div class="ve-aviso-liq" role="note"><strong>⚠ No subas a Xubio ${liquidaciones.length === 1 ? 'la liquidación bancaria' : `las ${liquidaciones.length} liquidaciones bancarias`}${bancos.length ? ` (${esc(bancos.join(', '))})` : ''}.</strong> ${liquidaciones.length === 1 ? 'Ya está cargada' : 'Ya están cargadas'} en Xubio dentro del extracto del banco: el control encontró ese extracto con la misma CUIT. Si ${liquidaciones.length === 1 ? 'la subís, queda repetida' : 'las subís, quedan repetidas'}. Por eso ${liquidaciones.length === 1 ? 'viene destildada' : 'vienen destildadas'}.</div>`
     : '';
+  const sinExtracto = grupos.filter(esSinExtracto);
+  const bancosSin = [...new Set(sinExtracto.map((g) => texto(g.filas[0].datos['Razón social']).trim()).filter(Boolean))];
+  const avisoSin = sinExtracto.length
+    ? `<div class="ve-aviso-liq" role="note"><strong>⚠ Falta cargar en Xubio el extracto del banco${bancosSin.length ? ` (${esc(bancosSin.join(', '))})` : ''}.</strong> ${sinExtracto.length === 1 ? 'Hay 1 liquidación bancaria' : `Hay ${sinExtracto.length} liquidaciones bancarias`} en ARCA y en el período no hay ningún extracto con esa CUIT. ${sinExtracto.length === 1 ? 'Viene destildada' : 'Vienen destildadas'}: se computan con el extracto.</div>`
+    : '';
   return `
     <details class="ve-error ve-subir ve-bloque ve-prioridad" data-bloque="subir" open>
       <summary tabindex="-1">
@@ -1460,7 +1473,7 @@ function bloqueSubir(
         </span>
         <span class="ve-derecha"><span class="ve-metas">${meta}</span></span>
       </summary>
-      <div class="ve-cuerpo">${filasAcciones.length ? `<div class="ve-barra-subir">${filasAcciones.join('')}</div>` : ''}${avisoLiq}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
+      <div class="ve-cuerpo">${filasAcciones.length ? `<div class="ve-barra-subir">${filasAcciones.join('')}</div>` : ''}${avisoLiq}${avisoSin}${grilla(grupos, marcado)}${notaMas(grupos.length, n, hoja)}</div>
     </details>`;
 }
 
@@ -1719,6 +1732,16 @@ function conteoCliente(errores: readonly Advertencia[], hojas: HojasExcel | unde
   return { todos: error + n.soloArca + revisar, error, subir: n.soloArca, revisar };
 }
 
+/** «ARCA 52 · Libro IVA Ventas 51 · diferencia 1»: para ver enseguida si no trajeron lo mismo. */
+export function textoCantidades(r: ResumenOperacion): string {
+  const fuera = r.fuera_de_arca ?? 0;
+  const libro = `ARCA <b>${r.arca}</b> · ${libroDe([r.operacion])} <b>${r.xubio}</b>${fuera ? ` (${fuera} no ${fuera === 1 ? 'va' : 'van'} en ARCA: tiques y extractos)` : ''}`;
+  // Sin ese dato (controles viejos) la diferencia incluiría los tiques: no se muestra.
+  if (r.fuera_de_arca === undefined) return libro;
+  const diferencia = Math.abs(r.arca - (r.xubio - fuera));
+  return `${libro} · ${diferencia ? `<b>diferencia ${diferencia}</b>` : 'misma cantidad'}`;
+}
+
 /**
  * La tira de KPIs: una tarjeta por cliente con cuánto hay que gestionar (Ventas y
  * Compras juntos) y, adentro, cuánto coincide en cada operación que se corrió.
@@ -1745,6 +1768,7 @@ function bloqueResumen(
           html: `<span class="ve-kpi-mod${pendientes ? ' ve-kpi-mod-mal' : ''}">
             <span class="ve-kpi-mod-cab"><span class="ve-kpi-op">${esc(r.operacion)}</span><span class="ve-kpi-mod-estado">${pendientes ? `${pendientes} a gestionar` : '✓ Al día'}</span></span>
             <span class="ve-kpi-num"><b>${r.coinciden}</b> de ${r.arca} comprobantes de ARCA coinciden con Xubio</span>
+            <span class="ve-kpi-cant" title="Cuántos comprobantes trajo cada uno en el período">${textoCantidades(r)}</span>
           </span>`,
         };
       });
@@ -2080,6 +2104,8 @@ export function mostrarVentanaDeErrores(
           sincronizar(grupoDe(caja));
           if (caja.checked && caja.hasAttribute('data-liquidacion')) {
             avisoMail(`Ojo: es una liquidación bancaria, ${POR_QUE_LIQUIDACION}.`, 'error');
+          } else if (caja.checked && caja.hasAttribute('data-sin-extracto')) {
+            avisoMail(`Ojo: es una liquidación bancaria, ${POR_QUE_SIN_EXTRACTO}.`, 'error');
           }
         });
       }
@@ -2094,6 +2120,8 @@ export function mostrarVentanaDeErrores(
           const liq = todas.closest('table')?.querySelectorAll('input[data-liquidacion]').length ?? 0;
           if (todas.checked && liq) {
             avisoMail(`Ojo: tildaste ${liq === 1 ? 'una liquidación bancaria' : `${liq} liquidaciones bancarias`}: ${POR_QUE_LIQUIDACION}.`, 'error');
+          } else if (todas.checked && todas.closest('table')?.querySelector('input[data-sin-extracto]')) {
+            avisoMail(`Ojo: tildaste liquidaciones bancarias: ${POR_QUE_SIN_EXTRACTO}.`, 'error');
           }
         });
       }

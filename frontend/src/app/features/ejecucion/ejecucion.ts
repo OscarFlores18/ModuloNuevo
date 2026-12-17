@@ -12,11 +12,7 @@ import { auxDe } from '../../core/services/subida-xubio.service';
 import { Alerta } from '../../core/ui/alerta';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { ToastService } from '../../core/ui/toast';
-<<<<<<< HEAD
 import { VistaArchivo, VistaDeArchivo } from '../../core/ui/vista-archivo';
-=======
-import { VistaPrevia, VistaPreviaArchivo } from '../../core/ui/vista-previa';
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
 import {
   ContextoVentana,
   FaltantesDelExcel,
@@ -94,11 +90,7 @@ const CLAVE_VISTA_HISTORIAL = 'cf-historial-vista';
  */
 @Component({
   selector: 'app-ejecucion',
-<<<<<<< HEAD
   imports: [RouterLink, Alerta, VistaArchivo, HistorialPorMes, RegistroControl],
-=======
-  imports: [RouterLink, Alerta, Ayuda, VistaPrevia],
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {
@@ -452,6 +444,11 @@ export class EjecucionPantalla {
 
   protected incluida(a: Advertencia, f: FilaFaltante): boolean {
     return estaIncluida(this.ej()?.id, a.cliente, a.operacion ?? '', f.clave);
+  }
+
+  /** Liquidaciones de bancos sin extracto en Xubio: arrancan destildadas (se carga el extracto). */
+  protected sinExtracto(a: Advertencia): number {
+    return (a.comprobantes as { motivo?: string }[]).filter((c) => c.motivo === 'liquidacion_sin_extracto').length;
   }
 
   protected tildadas(a: Advertencia, filas: readonly FilaFaltante[]): number {
@@ -941,7 +938,6 @@ export class EjecucionPantalla {
     });
   }
 
-<<<<<<< HEAD
   /** El ojo: el archivo como tabla, sin descargar nada. */
   protected readonly vistaAbierta = signal(false);
   protected readonly vistaNombre = signal('');
@@ -968,27 +964,9 @@ export class EjecucionPantalla {
   }
 
   protected sePuedeVer(nombre: string): boolean {
-    return /\.(xlsx|xlsm|xls|csv|txt)$/i.test(nombre);
+    return /\.(xlsx|xlsm|xls|csv|txt|zip)$/i.test(nombre);
   }
 
-=======
-  /** «Vista previa»: el archivo como tablas, en una ventana, sin descargarlo. */
-  protected readonly previa = signal<{ nombre: string; vista: VistaPreviaArchivo | null; cargando: boolean; error: string | null } | null>(null);
-
-  protected async verPrevia(c: ClienteVista, archivo: ArchivoGenerado): Promise<void> {
-    const e = this.ej();
-    if (!e) return;
-    const nombre = archivo.nombre;
-    this.previa.set({ nombre, vista: null, cargando: true, error: null });
-    try {
-      const vista = await this.api.vistaPrevia(e.id, c.indice, nombre);
-      if (this.previa()?.nombre === nombre) this.previa.set({ nombre, vista, cargando: false, error: null });
-    } catch (err) {
-      if (this.previa()?.nombre === nombre) this.previa.set({ nombre, vista: null, cargando: false, error: mensajeDeError(err, `No se pudo abrir «${nombre}».`) });
-    }
-  }
-
->>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
   /**
    * Descarga del navegador, igual que en «Subir a Xubio»: en la app de escritorio
    * pregunta dónde guardarlo; en el navegador va a Descargas.
@@ -1058,7 +1036,7 @@ export class EjecucionPantalla {
   }
 }
 
-const ORDEN_ARCHIVO: Record<string, number> = { auditoria: 0, arca: 1, xubio: 2, otro: 3 };
+const ORDEN_ARCHIVO: Record<string, number> = { auditoria: 0, auxiliar_blanco: 1, arca: 2, xubio: 3, otro: 4 };
 
 
 const DIA_SEMANA = new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: '2-digit', month: '2-digit' });

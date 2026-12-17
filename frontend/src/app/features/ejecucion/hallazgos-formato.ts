@@ -157,6 +157,7 @@ export const NOTA_MOTIVO: Partial<Record<NonNullable<FilaConError['motivo']>, No
   exterior: { texto: 'Del exterior', tono: 'neutro' },
   tique: { texto: 'Tique / extracto', tono: 'neutro' },
   liquidacion: { texto: 'Liquidación bancaria (en el extracto)', tono: 'neutro' },
+  liquidacion_sin_extracto: { texto: 'Liquidación bancaria (falta el extracto)', tono: 'azul' },
 };
 
 /** Las columnas de ARCA que suman el total (neto e IVA por alícuota, no gravado, exento, otros tributos). */
