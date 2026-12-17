@@ -23,37 +23,35 @@ export const ESTILOS = `
     .ve-grave-aviso { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--color-error-borde); border-radius: 12px; background: var(--color-error-suave); color: var(--color-error-texto); font-size: 14.5px; line-height: 1.4; }
     .ve-grave-icono { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--color-panel); border: 1.5px solid var(--color-error-borde); color: var(--color-error); font-weight: 900; }
 
-    /* Resumen: una tarjeta por cliente, con Ventas y Compras adentro. */
-    .ve-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin: 0 0 18px; padding: 0; list-style: none; }
-    .ve-kpi { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; border: 1px solid var(--color-borde); border-radius: 14px; background: var(--color-panel); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-    .ve-kpi-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .ve-kpi-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 800; color: var(--color-texto); }
-    .ve-kpi-mods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
-    /* Cada operación: etiqueta y el número grande. La raya: verde sin pendientes, ámbar con. */
-    .ve-kpi-mod { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--color-ok-borde); border-radius: 10px; background: var(--color-ok-suave); }
-    .ve-kpi-mod-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .ve-kpi-mod-estado { font-size: 12.5px; font-weight: 700; color: var(--color-ok-texto); white-space: nowrap; }
+    /* Resumen: una fila por cliente, con Ventas y Compras al lado. */
+    .ve-kpis { margin: 0 0 14px; padding: 0; border: 1px solid var(--color-borde); border-radius: 12px; background: var(--color-panel); overflow: hidden; list-style: none; }
+    .ve-kpi { display: flex; align-items: stretch; }
+    .ve-kpi + .ve-kpi { border-top: 1px solid var(--color-borde); }
+    .ve-kpi-cab { flex: 0 0 260px; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 10px 16px; box-sizing: border-box; }
+    .ve-kpi-cab[hidden] { display: none; }
+    .ve-kpi-nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; color: var(--color-texto); }
+    .ve-kpi-estado { font-size: 13px; font-weight: 700; }
+    .ve-kpi-ok .ve-kpi-estado { color: var(--color-ok-texto); }
+    .ve-kpi-mal .ve-kpi-estado { color: var(--color-aviso-texto); }
+    .ve-kpi-mods { flex: 1; display: flex; min-width: 0; }
+    .ve-kpi-mods > .ve-kpi-num { align-self: center; padding: 10px 16px; }
+    .ve-kpi-mod { flex: 1; min-width: 0; padding: 10px 16px; border-left: 1px solid var(--color-borde); }
+    .ve-kpi-cab[hidden] + .ve-kpi-mods > .ve-kpi-mod:first-child { border-left: 0; }
+    .ve-kpi-mod-cab { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; }
+    .ve-kpi-op { font-size: 14.5px; font-weight: 700; color: var(--color-texto); }
+    .ve-kpi-mod-estado { font-size: 13px; font-weight: 700; color: var(--color-ok-texto); white-space: nowrap; }
     .ve-kpi-mod-mal .ve-kpi-mod-estado { color: var(--color-aviso-texto); }
-    .ve-kpi-mod-mal { border-color: var(--color-aviso-borde); background: var(--color-aviso-suave); }
-    .ve-kpi-op { font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--color-suave); }
-    .ve-kpi-num { font-size: 14px; color: var(--color-suave); line-height: 1.4; }
-    .ve-kpi-num b { display: block; margin-bottom: 2px; font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--color-texto); font-variant-numeric: tabular-nums; }
-    .ve-kpi-cant { display: block; margin-top: 4px; font-size: 13px; color: var(--color-suave); line-height: 1.4; font-variant-numeric: tabular-nums; }
-    .ve-kpi-cant b { font-weight: 700; color: var(--color-texto); }
-    .ve-kpi-estado { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 700; white-space: nowrap; }
-    .ve-kpi-ok .ve-kpi-estado { background: var(--color-ok-suave); color: var(--color-ok-texto); }
-    .ve-kpi-mal { border-color: var(--color-aviso-borde); }
-    .ve-kpi-mal .ve-kpi-estado { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-    /* Tarjeta como filtro: clic para ver solo ese cliente, otro clic para ver todos. */
-    .ve-kpi[data-tarjeta] { cursor: pointer; transition: border-color .15s, box-shadow .15s, background-color .15s, opacity .15s; }
-    /* Al pasar el mouse: solo una sombra (sin azul: azul es «elegida»). */
-    .ve-kpi[data-tarjeta]:hover { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1); }
-    .ve-kpi[data-tarjeta]:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-    .ve-kpi[aria-pressed='true'] { border: 2px solid #2563eb; padding: 17px 19px; background: var(--color-acento-fondo); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
-    /* Con una elegida, las demás quedan iguales: atenuadas, borde neutro, sin azul. */
-    .ve-kpis[data-filtrando] .ve-kpi:not([aria-pressed='true']),
-    .ve-kpis[data-filtrando] .ve-kpi:not([aria-pressed='true']):hover { opacity: .65; border-color: var(--color-borde); background: var(--color-panel); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
-    .ve-kpis[data-filtrando] .ve-kpi:not([aria-pressed='true']):hover { opacity: .85; }
+    .ve-kpi-num, .ve-kpi-cant { display: block; font-size: 13px; line-height: 1.45; color: var(--color-suave); font-variant-numeric: tabular-nums; }
+    .ve-kpi-num b { font-weight: 700; color: var(--color-texto); }
+    .ve-kpi-cant { color: var(--color-tenue); }
+    .ve-kpi-cant b { font-weight: 600; color: var(--color-suave); }
+    /* La fila como filtro: clic para ver ese cliente. Elegido uno, los demás se guardan
+       hasta tocar «Ver otro cliente». */
+    .ve-kpi[data-tarjeta] { cursor: pointer; }
+    .ve-kpi[data-tarjeta]:hover { background: var(--color-acento-fondo); }
+    .ve-kpi[data-tarjeta]:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+    .ve-kpis[data-filtrando] .ve-kpi { border-top: 0; }
+    .ve-kpis[data-filtrando] .ve-kpi[aria-pressed='false'] { display: none; }
     .ve-error[hidden] { display: none; }
     .ve-filtro-tarjeta { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13.5px; font-weight: 600; color: var(--color-acento-texto); }
     .ve-filtro-tarjeta[hidden] { display: none; }
@@ -69,13 +67,15 @@ export const ESTILOS = `
        más abajo del borde y por ese hueco se ve pasar la lista. */
     .ve-barra { position: sticky; top: -16px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 -28px 14px; padding: 10px 28px; background: color-mix(in srgb, var(--color-panel-alt) 96%, transparent); border-bottom: 1px solid var(--color-borde); backdrop-filter: blur(4px); }
     .ve-empresa { margin: 0; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--color-suave); }
-    .ve-filtros, .ve-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-    .ve-pills { margin: 0 0 12px; }
-    .ve-chip, .ve-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; border: 1px solid var(--color-borde); background: var(--color-panel); color: var(--color-suave); font: inherit; font-size: 14px; font-weight: 700; padding: 6px 16px; border-radius: 999px; cursor: pointer; white-space: nowrap; transition: background-color .15s, border-color .15s; }
-    .ve-pill { min-height: 36px; font-size: 13.5px; padding: 5px 14px; }
-    .ve-chip:hover:not(:disabled), .ve-pill:hover { border-color: #2563eb; background: var(--color-acento-fondo); }
+    .ve-filtros { display: flex; flex-wrap: wrap; gap: 8px; }
+    .ve-pills { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 9px; background: var(--color-panel-alt); }
+    .ve-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; border: 1px solid var(--color-borde); background: var(--color-panel); color: var(--color-suave); font: inherit; font-size: 14px; font-weight: 700; padding: 6px 14px; border-radius: 10px; cursor: pointer; white-space: nowrap; transition: background-color .15s, border-color .15s; }
+    .ve-pill { min-height: 32px; padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--color-tenue); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .ve-pill:hover { color: var(--color-acento-texto); }
+    .ve-pill[aria-pressed='true'] { background: var(--color-panel); color: var(--color-acento-texto); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12); }
+    .ve-chip:hover:not(:disabled) { border-color: #2563eb; background: var(--color-acento-fondo); }
     .ve-chip:focus-visible, .ve-pill:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-    .ve-chip[aria-pressed='true'], .ve-pill[aria-pressed='true'] { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    .ve-chip[aria-pressed='true'] { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     .ve-chip:disabled { opacity: .45; cursor: not-allowed; }
     .ve-chip[hidden] { display: none; }
     /* «Error» solo aparece si hay: en rojo, para resolverlo primero. */
@@ -90,85 +90,63 @@ export const ESTILOS = `
     .ve-grupo[hidden], .ve-bloque[hidden] { display: none; }
     .ve-cliente { margin: 0 0 10px; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--color-suave); }
 
-    /* Tarjetas / bloques: título, qué hacer y acciones a la derecha. */
-    .ve-error { background: var(--color-panel); border: 1px solid var(--color-borde); border-radius: 12px; margin-bottom: 12px; overflow: hidden; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
-    .ve-error summary { cursor: pointer; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; list-style: none; }
+    /* Bloques, todos iguales: qué es y cuántos; qué hacer; la barra de acciones; la tabla.
+       «clip» (y no «hidden») deja que la barra quede pegada arriba al bajar. */
+    .ve-error { background: var(--color-panel); border: 1px solid var(--color-borde); border-radius: 12px; margin-bottom: 14px; overflow: clip; }
+    .ve-error summary { cursor: pointer; display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px 12px; list-style: none; }
     .ve-error summary:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
     .ve-error summary::-webkit-details-marker { display: none; }
-    .ve-insignias { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 2px; }
-    .ve-insignia { font-size: 10.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
-    .ve-cab { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .ve-cab { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    .ve-linea { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .ve-insignia { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 6px; white-space: nowrap; }
     .ve-titulo { font-weight: 700; font-size: 15.5px; line-height: 1.35; color: var(--color-texto); }
     .ve-cantidad { font-weight: 600; color: var(--color-tenue); }
-    .ve-que-hacer { display: block; padding: 0 0 0 10px; border-left: 2px solid var(--color-acento); color: var(--color-suave); font-size: 13.5px; font-weight: 500; line-height: 1.5; }
-    .ve-que-hacer::before { content: 'Qué hacer: '; font-weight: 700; color: var(--color-texto); }
-    .ve-etiquetas { display: flex; flex-wrap: wrap; gap: 6px; }
-    .ve-etiqueta { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--color-borde); color: var(--color-tenue); }
-    .ve-sin-accion { display: inline-flex; align-items: center; font-size: 13px; font-weight: 700; padding: 3px 12px; border-radius: 999px; background: var(--color-info-suave); color: var(--color-acento-texto); }
-    .ve-derecha { flex: none; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 46%; }
-    .ve-meta { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--color-panel-alt); color: var(--color-tenue); white-space: nowrap; }
-    .ve-acciones { display: inline-flex; flex-wrap: wrap; gap: 8px; }
-    /* Los botones de mail de una operación (dos en «Subir a Xubio»): separados igual. */
-    .ve-acciones > [data-op-mail] { display: inline-flex; flex-wrap: wrap; gap: 8px; }
-    .ve-acciones > [data-op-mail][hidden] { display: none; }
-    /* «Subir a Xubio»: arriba lo que cuenta; abajo «Subir» a todo el ancho y, debajo,
-       los dos mails al cliente lado a lado y del mismo ancho. */
-    .ve-metas { display: flex; justify-content: flex-end; gap: 10px; }
-    /* «Subir a Xubio»: las acciones en una barra a todo el ancho, una fila compacta por
-       operación (antes iban apiladas a la derecha y no entraban). */
-    .ve-barra-subir { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--color-borde); border-radius: 10px; background: var(--color-panel); }
-    .ve-op-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .ve-op-acciones > [data-op-mail] { display: contents; }
-    .ve-op-nombre { min-width: 68px; font-size: 12.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--color-suave); }
-    .ve-barra-subir .ve-boton { min-height: 32px; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; box-shadow: none; }
-    /* Los botones de Gmail (cada mail y «Subir todos a Gmail»): iguales en todos lados y
-       del mismo tamaño que «⬆ Subir a Xubio»; azules para distinguirlos del verde de Xubio. */
-    .ve-boton.ve-boton-gmail { min-height: 40px; padding: 8px 16px; border-radius: 10px; font-size: 14.5px; font-weight: 600; box-shadow: none; background: var(--color-panel); border: 1px solid var(--color-borde-input); color: var(--color-acento-texto) !important; }
+    .ve-que-hacer { display: block; max-width: 120ch; color: var(--color-suave); font-size: 13.5px; font-weight: 500; line-height: 1.5; }
+    .ve-etiqueta, .ve-meta { font-size: 12.5px; font-weight: 600; color: var(--color-tenue); white-space: nowrap; }
+    .ve-etiqueta::before, .ve-meta::before { content: '·'; margin-right: 10px; }
+    /* La barra de cada bloque: filtros a la izquierda, acciones a la derecha. */
+    .ve-acc { position: sticky; top: 42px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 -18px 12px; padding: 8px 18px; border-block: 1px solid var(--color-borde); background: var(--color-panel); }
+    .ve-acciones { display: flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+    .ve-mail-op[hidden] { display: none; }
+    /* «Subir a Xubio»: una fila por operación, subir primero y los mails después. */
+    .ve-op-acciones { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ve-op-acciones > [data-op-mail] { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+    .ve-op-nombre { min-width: 68px; font-size: 14px; font-weight: 700; color: var(--color-texto); }
+    /* Los botones de Gmail: iguales en todos lados, azules para distinguirlos del verde de Xubio. */
+    .ve-boton.ve-boton-gmail { background: var(--color-panel); border: 1px solid var(--color-borde-input); color: var(--color-acento-texto) !important; }
     .ve-boton.ve-boton-gmail:hover:not(:disabled) { background: var(--color-acento-fondo); border-color: #2563eb; }
-    .ve-mail-todos { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; margin: 0 0 12px; }
-    .ve-mail-todos[hidden] { display: none; }
-    .ve-gmail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--color-info-borde); border-radius: 10px; background: var(--color-info-suave); color: var(--color-suave); font-size: 13.5px; }
+    .ve-boton.ve-boton-gmail:disabled { background: var(--color-panel-alt); color: var(--color-tenue) !important; }
+    .ve-boton[hidden] { display: none; }
+    .ve-mails { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 0 0 12px; color: var(--color-tenue); font-size: 13.5px; }
+    .ve-mails[hidden] { display: none; }
+    .ve-mails strong { color: var(--color-suave); }
+    .ve-enlace { padding: 0; border: 0; background: none; color: var(--color-acento-texto); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+    .ve-enlace:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 3px; }
     .ve-boton.ve-boton-guardado { background: var(--color-ok-suave); border-color: var(--color-ok-borde); color: var(--color-ok-texto) !important; }
     .ve-boton[aria-busy='true'] { opacity: .7; cursor: progress; }
     .ve-mail-con-pista { display: inline-flex; align-items: stretch; }
     .ve-mail-con-pista > .ve-boton-gmail { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-    .ve-mail-pista { font-size: 12.5px; font-weight: 500; color: var(--color-tenue); }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico) { background: var(--color-panel); border: 1px solid var(--color-borde-input); color: var(--color-acento-texto) !important; }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico):hover:not(:disabled) { background: var(--color-acento-fondo); border-color: #1d4ed8; }
-    .ve-barra-subir .ve-boton:not(.ve-boton-chico):disabled { background: var(--color-panel-alt); color: var(--color-tenue) !important; }
-    .ve-mail-manual { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--color-borde-input); border-left: 0; border-radius: 0 10px 10px 0; background: var(--color-panel); font: 600 13px/1 inherit; color: var(--color-tenue); cursor: pointer; white-space: nowrap; }
+    .ve-mail-manual { display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--color-borde-input); border-left: 0; border-radius: 0 9px 9px 0; background: var(--color-panel); font: 600 13px/1 inherit; color: var(--color-tenue); cursor: pointer; white-space: nowrap; }
     .ve-mail-manual:hover { background: var(--color-panel-alt); color: var(--color-acento-texto); }
     .ve-mail-manual:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; border-radius: 3px; }
-    .ve-mail-pista kbd { padding: 0 5px; border: 1px solid var(--color-borde); border-radius: 4px; background: var(--color-panel-alt); font: 700 11px/1.5 inherit; color: var(--color-texto); }
-    .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; font-size: 14.5px; font-weight: 700; padding: 8px 18px; border-radius: 10px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25); }
+    .ve-boton { border: 0; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; box-sizing: border-box; font-size: 14px; font-weight: 700; padding: 6px 16px; border-radius: 9px; background: #2563eb; color: #fff !important; text-decoration: none; white-space: nowrap; }
     .ve-boton:hover:not(:disabled) { background: #1d4ed8; }
     .ve-boton:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-    .ve-boton-chico { background: var(--color-ok); box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
+    /* Lo que corrige o carga en Xubio: verde. */
+    .ve-boton-chico { background: var(--color-ok); }
     .ve-boton-chico:hover:not(:disabled) { background: var(--color-ok-texto); }
     .ve-boton:disabled { background: var(--color-borde-input); color: #f8fafc !important; cursor: not-allowed; box-shadow: none; }
-    .ve-plegar { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--color-tenue); white-space: nowrap; }
+    .ve-plegar { flex: none; padding: 4px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--color-tenue); white-space: nowrap; }
     .ve-error summary:hover .ve-plegar { color: var(--color-acento-texto); background: var(--color-panel-alt); }
     .ve-plegar::after { content: attr(data-cerrado); }
     details[open] > summary .ve-plegar::after { content: attr(data-abierto); }
-    .ve-cuerpo { padding: 0 16px 16px; }
+    .ve-cuerpo { padding: 0 18px 18px; }
 
-    /* Jerarquía: color solo en lo que pide acción; lo informativo, neutro. */
-    /* Línea fina de color a la izquierda y etiquetas tenues: avisan sin gritar. */
-    .ve-grave { border-left: 3px solid var(--color-error); }
-    .ve-mal { border-left: 3px solid var(--color-error); }
-    .ve-aviso { border-left: 3px solid var(--color-aviso); }
-    .ve-subir { border-left: 3px solid var(--color-acento); }
+    /* El color va solo en la insignia: dice de qué tipo es sin teñir todo el bloque. */
     .ve-subir .ve-insignia { background: var(--color-info-suave); color: var(--color-acento-texto); }
-    .ve-info { border-left: 3px solid var(--color-borde); background: var(--color-panel-alt); }
-    .ve-info .ve-titulo { color: var(--color-suave); font-weight: 600; }
-    .ve-grave .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); box-shadow: inset 0 0 0 1px var(--color-error-borde); }
-    .ve-mal .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); }
+    .ve-grave .ve-insignia, .ve-mal .ve-insignia { background: var(--color-error-suave); color: var(--color-error-texto); }
     .ve-aviso .ve-insignia { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
     .ve-info .ve-insignia { background: var(--color-panel-alt); color: var(--color-suave); }
-    .ve-grave .ve-que-hacer, .ve-mal .ve-que-hacer { border-left-color: var(--color-error); }
-    .ve-aviso .ve-que-hacer { border-left-color: var(--color-aviso); }
-    /* Partidas de ARCA que hay que cargar: arriba y siempre abierta (no se pliega). */
-    .ve-prioridad > summary { cursor: default; }
 
     .ve-vacio { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--color-panel); color: var(--color-suave); }
     .ve-resumen-info { margin: 0 0 10px; color: var(--color-suave); font-weight: 600; }
@@ -194,15 +172,11 @@ export const ESTILOS = `
     /* «Usar dato ARCA» / «Mantener Xubio», debajo de la corrección. */
     .ve-grilla tbody.ve-elegido td { background: var(--color-ok-suave); }
     .ve-mal .ve-grilla td.hecho input { accent-color: var(--color-ok); }
-    .ve-aplicar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-error-borde); }
-    .ve-aplicar-estado { font-size: 14px; font-weight: 600; color: var(--color-suave); }
-    .ve-boton-aplicar { min-height: 42px; border: 0; border-radius: 10px; background: var(--color-ok); color: #fff; font: inherit; font-size: 15px; font-weight: 700; padding: 8px 22px; cursor: pointer; box-shadow: 0 2px 8px rgba(21, 128, 61, 0.25); }
-    .ve-boton-aplicar:hover:not(:disabled) { background: var(--color-ok-texto); }
-    .ve-boton-aplicar:disabled { background: #94a3b8; cursor: not-allowed; }
+    .ve-aplicar-estado { font-size: 13.5px; font-weight: 600; color: var(--color-suave); }
     .ve-grilla td.copiable { cursor: copy; }
     .ve-grilla td.copiable:hover { text-decoration: underline dotted; }
     .ve-grilla td.ve-copiado { background: var(--color-ok-suave) !important; }
-    .ve-grilla col.c-origen { width: 56px; }
+    .ve-grilla col.c-origen { width: 68px; }
     .ve-grilla col.c-op { width: 68px; }
     .ve-grilla col.c-fecha { width: 94px; }
     .ve-grilla col.c-tipo { width: 70px; }
@@ -277,12 +251,16 @@ export const ESTILOS = `
       .ve-popup .swal2-confirm { width: 100%; }
       .ve-barra { top: -12px; margin: 0 -12px 12px; padding: 8px 12px; }
       .ve-chip { min-height: 44px; }
-      .ve-derecha { max-width: none; }
-      .ve-error summary { flex-wrap: wrap; }
-      .ve-insignias { flex-direction: row; }
+      .ve-kpi, .ve-kpi-mods { flex-direction: column; }
+      .ve-kpi-cab { flex-basis: auto; padding-bottom: 4px; }
+      .ve-kpi-mod { padding-block: 8px; border-left: 0; }
+      .ve-kpi-cab[hidden] + .ve-kpi-mods > .ve-kpi-mod + .ve-kpi-mod { border-top: 1px solid var(--color-borde); }
+      .ve-error summary { flex-wrap: wrap; padding: 12px; }
       .ve-cab { flex-basis: 100%; }
-      .ve-derecha { width: 100%; justify-content: flex-start; }
-      .ve-metas { justify-content: flex-start; }
+      .ve-plegar { margin-left: -8px; }
+      .ve-cuerpo { padding: 0 12px 12px; }
+      .ve-acc { position: static; margin-inline: -12px; padding-inline: 12px; }
+      .ve-acciones, .ve-op-acciones > [data-op-mail] { justify-content: flex-start; margin-left: 0; }
       /* En pantallas angostas la CUIT cede su lugar (está en el Excel de la auditoría). */
       .ve-grilla col.c-cuit { width: 0; }
       .ve-grilla td.cuit, .ve-grilla th.h-cuit { padding: 0; }

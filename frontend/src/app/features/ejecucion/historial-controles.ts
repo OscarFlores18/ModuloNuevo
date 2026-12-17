@@ -40,10 +40,8 @@ function diaDe(iso: string): string {
     <dialog #dialogo class="hc" aria-labelledby="t-historial" (close)="abierto.set(false)" (click)="alClicFuera($event)">
       <div class="hc-caja">
         <header class="hc-cab">
-          <div>
-            <h2 id="t-historial">Historial de controles</h2>
-            <p>{{ store.historial().length }} {{ store.historial().length === 1 ? 'control guardado' : 'controles guardados' }}</p>
-          </div>
+          <h2 id="t-historial">Historial de controles</h2>
+          <span>{{ store.historial().length }} {{ store.historial().length === 1 ? 'guardado' : 'guardados' }}</span>
           <button type="button" class="hc-cerrar" (click)="abierto.set(false)" aria-label="Cerrar el historial">✕</button>
         </header>
 
@@ -69,7 +67,8 @@ function diaDe(iso: string): string {
                   <li>
                     <a class="hc-item" [class.activo]="h.id === actual()" [attr.aria-current]="h.id === actual() ? 'page' : null" [routerLink]="['/ejecuciones', h.id]" (click)="abierto.set(false)" [title]="(h.nombres ?? []).join(', ')">
                       <span class="hc-hora">{{ horaDe(h.creada) }}</span>
-                      <span class="hc-texto"><strong>{{ clienteDe(h) }}</strong><span>{{ periodoDe(h) }}</span></span>
+                      <strong>{{ clienteDe(h) }}</strong>
+                      <span class="hc-periodo">{{ periodoDe(h) }}</span>
                       <span class="hc-estado" [attr.data-estado]="estadoDe(h).tipo">{{ estadoDe(h).texto }}</span>
                     </a>
                     @if (perspectiva.canEdit() && h.estado !== 'en_curso' && h.estado !== 'esperando') {
@@ -89,45 +88,49 @@ function diaDe(iso: string): string {
     </dialog>
   `,
   styles: `
-    .hc { margin: 0 0 0 auto; padding: 0; width: min(560px, calc(100vw / var(--zoom))); max-width: none; height: calc(100vh / var(--zoom)); max-height: none; border: 0; background: var(--color-panel); color: var(--color-texto); box-shadow: -12px 0 40px rgba(15, 23, 42, 0.18); }
+    .hc { margin: 0 0 0 auto; padding: 0; width: min(700px, calc(100vw / var(--zoom))); max-width: none; height: calc(100vh / var(--zoom)); max-height: none; border: 0; background: var(--color-panel); color: var(--color-texto); box-shadow: -12px 0 40px rgba(15, 23, 42, 0.18); }
     .hc::backdrop { background: rgba(15, 23, 42, 0.35); }
     .hc-caja { display: flex; flex-direction: column; height: 100%; }
-    .hc-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 24px 12px; }
-    .hc-cab h2 { margin: 0; font-size: 1.3rem; font-weight: 800; }
-    .hc-cab p { margin: 2px 0 0; color: var(--color-tenue); font-size: 0.9rem; }
-    .hc-cerrar { width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 1rem; cursor: pointer; }
+    .hc-cab { display: flex; align-items: center; gap: 10px; padding: 14px 20px 10px; }
+    .hc-cab h2 { margin: 0; font-size: 1.2rem; font-weight: 800; }
+    .hc-cab span { color: var(--color-tenue); font-size: 0.88rem; }
+    .hc-cerrar { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 1rem; cursor: pointer; }
     .hc-cerrar:hover { background: var(--color-borde); }
-    .hc-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 24px 14px; border-bottom: 1px solid var(--color-borde); }
+    .hc-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 20px 10px; border-bottom: 1px solid var(--color-borde); }
     .hc-filtros .mf-input { flex: 1 1 220px; }
     .hc-vistas { display: flex; padding: 3px; border-radius: 10px; background: var(--color-panel-alt); }
-    .hc-vistas button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); font: inherit; font-size: 0.92rem; font-weight: 700; cursor: pointer; }
+    .hc-vistas button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); font: inherit; font-size: 0.92rem; font-weight: 700; cursor: pointer; }
     .hc-vistas button[aria-pressed='true'] { background: var(--color-panel); color: var(--color-acento-texto); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12); }
     .hc-solo { display: flex; flex-basis: 100%; align-items: center; gap: 8px; color: var(--color-suave); font-size: 0.92rem; cursor: pointer; }
     .hc-solo input { width: 18px; height: 18px; accent-color: var(--color-acento); }
-    .hc-lista { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 24px 32px; }
+    .hc-lista { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 24px; }
     .hc-lista ul { margin: 0; padding: 0; list-style: none; }
     .hc-lista li { display: flex; align-items: center; border-bottom: 1px solid var(--color-borde); }
-    .hc-dia { position: sticky; top: -8px; z-index: 1; margin: 0; padding: 16px 0 6px; background: var(--color-panel); color: var(--color-suave); font-size: 0.95rem; font-weight: 800; }
-    .hc-item { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; padding: 12px 8px; border-radius: 8px; color: inherit; text-decoration: none; }
+    .hc-dia { position: sticky; top: -4px; z-index: 1; margin: 0; padding: 12px 0 4px; background: var(--color-panel); color: var(--color-suave); font-size: 0.88rem; font-weight: 800; }
+    .hc-item { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 24px; padding: 7px 6px; border-radius: 8px; color: inherit; text-decoration: none; }
     .hc-item:hover { background: var(--color-panel-alt); }
     .hc-item.activo { background: var(--color-acento-fondo); }
-    .hc-hora { flex: none; width: 44px; color: var(--color-tenue); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
-    .hc-texto { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-    .hc-texto strong { overflow: hidden; font-size: 0.97rem; text-overflow: ellipsis; white-space: nowrap; }
-    .hc-texto span { color: var(--color-tenue); font-size: 0.88rem; }
-    .hc-estado { flex: none; padding: 4px 11px; border-radius: 999px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.84rem; font-weight: 700; }
-    .hc-estado[data-estado='ok'] { background: var(--color-ok-suave); color: var(--color-ok-texto); }
-    .hc-estado[data-estado='mal'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-    .hc-estado[data-estado='error'] { background: var(--color-error-suave); color: var(--color-error-texto); }
-    .hc-estado[data-estado='curso'] { background: var(--color-acento-fondo); color: var(--color-acento-texto); }
-    .hc-borrar { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); cursor: pointer; }
+    .hc-hora { flex: none; width: 40px; color: var(--color-tenue); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+    .hc-item strong { flex: 1; min-width: 0; overflow: hidden; font-size: 0.92rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .hc-periodo { flex: none; width: 178px; color: var(--color-tenue); font-size: 0.85rem; }
+    /* El color va solo en el punto, como en «Por mes». */
+    .hc-estado { display: flex; flex: none; align-items: baseline; gap: 7px; width: 140px; font-size: 0.87rem; }
+    .hc-estado::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-borde-input); }
+    .hc-estado[data-estado='ok'] { color: var(--color-tenue); }
+    .hc-estado[data-estado='ok']::before { background: var(--color-ok); }
+    .hc-estado[data-estado='mal'], .hc-estado[data-estado='error'] { font-weight: 700; }
+    .hc-estado[data-estado='mal']::before { background: var(--color-aviso); }
+    .hc-estado[data-estado='error']::before { background: var(--color-error); }
+    .hc-estado[data-estado='curso']::before { background: #2563eb; }
+    .hc-borrar { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); cursor: pointer; }
     .hc-borrar:hover { background: var(--color-error-suave); color: var(--color-error); }
     .hc-vacio { margin: 20px 0; color: var(--color-tenue); }
     @media (max-width: 640px) {
       .hc-cab, .hc-filtros, .hc-lista { padding-inline: 16px; }
-      .hc-item { flex-wrap: wrap; gap: 4px 12px; }
-      .hc-texto { flex-basis: calc(100% - 60px); }
-      .hc-estado { margin-left: 56px; }
+      .hc-item { flex-wrap: wrap; gap: 2px 10px; }
+      .hc-item strong { flex-basis: calc(100% - 60px); }
+      .hc-periodo { width: auto; margin-left: 50px; }
+      .hc-estado { width: auto; margin-left: auto; }
     }
   `,
 })
