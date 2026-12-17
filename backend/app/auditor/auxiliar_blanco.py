@@ -40,7 +40,7 @@ _ARCA = (
     ("Neto Gravado Total", "Imp. Neto Gravado"), ("Neto No Gravado", "Imp. Neto No Gravado"),
     ("Op. Exentas", "Imp. Op. Exentas"), ("Total IVA", "IVA"), ("Imp. Total",),
 )
-_ARCA_NUMEROS = {2, 3, 4, 5, 7, 9, 11, 12, 13, 14, 15}
+_ARCA_NUMEROS = {2, 3, 4, 5, 9, 11, 12, 13, 14, 15}
 # El Libro IVA del sistema del cliente (MATERIALES) nombra distinto algunas columnas.
 _ALIAS_LIBRO = {"Proveedor": ("Cliente",), "Percepción IVA": ("Perc. IVA",), "Percepción IIBB": ("Perc. IIBB",)}
 
@@ -76,7 +76,13 @@ def _filas_arca(df: pd.DataFrame, operacion: str) -> list[list]:
     parte = "Receptor" if operacion == "Ventas" else "Emisor"
     columnas = [_buscar(df, *(t.format(parte=parte) for t in titulos)) for titulos in _ARCA]
     return [
-        [None if c is None else _celda(f[c], i in _ARCA_NUMEROS) for i, c in enumerate(columnas)]
+        [
+            None if c is None
+            # El CUIT va como número: con guiones la clave no coincidiría con la de Xubio.
+            else _celda(_solo_digitos(f[c]), True) if i == 7
+            else _celda(f[c], i in _ARCA_NUMEROS)
+            for i, c in enumerate(columnas)
+        ]
         for f in df.to_dict("records")
     ]
 
