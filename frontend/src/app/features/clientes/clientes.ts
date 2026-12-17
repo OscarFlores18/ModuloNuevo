@@ -9,19 +9,21 @@ import { PerspectivaService } from '../../core/services/perspectiva.service';
 import { SesionService } from '../../core/services/sesion.service';
 import { Alerta } from '../../core/ui/alerta';
 import { Encabezado } from '../../core/ui/encabezado';
+import { BorradorGmail } from '../ejecucion/borrador-gmail';
 import { ClienteForm } from './cliente-form';
 import { leerClientesJson } from './clientes-json';
 import { leerClientesExcel } from './clientes-excel';
 
 @Component({
   selector: 'app-clientes',
-  imports: [RouterLink, NgTemplateOutlet, CuitPipe, Alerta, Encabezado, ClienteForm],
+  imports: [RouterLink, NgTemplateOutlet, CuitPipe, Alerta, Encabezado, ClienteForm, BorradorGmail],
   template: `
     <app-encabezado titulo="Clientes" bajada="Las empresas que se controlan y los datos con los que los bots entran a ARCA y a Xubio.">
       @if (acceso.desbloqueado()) {
         @if (acceso.configurada()) {
           @if (!sesion.conectado()) { <button type="button" class="mf-btn mf-btn-suave" (click)="bloquear()" title="Vuelve a pedir la contraseña">Bloquear</button> }
         }
+        <app-borrador-gmail [boton]="true" />
         <button type="button" class="mf-btn mf-btn-suave" (click)="precargar()" [disabled]="precargando() || !perspectiva.editaClientes()" [attr.title]="bloqueoClientes()">
           {{ precargando() ? 'Precargando…' : 'Precargar clientes del estudio' }}
         </button>

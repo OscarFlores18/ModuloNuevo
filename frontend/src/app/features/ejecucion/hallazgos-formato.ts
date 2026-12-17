@@ -1,4 +1,5 @@
 import { formatearCuit } from '../../core/cuit.pipe';
+import { importeAr } from '../../core/formato';
 import { Advertencia, CeldaVista, FilaConError } from '../../core/models';
 
 /** Cómo se clasifican, ordenan y escriben los hallazgos (ventana, mail y registro en Excel). */
@@ -76,7 +77,7 @@ export function esc(texto: unknown): string {
 
 export function texto(v: CeldaVista['valor'] | undefined): string {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'number') return v.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (typeof v === 'number') return importeAr(v);
   return String(v);
 }
 
@@ -138,9 +139,7 @@ export function aNumero(v: CeldaVista['valor'] | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function pesos(n: number): string {
-  return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+export { pesosAr as pesos } from '../../core/formato';
 
 export function plural(n: number, uno: string, varios: string): string {
   return `${n} ${n === 1 ? uno : varios}`;

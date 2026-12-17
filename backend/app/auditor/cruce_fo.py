@@ -387,13 +387,17 @@ MAX_FILAS_POR_ERROR = 500
 
 
 def _importes_distintos(operacion, df_arca, df_xubio, columnas_arca, columnas_xubio, col_cuit_arca, col_total_arca):
-    """Pares ARCA / Xubio del mismo comprobante (mismo CUIT en Compras, mismo tipo)
-    cuyo total difiere en más de ``TOLERANCIA_IMPORTE``. Los importes de ARCA en
-    otra moneda se pasan a pesos con su tipo de cambio. Solo se comparan
-    comprobantes únicos de cada lado: los repetidos ya se informan aparte."""
+    """Los pares ARCA / Xubio del mismo comprobante (mismo CUIT en Compras, mismo tipo)
+    que difieren, en dos listas: los de otro total (más de ``TOLERANCIA_IMPORTE``) y los
+    del mismo total con otro IVA (los que el Excel pinta de azul: `_estado_iva`). Los
+    importes de ARCA en otra moneda se pasan a pesos con su tipo de cambio. Solo se
+    comparan comprobantes únicos de cada lado: los repetidos ya se informan aparte."""
     if col_total_arca is None or "Total" not in df_xubio.columns or "Clave_Py" not in df_arca.columns:
-        return []
+        return [], []
     usa_cuit = operacion == "Compras" and col_cuit_arca is not None and "CUIT" in df_xubio.columns
+    columnas = {str(c).strip().lower(): c for c in df_arca.columns}
+    col_iva_arca = columnas.get("total iva", columnas.get("iva"))
+    cols_iva_xubio = [c for c in df_xubio.columns if "iva" in str(c).lower() and "%" in str(c)]
     col_tc = next((c for c in df_arca.columns if "tipo cambio" in str(c).lower()), None)
     tipo_a = df_arca["Tipo"] if "Tipo" in df_arca.columns else pd.Series([""] * len(df_arca), index=df_arca.index)
     tipo_x = df_xubio["Tipo"] if "Tipo" in df_xubio.columns else pd.Series([""] * len(df_xubio), index=df_xubio.index)
@@ -411,6 +415,7 @@ def _importes_distintos(operacion, df_arca, df_xubio, columnas_arca, columnas_xu
         por_clave_x.setdefault(clave(fila.get("CUIT") if usa_cuit else "", fila["Comprobante"], tipo_x[i]), []).append(fila)
 
     salida = []
+    iva_distinto = []
     for k, filas_x in por_clave_x.items():
         filas_a = por_clave_a.get(k)
         if not filas_a or len(filas_a) != 1 or len(filas_x) != 1:
@@ -432,7 +437,15 @@ def _importes_distintos(operacion, df_arca, df_xubio, columnas_arca, columnas_xu
                 {"origen": "arca", "fila": fila_a},
                 {"origen": "xubio", "fila": _fila_vista(fx, columnas_xubio)},
             ]
-    return salida
+        elif col_iva_arca is not None and cols_iva_xubio:
+            iva_a = abs(_numero(fa.get(col_iva_arca)) or 0.0) * (tc if tc and tc > 1 else 1)
+            iva_x = abs(sum(_numero(fx.get(c)) or 0.0 for c in cols_iva_xubio))
+            if _estado_iva(iva_x, abs(total_x), iva_a, abs(total_a)) == "IVA distinto":
+                iva_distinto += [
+                    {"origen": origen, "fila": [*_fila_vista(f, cols), {"columna": "Total IVA", "valor": round(iva, 2)}]}
+                    for origen, f, cols, iva in (("arca", fa, columnas_arca, iva_a), ("xubio", fx, columnas_xubio, iva_x))
+                ]
+    return salida, iva_distinto
 
 
 # Las columnas de «Mis Comprobantes» que forman el Imp. Total (en minúsculas).
@@ -844,7 +857,7 @@ def diagnosticar(
 
     # Mismo comprobante en los dos lados pero con otro total: el importe quedó mal
     # cargado en Xubio (o falta una percepción, un impuesto interno...).
-    importe_distinto = _importes_distintos(
+    importe_distinto, iva_distinto = _importes_distintos(
         operacion, df_arca, df_xubio, columnas_arca, columnas_xubio, col_cuit_arca, col_total_arca,
     )
     if importe_distinto:
@@ -856,6 +869,16 @@ def diagnosticar(
             importe_distinto,
             hoja="Libro Iva",
             a_corregir=len(importe_distinto) // 2,
+        ))
+    if iva_distinto:
+        errores.append(error(
+            "iva_distinto", "corregir",
+            "IVA distinto entre ARCA y Xubio",
+            "El total coincide pero el IVA no: revisá la alícuota y el neto en Xubio. En el Excel están con fondo azul.",
+            ["Corregir en Xubio"],
+            iva_distinto,
+            hoja="Libro Iva",
+            a_corregir=len(iva_distinto) // 2,
         ))
 
     # Facturas de ARCA cuyas columnas no suman el Imp. Total. No frena nada: el

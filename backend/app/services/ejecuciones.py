@@ -383,7 +383,7 @@ class Ejecucion:
 
 
 # Hallazgos que llegan de a pares de filas (ARCA y Libro IVA) por cada comprobante.
-_DE_PARES = {"tipo_distinto", "cuit_distinto", "numero_distinto", "importe_distinto"}
+_DE_PARES = {"tipo_distinto", "cuit_distinto", "numero_distinto", "importe_distinto", "iva_distinto"}
 
 
 def _cuantos(a: dict) -> int:

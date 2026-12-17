@@ -60,6 +60,8 @@
   --color-suave: #475569;
   --color-borde-input: #c3cfe4;
   --color-acento-fondo: #eff6ff;
+  /* Diferencias de IVA: el mismo celeste que el AUX (AZUL_IVA en cruce_fo.py). */
+  --color-iva: #cce8ff;
 }
 
 :root {
@@ -1388,7 +1390,8 @@ input[type='checkbox'] {
   gap: 4px;
   margin: 20px -28px -24px;
   padding: 0 16px;
-  overflow-x: auto;
+  overflow: auto hidden;
+  scrollbar-width: none;
   border-top: 1px solid var(--color-borde);
 }
 
@@ -2019,13 +2022,7 @@ details[open] > summary .ej-chevron {
   line-height: 1.25;
 }
 
-/* --- Ejecuciones: historial como bandeja + detalle ---------------------------- */
-
-.ej-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-}
+/* --- Ejecuciones ---------------------------------------------------------------- */
 
 .ej-detalle {
   display: flex;
@@ -2033,227 +2030,6 @@ details[open] > summary .ej-chevron {
   gap: 16px;
   min-width: 0;
 }
-
-.ej-historial {
-  padding: 14px;
-  border: 1px solid var(--color-borde);
-  border-radius: 14px;
-  background: var(--color-panel);
-  box-shadow: 0 2px 8px rgba(30, 58, 138, 0.05);
-}
-
-.ej-historial-cab {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0 4px 8px;
-}
-
-.ej-historial-cab h2 {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 800;
-}
-
-.ej-historial-lista {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ej-historial-lista > li {
-  position: relative;
-}
-
-/* Borrar del historial: aparece al pasar el mouse (o con el teclado). */
-.ej-hist-borrar {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 24px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: var(--color-panel); /* tapa el final del nombre mientras se ve */
-  color: var(--color-tenue);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s, background-color 0.15s;
-}
-
-.ej-historial-lista > li:hover .ej-hist-borrar,
-.ej-hist-borrar:focus-visible {
-  opacity: 1;
-}
-
-.ej-hist-borrar:hover {
-  border-color: var(--color-error-borde);
-  background: var(--color-error-suave);
-  color: #c53030;
-}
-
-@media (hover: none) {
-  .ej-hist-borrar { opacity: 1; }
-}
-
-/* Cada control en dos renglones: el cliente con su resultado, y el período con la hora.
-   La franja de la izquierda tiene el color del resultado. */
-.ej-hist-item {
-  --hist-color: var(--color-ok);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px 11px 14px;
-  border: 1px solid var(--color-borde);
-  border-left: 4px solid var(--hist-color);
-  border-radius: 10px;
-  background: var(--color-panel);
-  color: inherit;
-  text-decoration: none;
-  transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
-}
-.ej-hist-item.ej-hist-res-mal { --hist-color: #d69e2e; }
-.ej-hist-item.ej-hist-res-error { --hist-color: #c53030; }
-.ej-hist-item.ej-hist-res-gris { --hist-color: var(--color-borde); }
-.ej-hist-item.ej-hist-res-curso { --hist-color: var(--color-acento); }
-
-.ej-hist-item:hover {
-  background: var(--color-panel-alt);
-  box-shadow: 0 3px 10px rgba(30, 58, 138, 0.08);
-}
-
-.ej-hist-item.activo {
-  border-color: var(--color-acento);
-  border-left-color: var(--hist-color);
-  background: var(--color-acento-fondo);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
-}
-
-/* Hasta dos renglones: los nombres largos se leen enteros (completos, al pasar el mouse). */
-.ej-hist-cliente {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 0.95rem;
-  font-weight: 700;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
-.ej-hist-fila {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ej-hist-periodo {
-  font-size: 0.92rem;
-  font-weight: 700;
-}
-
-.ej-hist-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--color-tenue);
-  font-size: 0.85rem;
-}
-.ej-hist-meta .ej-hist-periodo { min-width: 0; font-size: inherit; font-weight: 400; }
-.ej-hist-hora { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-
-/* Los clientes del control, hasta dos líneas (el resto con «…»; completos al pasar el mouse). */
-.ej-hist-clientes {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--color-texto);
-  font-size: 0.75rem;
-  line-height: 1.3;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
-/* El resultado de cada control: una etiqueta de color, que se lee de un vistazo. */
-.ej-hist-res {
-  flex-shrink: 0;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--color-ok-suave);
-  color: var(--color-ok-texto);
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.ej-hist-res-mal .ej-hist-res { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-.ej-hist-res-error .ej-hist-res { background: var(--color-error-suave); color: var(--color-error-texto); }
-.ej-hist-res-gris .ej-hist-res { background: var(--color-panel-alt); color: var(--color-suave); }
-.ej-hist-res-curso .ej-hist-res { background: var(--color-acento-fondo); color: #1d4ed8; }
-
-/* Celular: el historial no empuja la página hacia abajo. */
-@media (max-width: 1023px) {
-  .ej-hist-scroll {
-    max-height: 340px;
-    overflow-y: auto;
-  }
-}
-
-.ej-hist-punto { width: 9px; height: 9px; }
-.ej-hist-finalizada { color: var(--color-ok); }
-.ej-hist-en_curso { color: var(--color-acento); }
-.ej-hist-esperando { color: #b7791f; }
-.ej-hist-cancelada { color: var(--color-tenue); }
-.ej-hist-error { color: #c53030; }
-
-@media (min-width: 1024px) {
-  .ej-layout-con-historial {
-    grid-template-columns: clamp(300px, calc(21vw / var(--zoom)), 400px) minmax(0, 1fr);
-    align-items: start;
-  }
-  /* A la izquierda y fijo: se cambia de control sin bajar. */
-  .ej-layout-con-historial .ej-historial {
-    order: -1;
-    position: sticky;
-    top: 124px;
-    display: flex;
-    flex-direction: column;
-    max-height: min(620px, calc(100vh / var(--zoom) - 160px));
-  }
-  .ej-layout-con-historial .ej-hist-scroll {
-    overflow-y: auto;
-  }
-}
-
-.ej-hist-vista {
-  display: flex;
-  flex-shrink: 0;
-  margin: 0 0 8px;
-}
-.ej-hist-vista button {
-  flex: 1;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--color-tenue);
-  font-size: 0.82rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-.ej-hist-vista button.activo { background: var(--color-acento); color: #fff; }
 
 /* «Ya los subí»: anotado, hasta que otro control lo confirme. */
 .tr-subido {
@@ -2268,42 +2044,6 @@ details[open] > summary .ej-chevron {
   background: var(--color-acento-fondo);
   color: #1d4ed8;
   font-size: 0.85rem;
-}
-
-.ej-hist-buscar {
-  margin: 0 0 8px;
-  padding-top: 6px;
-  padding-bottom: 6px;
-  font-size: 0.88rem;
-}
-
-.ej-hist-scroll {
-  min-height: 0;
-}
-
-/* «Hoy», «Ayer», «lunes 17/11»: separa los controles por día. */
-.ej-hist-dia {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin: 14px 0 8px;
-  padding: 4px 2px;
-  background: var(--color-panel);
-  color: var(--color-tenue);
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
-
-.ej-hist-dia:first-child {
-  margin-top: 0;
-}
-
-.ej-hist-periodo {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Etapas del cliente en la misma fila: ARCA · Xubio · Auditoría. */
@@ -2673,209 +2413,173 @@ details[open] > summary .ej-chevron {
 }
 
 /* --- Qué hay que hacer (pantalla del control) ------------------------------------ */
-
 .tr-cab {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--color-borde);
+  justify-content: space-between;
+  gap: 16px 24px;
 }
 
-.tr-cab h2 {
-  font-size: 1.25rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-
-.tr-grupo {
-  margin-top: 16px;
-}
-
-/* El número de orden de cada tarea: a la izquierda, en su propia columna. */
-.tr-num {
-  position: absolute;
-  left: 0;
-  top: -2px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  background: var(--color-acento-fondo);
-  color: var(--color-acento);
-  font-size: 0.95rem;
-  font-weight: 800;
-}
-
-.mf-panel .tr-grupo-titulo {
+/* Las cuentas del control: cuánto coincide y cuánto hay que cargar, corregir y consultar. */
+.tr-cifras {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin: 0 0 8px;
+  gap: 12px 40px;
+  margin: 0;
+}
+
+.tr-cifras dt {
+  color: var(--color-tenue);
+  font-size: 0.9rem;
+}
+
+.tr-cifras dd {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.tr-cifras small {
+  color: var(--color-tenue);
   font-size: 0.95rem;
-  font-weight: 800;  text-transform: none;
+  font-weight: 600;
+}
+
+.tr-cifras [data-tono='error'] dd { color: var(--color-error); }
+.tr-cifras [data-tono='aviso'] dd { color: var(--color-aviso-texto); }
+.tr-cifras [data-tono='acento'] dd { color: var(--color-acento); }
+.tr-cifras [data-tono='ok'] dd { color: var(--color-ok-texto); }
+.tr-cifras [data-tono='cero'] dd { color: var(--color-tenue); }
+
+.tr-grupo {
+  margin-top: 28px;
+}
+
+.tr-grupo-cab {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 20px;
+  min-height: 44px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--color-borde);
+}
+
+/* Con el panel adelante: .mf-panel h3 los pone chicos y en mayúsculas. */
+.mf-panel .tr-grupo-cab h3 {
+  margin: 0;
+  text-transform: none;
   letter-spacing: 0;
   color: var(--color-texto);
+  font-size: 1.15rem;
+  font-weight: 800;
 }
 
-.tr-grupo-titulo small {
+.tr-grupo-cab p,
+.tr-pista {
+  margin: 0;
   color: var(--color-tenue);
-  font-size: 0.85rem;
-  font-weight: 500;
+  font-size: 0.93rem;
 }
 
-.tr-grupo-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--color-acento);
-  color: #fff;
-  font-size: 0.8rem;
-  align-self: center;
-}
-
-.tr-grupo[data-grupo='primero'] .tr-grupo-num {
-  background: var(--color-error);
-}
+.tr-grupo[data-grupo='primero'] .tr-grupo-cab { border-color: var(--color-error); }
 
 .tr-lista {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 
+/* Una fila por tarea, separadas por una línea (sin tarjetas adentro del panel). */
 .tr-tarea {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 20px;
-  padding: 18px 20px;
-  border: 1px solid var(--color-borde);
-  border-radius: 14px;
-  background: var(--color-panel);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  gap: 10px 20px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--color-borde);
 }
 
-.tr-tarea:hover {
-  border-color: rgba(37, 99, 235, 0.35);
-  box-shadow: 0 4px 14px rgba(30, 58, 138, 0.07);
-}
+.tr-lista > .tr-tarea:last-child { border-bottom: 0; }
 
-.tr-grupo[data-grupo='primero'] .tr-tarea {
-  border-color: var(--color-error-borde);
-}
+.tr-elegida { background: var(--color-ok-suave); }
 
 .tr-check {
   flex: none;
   width: 22px;
   height: 22px;
-  margin-top: 2px;
+  margin: 0;
   accent-color: var(--color-ok);
   cursor: pointer;
 }
 
 .tr-texto {
-  position: relative;
-  flex: 1;
-  min-width: min(100%, 280px);
-  min-height: 32px;
   display: flex;
+  flex: 1;
   flex-direction: column;
-  justify-content: center;
-  gap: 5px;
-  padding-left: 46px;
+  gap: 2px;
+  min-width: min(100%, 260px);
 }
 
-label.tr-texto {
-  cursor: pointer;
-}
+label.tr-texto { cursor: pointer; }
 
 .tr-orden {
-  font-weight: 700;
-  font-size: 1.08rem;
-  line-height: 1.35;
   color: var(--color-texto);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 .tr-meta {
   color: var(--color-tenue);
   font-size: 0.93rem;
-  line-height: 1.5;
 }
 
-.tr-meta strong {
-  color: var(--color-texto);
+.tr-alerta {
+  color: var(--color-aviso-texto);
+  font-size: 0.93rem;
+  font-weight: 600;
 }
 
 .tr-acciones {
-  flex: none;
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }
 
-/* Aplicar cambios: elegido (todavía no hecho), en curso y confirmado por el servidor */
-.tr-elegida {
-  border-color: var(--color-ok-borde);
-  background: var(--color-ok-suave);
-}
-
-.tr-check-aplicar {
-  accent-color: var(--color-ok);
-}
-
-.tr-pendiente-aplicar {
-  color: var(--color-ok);
-}
-
 .tr-aplicando {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-weight: 600;
   color: var(--color-acento);
+  font-weight: 600;
 }
 
-/* Lo que ya se aplicó: qué se cambió en el Excel */
+.tr-listo,
 .tr-actualizado {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 10px 14px;
-  margin: 12px 0 4px;
+  margin: 16px 0 0;
   padding: 10px 14px;
-  border: 1px solid var(--color-ok-borde);
-  border-left: 4px solid var(--color-ok);
   border-radius: 10px;
   background: var(--color-ok-suave);
-  color: #14532d;
-  font-size: 0.9rem;
+  color: var(--color-ok-texto);
+  font-size: 0.95rem;
 }
 
-.tr-actualizado > svg {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-  color: var(--color-ok);
-}
+.tr-actualizado summary { cursor: pointer; }
+.tr-actualizado summary span { margin-left: 8px; }
 
 .tr-arreglos {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   padding-left: 18px;
   list-style: disc;
+  color: var(--color-texto);
 }
 
 .tr-arreglos li {
@@ -2883,13 +2587,8 @@ label.tr-texto {
   overflow-wrap: anywhere;
 }
 
-.tr-arreglo-antes {
-  color: var(--color-error-texto);
-}
-
-.tr-arreglo-despues {
-  color: var(--color-ok);
-}
+.tr-arreglo-antes { color: var(--color-error-texto); }
+.tr-arreglo-despues { color: var(--color-ok); }
 
 .tr-info {
   margin: 14px 0 0;
@@ -3080,32 +2779,53 @@ label.tr-texto {
   }
 }
 
-/* --- Faltantes en IVA (partidas de ARCA no encontradas en el Libro IVA) -------
-   Sobrio: un solo acento azul a la izquierda, sin fondos ni bordes gruesos. */
-
-.tr-grupo[data-grupo='prioridad'] .tr-grupo-num {
-  background: #2563eb;
-}
-
 /* --- Faltantes en IVA: lista de comprobantes y «Subir a Xubio» a mano -------- */
-
 .tr-faltantes {
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
 }
 
 .tr-falt-cab {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
+  gap: 10px 28px;
 }
 
-.tr-falt-num {
-  color: var(--color-tenue);
-  font-weight: 600;
+/* Cuánta plata es lo tildado, en columnas que se comparan a ojo entre una tarea y otra. */
+.tr-sumas {
+  display: flex;
+  gap: 28px;
+  margin: 0;
+  text-align: right;
 }
+
+.tr-sumas dt {
+  color: var(--color-tenue);
+  font-size: 0.85rem;
+}
+
+.tr-sumas dd {
+  min-width: 120px;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tr-desplegar {
+  align-self: flex-start;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--color-acento-texto);
+  font: inherit;
+  font-size: 0.93rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tr-desplegar:hover { text-decoration: underline; }
 
 .tr-falt-tabla {
   border: 1px solid var(--color-borde);
@@ -3129,8 +2849,6 @@ label.tr-texto {
   color: var(--color-tenue);
   font-size: 0.78rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   text-align: left;
   white-space: nowrap;
 }
@@ -3187,7 +2905,8 @@ label.tr-texto {
 
 /* Si la tarjeta es angosta, la CUIT cede su lugar a la razón social. */
 @container (max-width: 600px) {
-  .tr-falt-cuit {
+  .tr-falt-cuit,
+  .tr-falt-iva {
     display: none;
   }
 }
@@ -3631,10 +3350,6 @@ app-encabezado .mf-sub {
     max-height: calc(100dvh / var(--zoom) - 310px);
   }
   /* Lo que acompañaba al bajar ahora se pega arriba de la zona que se desplaza. */
-  .ej-layout-con-historial .ej-historial {
-    top: 0;
-    max-height: calc(100dvh / var(--zoom) - 110px);
-  }
   .cl-lado {
     top: 0;
     max-height: calc(100dvh / var(--zoom) - 205px);
@@ -3791,25 +3506,9 @@ h2.mf-titulo-pantalla {
     min-height: 0;
   }
 
-  app-ejecucion > .ej-layout {
+  /* Se desplaza por dentro; la ventana queda quieta. */
+  app-ejecucion > .ej-detalle {
     height: 100%;
-    min-height: 0;
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  app-ejecucion > .ej-layout-con-historial {
-    align-items: stretch;
-    grid-template-columns: clamp(300px, calc(20vw / var(--zoom)), 380px) minmax(0, 1fr);
-  }
-
-  /* Cada columna se desplaza por dentro; la ventana queda quieta. */
-  app-ejecucion .ej-layout-con-historial .ej-historial {
-    position: static;
-    max-height: none;
-    min-height: 0;
-  }
-
-  app-ejecucion .ej-detalle {
     min-height: 0;
     overflow-y: auto;
     padding-right: 6px;
@@ -3817,7 +3516,7 @@ h2.mf-titulo-pantalla {
   }
 
   /* El encabezado queda arriba mientras se baja por las tareas o los archivos. */
-  app-ejecucion .ej-detalle > .ej-cab {
+  app-ejecucion > .ej-detalle > .ej-cab {
     position: sticky;
     top: 0;
     z-index: 3;
@@ -3980,19 +3679,9 @@ app-ejecucion .ej-pestanas { margin: 12px -20px -14px; padding: 0 10px; }
 app-ejecucion .ej-pestana { padding: 11px 14px; font-size: 0.96rem; }
 app-ejecucion .ej-pestana-num { min-width: 22px; height: 22px; }
 
-app-ejecucion .mf-panel.tr-panel { padding: 14px 18px !important; }
-app-ejecucion .tr-cab { padding-bottom: 10px; }
-app-ejecucion .tr-cab h2 { font-size: 1.1rem; }
-app-ejecucion .tr-grupo { margin-top: 10px; }
-app-ejecucion .tr-lista { gap: 8px; }
-app-ejecucion .tr-tarea { padding: 12px 14px; gap: 8px 16px; border-radius: 12px; }
-app-ejecucion .tr-faltantes { gap: 10px; }
-app-ejecucion .tr-texto { padding-left: 38px; min-height: 26px; gap: 3px; }
-app-ejecucion .tr-num { width: 26px; height: 26px; border-radius: 8px; font-size: 0.85rem; top: -1px; }
-app-ejecucion .tr-orden { font-size: 0.98rem; }
-app-ejecucion .tr-meta { font-size: 0.86rem; line-height: 1.4; }
-app-ejecucion .tr-falt-tabla table { font-size: 0.86rem; }
-app-ejecucion .tr-falt-tabla th { padding: 7px 10px; font-size: 0.72rem; }
+app-ejecucion .mf-panel.tr-panel { padding: 18px 24px 8px !important; }
+app-ejecucion .tr-falt-tabla table { font-size: 0.92rem; }
+app-ejecucion .tr-falt-tabla th { padding: 7px 10px; font-size: 0.85rem; }
 app-ejecucion .tr-falt-tabla td { padding: 6px 10px; }
 app-ejecucion .tr-falt-tipo-et { padding: 1px 7px; font-size: 0.76rem; }
 
@@ -4007,8 +3696,3 @@ app-ejecucion .ej-archivo-texto { gap: 2px; }
 app-ejecucion .ej-archivo-nombre { font-size: 0.92rem; }
 app-ejecucion .ej-archivo-btn { min-height: 34px; padding: 0 12px; font-size: 0.87rem; border-radius: 9px; }
 
-app-ejecucion .ej-historial { padding: 12px; }
-app-ejecucion .ej-hist-item { padding: 8px 10px 8px 12px; gap: 3px; }
-app-ejecucion .ej-hist-cliente { font-size: 0.9rem; }
-app-ejecucion .ej-hist-meta { font-size: 0.8rem; }
-app-ejecucion .ej-hist-dia { margin: 10px 0 6px; }

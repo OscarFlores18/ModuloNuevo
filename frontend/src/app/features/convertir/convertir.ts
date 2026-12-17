@@ -1,3 +1,4 @@
+import { importeAr } from '../../core/formato';
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -431,7 +432,7 @@ export class ConvertirPantalla {
     return (r.filas?.[op] ?? []).map((f) => ({
       ...f,
       tipo: abreviarTipo(f.tipo),
-      total: typeof f.total === 'number' ? f.total.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : f.total,
+      total: typeof f.total === 'number' ? importeAr(f.total) : f.total,
     }));
   }
 

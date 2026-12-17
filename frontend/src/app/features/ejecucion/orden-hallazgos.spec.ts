@@ -21,7 +21,7 @@ describe('jerarquía de la ventana de hallazgos', () => {
     expect(esPrioridad(adv('faltante_en_arca', 'corregir'))).toBe(false);
   });
 
-  it('las tareas de cargar en Xubio van en «Faltantes en IVA», antes que lo grave', () => {
+  it('las tareas de cargar en Xubio van en «Cargar en Xubio», antes que lo grave', () => {
     const tareas = tareasDe([adv('arca_vacio', 'grave'), adv('letra_distinta', 'corregir'), adv('faltante_en_xubio', 'corregir')]);
     expect(tareas.map((t) => `${t.grupo}/${t.advertencia.tipo}`)).toEqual(['prioridad/faltante_en_xubio', 'primero/arca_vacio', 'xubio/letra_distinta']);
   });
@@ -33,6 +33,7 @@ describe('jerarquía de la ventana de hallazgos', () => {
     expect(cantidadComprobantes(conFilas('letra_distinta', 1))).toBe(1);
     expect(ordenDe(conFilas('tipo_distinto', 2, 2))?.orden).toBe('Cambiá el tipo de 1 comprobante en Xubio');
     expect(ordenDe(conFilas('importe_distinto', 2, 1))?.orden).toBe('Corregí el importe de 1 comprobante en Xubio');
+    expect(ordenDe(conFilas('iva_distinto', 4, 2))?.orden).toBe('Corregí el IVA de 2 comprobantes en Xubio');
     expect(ordenDe(conFilas('tipo_distinto', 4))?.orden).toBe('Cambiá el tipo de 2 comprobantes en Xubio');
   });
 

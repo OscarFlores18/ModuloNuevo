@@ -11,10 +11,10 @@ import { sinXubio } from './sin-xubio';
 export type GrupoTarea = 'prioridad' | 'primero' | 'xubio' | 'cliente';
 
 export const GRUPOS: readonly { id: GrupoTarea; titulo: string; ayuda: string }[] = [
-  { id: 'prioridad', titulo: 'Faltantes en IVA', ayuda: 'Están en ARCA y no en el Libro IVA: cargalos en Xubio.' },
-  { id: 'primero', titulo: 'Primero', ayuda: 'Sin esto el control no sirve: corregilo y volvé a correrlo.' },
-  { id: 'xubio', titulo: 'En Xubio', ayuda: 'Para que el Libro IVA quede igual que ARCA.' },
-  { id: 'cliente', titulo: 'Con el cliente', ayuda: 'Lo que solo el cliente puede aclarar.' },
+  { id: 'prioridad', titulo: 'Cargar en Xubio', ayuda: 'Están en ARCA y no en el Libro IVA.' },
+  { id: 'primero', titulo: 'Resolver y volver a correr', ayuda: 'Hasta resolverlo, el resultado del control no es confiable.' },
+  { id: 'xubio', titulo: 'Corregir en Xubio', ayuda: 'Están en los dos lados, pero con algún dato distinto.' },
+  { id: 'cliente', titulo: 'Consultar al cliente', ayuda: 'Lo que solo el cliente puede aclarar.' },
 ];
 
 /** Adónde lleva el botón de la tarea. «reintentar» arma un control nuevo con ese cliente. */
@@ -46,7 +46,7 @@ function comprobantes(n: number): string {
  */
 /** Errores que llegan de a pares de filas (ARCA, Xubio) por cada comprobante. */
 export function esDePares(a: Pick<Advertencia, 'tipo'>): boolean {
-  return a.tipo === 'tipo_distinto' || a.tipo === 'cuit_distinto' || a.tipo === 'numero_distinto' || a.tipo === 'importe_distinto';
+  return a.tipo === 'tipo_distinto' || a.tipo === 'cuit_distinto' || a.tipo === 'numero_distinto' || a.tipo === 'importe_distinto' || a.tipo === 'iva_distinto';
 }
 
 /** Cuántos comprobantes abarca el hallazgo: en los de a pares, uno por par (no por fila). */
@@ -98,6 +98,8 @@ function ordenConXubio(a: Advertencia): { grupo: GrupoTarea; orden: string; dest
       return { grupo: 'xubio', orden: `Revisá el número de ${comprobantes(n)} en Xubio` };
     case 'importe_distinto':
       return { grupo: 'xubio', orden: `Corregí el importe de ${comprobantes(n)} en Xubio` };
+    case 'iva_distinto':
+      return { grupo: 'xubio', orden: `Corregí el IVA de ${comprobantes(n)} en Xubio` };
     case 'total_no_cierra':
       return { grupo: 'cliente', orden: `Consultale al cliente la diferencia de ${comprobantes(n)} cuyas columnas en ARCA no suman el total` };
     case 'letra_distinta':

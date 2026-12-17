@@ -1,21 +1,25 @@
-"""Ajustes (Xubio, Gemini), actualización de la app, inicio de sesión y usuarios."""
+"""Ajustes (Xubio, Gemini, Gmail), actualización de la app, inicio de sesión y usuarios."""
 
 from __future__ import annotations
 
 import re
 import time
+import webbrowser
+from html import escape
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from ...bots.navegador import chrome_disponible
-from ...core import config, ingreso
+from ...core import config, gmail_borrador, ingreso
 from ...core.storage import CredencialesXubioRepository
 from ...core.usuarios import Usuario, usuario_actual, usuario_por_defecto
 from ...services import actualizacion as actualizacion_srv
 from ...services import ejecuciones as ejecuciones_srv
 from ...version import COMPILADO, VERSION, instalacion
 from ..deps import exigir_acceso_clientes, get_credenciales_xubio
+from ._local import solo_local
 
 router = APIRouter(tags=["web"])
 
@@ -106,6 +110,89 @@ def borrar_gemini() -> dict:
 
     entorno.guardar("GEMINI_API_KEY", "")
     return _estado_gemini()
+
+
+# --- Gmail: borradores de los mails a los clientes -------------------------------
+
+
+class GmailConectar(BaseModel):
+    sugerida: str = Field(default="", max_length=320)
+
+
+class GmailRemitente(BaseModel):
+    remitente: str = Field(default="", max_length=320)
+
+
+def _gmail(accion, *datos) -> dict:
+    solo_local()
+    try:
+        return {"disponible": True, **accion(*datos)}
+    except gmail_borrador.ErrorBorrador as exc:
+        raise HTTPException(status_code=exc.status, detail={"mensaje": exc.mensaje}) from exc
+
+
+@router.get("/ajustes/gmail")
+def estado_gmail() -> dict:
+    """Si los mails se guardan como borrador y en qué casilla. En la web no se usa."""
+    if not config.DIALOGOS_LOCALES:
+        return {"disponible": False, "credenciales": False, "configurado": False, "cuenta": "", "remitente": "", "conectado_en": 0}
+    return {"disponible": True, **gmail_borrador.estado()}
+
+
+@router.delete("/ajustes/gmail")
+def borrar_gmail() -> dict:
+    return _gmail(gmail_borrador.borrar)
+
+
+@router.put("/ajustes/gmail/credenciales")
+def credenciales_gmail(body: dict) -> dict:
+    """El JSON del cliente OAuth «App de escritorio» de Google Cloud."""
+    return _gmail(gmail_borrador.guardar_credenciales, body)
+
+
+@router.put("/ajustes/gmail/remitente")
+def remitente_gmail(body: GmailRemitente) -> dict:
+    """De qué dirección salen los mails («Enviar como»). Vacía: de la casilla."""
+    return _gmail(gmail_borrador.guardar_remitente, body.remitente)
+
+
+@router.post("/ajustes/gmail/conectar")
+def conectar_gmail(body: GmailConectar, request: Request) -> dict:
+    """Abre Google en el navegador de la PC (no acepta el permiso dentro de la ventana de la app)."""
+
+    def abrir() -> dict:
+        # El puerto donde atiende el backend, aunque la pantalla venga de otro (ng serve).
+        if not webbrowser.open(gmail_borrador.url_permiso(request.scope["server"][1], body.sugerida)):
+            raise gmail_borrador.ErrorBorrador("No se pudo abrir el navegador.", 500)
+        return gmail_borrador.estado()
+
+    return _gmail(abrir)
+
+
+def _pagina_gmail(bien: bool, titulo: str, texto: str) -> HTMLResponse:
+    return HTMLResponse(
+        f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{titulo}</title></head>
+<body style="font-family:Segoe UI,Arial,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;background:#f4f6f9">
+<div style="background:#fff;padding:28px 36px;border-radius:14px;max-width:460px;text-align:center">
+<div style="font-size:40px">{"✅" if bien else "⚠️"}</div><h2 style="margin:8px 0">{titulo}</h2><p style="color:#444">{escape(texto)}</p>
+</div></body></html>""",
+        status_code=200 if bien else 400,
+    )
+
+
+@router.get("/gmail/callback", include_in_schema=False)
+def vuelta_de_gmail(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+    """Google vuelve acá después de «Permitir», en el navegador de la PC."""
+    solo_local()
+    try:
+        if not code:
+            raise gmail_borrador.ErrorBorrador("No se dio el permiso." if error == "access_denied" else "Google no devolvió el permiso.")
+        cuenta = gmail_borrador.completar_permiso(code, state)
+    except gmail_borrador.ErrorBorrador as exc:
+        return _pagina_gmail(False, "No se pudo conectar", f"{exc.mensaje} Volvé a Control de Facturas y tocá «Conectar Gmail» de nuevo.")
+    return _pagina_gmail(
+        True, "Gmail conectado", f"Los mails a los clientes se guardan en los Borradores de {cuenta}. Ya podés cerrar esta pestaña y volver a Control de Facturas."
+    )
 
 
 # --- Actualización de la app ----------------------------------------------------

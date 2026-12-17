@@ -1,3 +1,4 @@
+import { importeAr } from '../../core/formato';
 import { ComprobanteExtraido, ParteComprobante } from '../../core/models';
 
 /**
@@ -82,7 +83,7 @@ export function recalcularTotales(c: ComprobanteExtraido): ComprobanteExtraido {
 }
 
 export function formatoImporte(n: number | null | undefined): string {
-  return n == null ? '' : n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return importeAr(n);
 }
 
 /** Lo que hay que mirar antes de subirlo. Vacío = listo. */

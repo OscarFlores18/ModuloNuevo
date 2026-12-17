@@ -150,6 +150,15 @@ if ($origenTess) {
     Write-Host 'Sin Tesseract (vendor\tesseract ni instalado): de fotos y PDF escaneados solo se va a leer el QR de ARCA.' -ForegroundColor Yellow
 }
 
+# Borradores de Gmail: el cliente OAuth «App de escritorio» de Google va adentro de la
+# app, así cada uno solo toca «Conectar Gmail». Sale de backend\data (no se sube a git).
+$gmail = Join-Path $raiz 'backend\data\gmail-credenciales.json'
+if (Test-Path $gmail) {
+    $argumentos += @('--add-data', "$gmail;.")
+} else {
+    Write-Host 'Sin backend\data\gmail-credenciales.json: en cada PC va a haber que cargar el archivo de Google para usar los borradores de Gmail.' -ForegroundColor Yellow
+}
+
 # Ícono del .exe, del acceso directo y de la ventana (assets\icono.ico).
 $icono = Join-Path $raiz 'assets\icono.ico'
 if (Test-Path $icono) { $argumentos += @('--icon', $icono) }

@@ -7,6 +7,9 @@ __pycache__/
 # Credenciales y configuración local (contienen datos fiscales en texto plano)
 config.json
 xubio_credenciales.json
+# Cliente OAuth de Google (tiene client_secret)
+client_secret*.json
+gmail-credenciales.json
 
 # Datos y salidas del backend
 backend/data/

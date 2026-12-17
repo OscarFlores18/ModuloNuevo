@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, TimeoutError, catchError, firstValueFrom, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { AccionPausa, Ajustes, EstadoGemini, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion, UsuarioDeLaWeb } from '../models';
+import { AccionPausa, Ajustes, BorradorMail, EstadoGemini, EstadoGmail, LibroPropioSubido, CambioElegido, ResultadoAplicar, Cliente, ErrorApi, ClienteEntrada, ControlesPorCliente, DetalleEjecucion, FaltantesExcel, PedidoEjecucion, ResumenEjecucion, ResultadoConversion, ArchivoSubido, ArchivoLeido, ComprobanteExtraido, LecturaExcel, Verificacion, InfoActualizacion, EstadoActualizacion, UsuarioDeLaWeb } from '../models';
 import type { BloqueRegistro } from '../../features/ejecucion/ventana-errores';
 import type { VistaDeArchivo } from '../ui/vista-archivo';
 
@@ -185,6 +185,27 @@ export class ApiService {
   /** El backend (en esta PC) aprieta Ctrl+V en Gmail cuando se abre. */
   pegarMail(): Promise<void> {
     return firstValueFrom(this.http.post<void>(`${this.url}/mail/pegar`, {}));
+  }
+  /** Deja el mail en «Borradores» de Gmail (no lo manda). Devuelve la casilla donde quedó y, si hay algo para revisar, un aviso. */
+  guardarBorrador(mail: BorradorMail): Promise<{ cuenta: string; aviso: string }> {
+    return firstValueFrom(this.http.post<{ cuenta: string; aviso: string }>(`${this.url}/mail/borrador`, mail).pipe(errorLegible('No se pudo guardar el borrador.')));
+  }
+  estadoGmail(): Promise<EstadoGmail> {
+    return firstValueFrom(this.http.get<EstadoGmail>(`${this.url}/ajustes/gmail`));
+  }
+  /** Abre Google en el navegador de la PC para elegir la casilla y tocar «Permitir». */
+  conectarGmail(sugerida: string): Promise<EstadoGmail> {
+    return firstValueFrom(this.http.post<EstadoGmail>(`${this.url}/ajustes/gmail/conectar`, { sugerida }).pipe(errorLegible('No se pudo abrir Google.')));
+  }
+  remitenteGmail(remitente: string): Promise<EstadoGmail> {
+    return firstValueFrom(this.http.put<EstadoGmail>(`${this.url}/ajustes/gmail/remitente`, { remitente }).pipe(errorLegible('No se pudo guardar esa dirección.')));
+  }
+  /** El JSON del cliente «App de escritorio» de Google Cloud. */
+  credencialesGmail(json: unknown): Promise<EstadoGmail> {
+    return firstValueFrom(this.http.put<EstadoGmail>(`${this.url}/ajustes/gmail/credenciales`, json).pipe(errorLegible('No se pudo cargar el archivo.')));
+  }
+  borrarGmail(): Promise<EstadoGmail> {
+    return firstValueFrom(this.http.delete<EstadoGmail>(`${this.url}/ajustes/gmail`).pipe(errorLegible('No se pudo desconectar la cuenta.')));
   }
   olvidarXubio(): Promise<void> {
     return firstValueFrom(this.http.delete<void>(`${this.url}/ajustes/xubio`));

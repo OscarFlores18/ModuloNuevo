@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import tempfile
 import threading
 import zipfile
@@ -255,7 +256,11 @@ def _correr(
     if not listo.wait(ESPERA_RESULTADO_S):
         raise ErrorImportacion("Xubio tardó demasiado en importar: revisá en Xubio si se importó antes de volver a subirlo.", 504)
     if "error" in salida:
-        raise ErrorImportacion(f"No se pudo cargar en Xubio: {salida['error']}", 502)
+        logger.warning("Subir a Xubio: %s", salida["error"])
+        # Los textos son los del control; acá lo que toca es mirar Xubio y reintentar la subida.
+        motivo = ejecuciones_srv._mensaje_de_error(salida["error"], "Xubio")
+        motivo = re.sub("(v|V)olvé a correr el control", lambda m: "fijate en Xubio si se importó y volvé a intentar" if m[1] == "v" else "Fijate en Xubio si se importó y volvé a intentar", motivo)
+        raise ErrorImportacion(f"No se pudo cargar en Xubio: {motivo}", 502)
     return {
         "cliente": cliente,
         "operacion": operacion,

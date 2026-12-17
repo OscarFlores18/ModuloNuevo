@@ -168,6 +168,10 @@ Contrato del frontend web:
 | `POST` | `/api/clientes/{nombre}/renombrar` | renombrar cliente |
 | `GET` | `/api/ajustes` | carpeta de salida, pausa y credencial de Xubio |
 | `DELETE` | `/api/ajustes/xubio` | olvidar la credencial guardada de Xubio |
+| `GET/DELETE` | `/api/ajustes/gmail` | casilla de Gmail donde quedan los borradores / desconectarla (modo local) |
+| `POST` | `/api/ajustes/gmail/conectar` | abrir Google para dar el permiso; vuelve a `/api/gmail/callback` |
+| `PUT` | `/api/ajustes/gmail/remitente`, `/credenciales` | «Enviar como» / cliente OAuth de Google |
+| `POST` | `/api/mail/borrador` | guardar un mail en Borradores (modo local) |
 | `GET/POST` | `/api/ejecuciones` | historial / iniciar un control |
 | `GET` | `/api/ejecuciones/activa` | la ejecución en curso (o `null`) |
 | `GET` | `/api/ejecuciones/{id}` | detalle, pasos, archivos y log (`?log_desde=N`) |
@@ -266,6 +270,18 @@ ContadorWeb están en [`docs/PUBLICAR.md`](docs/PUBLICAR.md).
   venció, se vuelve a entrar sin cerrar el navegador y se reintenta el paso.
 - Entre clientes hay una pausa (`MODULONUEVO_PAUSA_S`) con cuenta regresiva:
   «Continuar», «Cancelar todo» o «No preguntar más».
+- **Mails al cliente**: con Gmail conectado (en «Clientes» o en la ventana de
+  hallazgos) quedan en **Borradores**, con la firma, y no se envían solos. Se
+  conecta una vez: «Conectar Gmail», elegir la casilla en Google y «Permitir»
+  (mismo sistema y mismo cliente OAuth que «Reporte de monotributo»). El permiso
+  solo alcanza para crear borradores y leer la firma, y queda cifrado en la PC.
+  «Enviar como» sirve para que salgan de un grupo. Sin conectar, se abre Gmail
+  para pegarlos.
+- El cliente OAuth «App de escritorio» de Google va en
+  `backend/data/gmail-credenciales.json` (no se sube a git): `build_app.ps1` lo
+  mete en la app. Si falta, la ventana de Gmail pide cargar el archivo.
+- **IVA distinto**: un comprobante con el mismo total pero otro IVA que en ARCA
+  sale como hallazgo y con fondo azul, en la pantalla y en los Excel.
 - Cada control terminado queda en el **historial** de «Ejecuciones»
   (`MODULONUEVO_DATA_DIR/ejecuciones/<id>.json`, los últimos 100): sobrevive a
   un reinicio del backend. Desde un control con clientes que fallaron,

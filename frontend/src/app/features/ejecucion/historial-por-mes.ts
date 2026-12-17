@@ -1,7 +1,7 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ResumenEjecucion } from '../../core/models';
-import { historialPorMes } from './historial-mes';
+import { MesDelHistorial, historialPorMes } from './historial-mes';
 
 const FECHA = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -15,60 +15,76 @@ export function normalizarBusqueda(s: string): string {
   selector: 'app-historial-por-mes',
   imports: [RouterLink],
   template: `
-    @for (m of meses(); track m.clave) {
-      <section [attr.aria-label]="m.titulo">
-        <h3 class="hm-mes">{{ m.titulo }}</h3>
-        <ul class="hm-lista">
+    @for (m of meses(); track m.clave; let primero = $first) {
+      <details class="hm-mes" [open]="primero || !!busqueda() || soloPendientes() || tieneActual(m)">
+        <summary>
+          <svg class="hm-flecha" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+          <strong>{{ m.titulo }}</strong>
+          <span>{{ resumen(m) }}</span>
+        </summary>
+        <ul>
           @for (c of m.clientes; track c.cliente) {
-            <li class="hm-cliente">
-              <strong class="hm-nombre" [title]="c.cliente">{{ c.cliente }}</strong>
-              @for (o of c.operaciones; track o.operacion) {
-                <a class="hm-op" [class.activo]="o.id === actual()" [routerLink]="['/ejecuciones', o.id]" [title]="'Control del ' + fecha(o.creada)">
-                  <span class="hm-op-nombre">{{ o.operacion }}@if (o.corte) { <small>{{ o.corte }}</small> }</span>
-                  <span class="hm-estado" [attr.data-estado]="o.tipo">{{ o.texto }}</span>
-                </a>
-              }
+            <li>
+              <span class="hm-nombre" [title]="c.cliente">{{ c.cliente }}</span>
+              <div class="hm-ops">
+                @for (o of c.operaciones; track o.operacion) {
+                  <a [class.activo]="o.id === actual()" [attr.data-estado]="o.tipo" [routerLink]="['/ejecuciones', o.id]" (click)="elegido.emit()" [title]="'Abrir el control del ' + fecha(o.creada)">
+                    <span>{{ o.operacion }}@if (o.corte) { <small>{{ o.corte }}</small> }</span>
+                    <strong>{{ o.texto }}</strong>
+                  </a>
+                }
+              </div>
               @if (c.controles.length > 1) {
                 <details class="hm-mas">
-                  <summary>{{ c.controles.length }} controles</summary>
+                  <summary>Ver los {{ c.controles.length }} controles</summary>
                   @for (x of c.controles; track x.id) {
-                    <a class="hm-control" [class.activo]="x.id === actual()" [routerLink]="['/ejecuciones', x.id]"><strong>{{ fecha(x.creada) }}</strong> {{ x.texto }}</a>
+                    <a [class.activo]="x.id === actual()" [routerLink]="['/ejecuciones', x.id]" (click)="elegido.emit()"><strong>{{ fecha(x.creada) }}</strong> {{ x.texto }}</a>
                   }
                 </details>
               }
             </li>
           }
         </ul>
-        @if (m.sinControlar.length) {
+        @if (m.sinControlar.length && !soloPendientes()) {
           <details class="hm-mas hm-sin">
-            <summary>Sin controlar: {{ m.sinControlar.length }} {{ m.sinControlar.length === 1 ? 'cliente' : 'clientes' }}</summary>
+            <summary>{{ m.sinControlar.length }} {{ m.sinControlar.length === 1 ? 'cliente sin controlar' : 'clientes sin controlar' }}</summary>
             <p>{{ m.sinControlar.join(', ') }}</p>
           </details>
         }
-      </section>
+      </details>
     } @empty {
-      <p class="mf-tenue m-1 text-sm">{{ busqueda() ? 'Nada coincide con «' + busqueda() + '».' : 'Todavía no hay controles con auditoría.' }}</p>
+      <p class="hm-vacio">{{ busqueda() ? 'Nada coincide con «' + busqueda() + '».' : soloPendientes() ? 'No queda nada por resolver.' : 'Todavía no hay controles con auditoría.' }}</p>
     }
   `,
   styles: `
-    section + section { margin-top: 14px; }
-    .hm-mes { position: sticky; top: 0; z-index: 2; margin: 0 0 4px; padding: 3px 4px; background: var(--color-panel); font-size: 0.95rem; font-weight: 800; }
-    .hm-lista { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-    .hm-cliente { padding: 7px 6px 5px; border: 1px solid var(--color-borde); border-radius: 8px; }
-    .hm-nombre { display: block; overflow: hidden; padding: 0 4px 2px; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
-    .hm-op { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 6px; padding: 4px; border-radius: 6px; color: inherit; font-size: 0.8rem; text-decoration: none; }
-    .hm-op:hover, .hm-control:hover { background: var(--color-panel-alt); }
-    .hm-op.activo, .hm-control.activo { background: rgba(37, 99, 235, 0.1); }
-    .hm-op-nombre small { margin-left: 4px; color: var(--color-tenue); font-size: 0.72rem; }
-    .hm-estado { padding: 1px 8px; border-radius: 999px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.74rem; font-weight: 700; }
-    .hm-estado[data-estado='pendiente'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
-    .hm-estado[data-estado='subido'], .hm-estado[data-estado='curso'] { background: var(--color-acento-fondo); color: #1d4ed8; }
-    .hm-estado[data-estado='al_dia'] { background: var(--color-ok-suave); color: var(--color-ok-texto); }
-    .hm-mas { padding: 0 4px; color: var(--color-tenue); font-size: 0.76rem; }
-    .hm-mas summary { padding: 4px 0; cursor: pointer; }
-    .hm-mas p { margin: 0 0 4px; line-height: 1.4; }
-    .hm-sin { margin-top: 6px; }
-    .hm-control { display: block; padding: 4px; border-radius: 6px; color: var(--color-texto); line-height: 1.35; text-decoration: none; }
+    .hm-mes { border-bottom: 1px solid var(--color-borde); }
+    .hm-mes > summary { position: sticky; top: -8px; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 52px; background: var(--color-panel); cursor: pointer; list-style: none; }
+    .hm-mes > summary::-webkit-details-marker { display: none; }
+    .hm-mes > summary strong { font-size: 1.08rem; font-weight: 800; }
+    .hm-mes > summary span { margin-left: auto; color: var(--color-tenue); font-size: 0.9rem; }
+    .hm-flecha { color: var(--color-tenue); transition: transform 0.15s; }
+    .hm-mes[open] > summary .hm-flecha { transform: rotate(90deg); }
+    ul { display: flex; flex-direction: column; gap: 16px; margin: 4px 0 18px; padding: 0 0 0 26px; list-style: none; }
+    .hm-nombre { display: block; margin-bottom: 6px; overflow: hidden; font-size: 0.97rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .hm-ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+    .hm-ops a { display: flex; flex-direction: column; gap: 1px; padding: 8px 12px; border: 1px solid transparent; border-radius: 10px; background: var(--color-panel-alt); color: var(--color-suave); text-decoration: none; }
+    .hm-ops a:hover, .hm-ops a.activo { border-color: currentColor; }
+    .hm-ops a.activo { box-shadow: inset 0 0 0 1px currentColor; }
+    .hm-ops span { font-size: 0.85rem; }
+    .hm-ops strong { font-size: 0.95rem; }
+    .hm-ops small { margin-left: 4px; font-size: 0.82rem; }
+    .hm-ops a[data-estado='pendiente'] { background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+    .hm-ops a[data-estado='subido'], .hm-ops a[data-estado='curso'] { background: var(--color-acento-fondo); color: var(--color-acento-texto); }
+    .hm-ops a[data-estado='al_dia'] { background: var(--color-ok-suave); color: var(--color-ok-texto); }
+    .hm-mas { color: var(--color-tenue); font-size: 0.88rem; }
+    .hm-mas summary { width: fit-content; padding: 6px 0; cursor: pointer; }
+    .hm-mas summary:hover { color: var(--color-acento-texto); }
+    .hm-mas a { display: block; padding: 6px 10px; border-radius: 6px; color: var(--color-texto); text-decoration: none; }
+    .hm-mas a:hover { background: var(--color-panel-alt); }
+    .hm-mas a.activo { background: var(--color-acento-fondo); }
+    .hm-mas p { margin: 0; line-height: 1.5; }
+    .hm-sin { margin: 0 0 16px 26px; }
+    .hm-vacio { margin: 20px 0; color: var(--color-tenue); }
   `,
 })
 export class HistorialPorMes {
@@ -78,8 +94,18 @@ export class HistorialPorMes {
   readonly busqueda = input('');
   /** El control que se está mirando. */
   readonly actual = input<string>();
+  /** Deja solo lo que tiene algo pendiente (cargar, corregir, consultar o volver a controlar). */
+  readonly soloPendientes = input(false);
+  /** Se eligió un control. */
+  readonly elegido = output<void>();
 
-  private readonly todos = computed(() => historialPorMes(this.historial(), this.clientes()));
+  private readonly todos = computed(() => {
+    const meses = historialPorMes(this.historial(), this.clientes());
+    if (!this.soloPendientes()) return meses;
+    return meses
+      .map((m) => ({ ...m, clientes: m.clientes.filter((c) => c.operaciones.some((o) => o.tipo !== 'al_dia')) }))
+      .filter((m) => m.clientes.length);
+  });
 
   /** Busca por mes (queda entero) o por cliente (quedan solo los que coinciden). */
   protected readonly meses = computed(() => {
@@ -93,6 +119,17 @@ export class HistorialPorMes {
       return clientes.length || sinControlar.length ? [{ ...m, clientes, sinControlar }] : [];
     });
   });
+
+  protected tieneActual(m: MesDelHistorial): boolean {
+    return m.clientes.some((c) => c.controles.some((x) => x.id === this.actual()));
+  }
+
+  /** «3 por resolver · 5 al día». */
+  protected resumen(m: MesDelHistorial): string {
+    const alDia = m.clientes.filter((c) => c.operaciones.every((o) => o.tipo === 'al_dia')).length;
+    const faltan = m.clientes.length - alDia;
+    return [faltan && `${faltan} por resolver`, alDia && `${alDia} al día`].filter(Boolean).join(' · ');
+  }
 
   protected fecha(iso: string): string {
     const d = new Date(iso);

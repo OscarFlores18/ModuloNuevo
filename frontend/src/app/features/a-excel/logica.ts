@@ -3,6 +3,7 @@
  * Las cuentas de verdad (qué está mal y qué sugerir) las hace el backend:
  * backend/app/extraccion/a_excel.py → `verificar`.
  */
+import { importeAr } from '../../core/formato';
 import { AlicuotaIva, ItemLeido, TributoLeido, LecturaExcel, NivelVerificacion, Verificacion } from '../../core/models';
 import { cuitValido } from '../convertir/comprobantes';
 
@@ -97,7 +98,7 @@ export function aNumero(texto: string): number | null {
 
 /** 83974.75 → «83.974,75». */
 export function aTexto(n: number | null | undefined): string {
-  return n === null || n === undefined ? '' : n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return importeAr(n);
 }
 
 /** El peor estado de un campo (para pintar el input). */

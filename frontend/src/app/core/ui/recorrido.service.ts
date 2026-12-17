@@ -82,17 +82,17 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'estado',
       titulo: 'Qué control es',
-      texto: 'El mes, cuándo empezó, cuántos clientes y comprobantes, y cómo terminó.',
+      texto: 'El mes, cuándo empezó, de qué cliente es y cómo terminó.',
       puntos: ['Mientras corre ves quién se está procesando y cuánto falta. Con «Frenar» para y después lo reanudás con los clientes que faltan; «Cancelar» lo corta del todo.'],
     },
     {
       objetivo: 'tareas',
       titulo: 'Qué hay que hacer',
-      texto: 'Al terminar, es lo primero que se ve: las tareas en el orden en que conviene hacerlas. El número es lo que queda pendiente.',
+      texto: 'Al terminar, es lo primero que se ve: cuántos comprobantes coinciden y cuántos hay para cargar, corregir o consultar. El número es lo que queda pendiente.',
       puntos: [
-        '«⬆ Subir a Xubio»: lo que está en ARCA y falta en el Libro IVA. Destildá lo que no va.',
-        '«Aplicar cambios»: corrige en el Libro IVA los errores de carga con el dato de ARCA y vuelve a cruzar.',
-        '«A revisar»: lo que está en el libro y no en ARCA; hay que preguntarle al cliente.',
+        '«Cargar en Xubio»: lo que está en ARCA y falta en el Libro IVA, con la suma de IVA y total de lo tildado. Destildá lo que no va.',
+        '«Corregir en Xubio»: tildá los errores de carga y «Aplicar cambios» los corrige en el Excel con el dato de ARCA y vuelve a cruzar.',
+        '«Consultar al cliente»: lo que está en el libro y no en ARCA, o no suma.',
       ],
     },
     {
@@ -102,6 +102,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
       puntos: [
         '«Subir a Xubio»: de ARCA y no está en el libro. Las liquidaciones bancarias vienen destildadas: ya están en Xubio dentro del extracto.',
         '«Error»: está en los dos pero distinto. Tildalo y «Aplicar cambios» lo corrige.',
+        'En azul, los que tienen el mismo total pero otro IVA: se corrigen a mano en Xubio.',
         '«Las columnas no suman el total»: facturas de ARCA donde neto + IVA + otros no da el total.',
         'Un clic en un comprobante o CUIT lo copia.',
         'Abajo, «Descargar hallazgos (Excel)» los guarda como registro.',
@@ -110,8 +111,11 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'hallazgos',
       titulo: 'Consultar al cliente',
-      texto: 'En «A revisar», «✉ Consultar al cliente» abre Gmail con el mail ya armado (saludo, tabla de comprobantes y período) al mail del cliente.',
-      puntos: ['En «Subir a Xubio», «Pedir que las carguen» adjunta el Excel de lo que falta.'],
+      texto: 'En «A revisar», «✉ Consultar al cliente» deja el mail ya armado (saludo, tabla de comprobantes y período) en los Borradores de tu Gmail. No se envía solo: lo revisás y lo mandás vos.',
+      puntos: [
+        'La primera vez tocá «Conectar Gmail». Sin conectar, se abre Gmail y pegás el mail vos.',
+        'En «Subir a Xubio», «Pedir que las carguen» adjunta el Excel de lo que falta.',
+      ],
     },
     {
       objetivo: 'clientes-ej',
@@ -126,8 +130,8 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'historial',
       titulo: 'Historial',
-      texto: 'Cada mes con sus clientes: qué está al día, qué falta cargar y a quién no controlaste. Tocá una línea para abrir ese control.',
-      puntos: ['Buscá por cliente o por mes.', 'En «Por día» están todos los controles en orden; con el tachito sacás uno de la lista y los Excel quedan en las carpetas.'],
+      texto: 'Abre los controles anteriores: cada mes con sus clientes, qué está al día, qué falta y a quién no controlaste. Tocá uno para abrirlo.',
+      puntos: ['Buscá por cliente o por mes, o dejá «Solo lo que falta resolver».', 'En «Por día» están todos los controles en orden; con el tachito sacás uno de la lista y los Excel quedan en las carpetas.'],
     },
   ],
   'convertir-aux': [

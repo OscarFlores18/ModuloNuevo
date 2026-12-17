@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ...auditor.csv_arca import (
     convertir_auxiliares,
 )
-from ...core import pegado
+from ...core import gmail_borrador, pegado
 from ...core.storage import ClientesRepository, CredencialesXubioRepository
 from ...extraccion import a_excel
 from ...extraccion import servicio as extraccion_srv
@@ -449,3 +449,30 @@ def pegar_mail() -> dict:
             detail={"mensaje": "El pegado automático solo funciona en Windows."},
         )
     return {"ok": True}
+
+
+class AdjuntoMail(BaseModel):
+    nombre: str = Field(min_length=1, max_length=260)
+    contenido: str = Field(max_length=20_000_000)  # base64
+
+
+class BorradorMail(BaseModel):
+    para: str = Field(default="", max_length=1000)
+    asunto: str = Field(min_length=1, max_length=500)
+    html: str = Field(min_length=1, max_length=5_000_000)
+    texto: str = Field(default="", max_length=5_000_000)
+    adjuntos: list[AdjuntoMail] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/mail/borrador", status_code=status.HTTP_201_CREATED)
+def borrador_mail(body: BorradorMail) -> dict:
+    """Deja el mail en «Borradores» de Gmail, con sus adjuntos. No lo manda."""
+    _solo_local()
+    try:
+        adjuntos = [(a.nombre, base64.b64decode(a.contenido, validate=True)) for a in body.adjuntos]
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"mensaje": "El adjunto llegó dañado."}) from exc
+    try:
+        return gmail_borrador.crear(body.para, body.asunto, body.html, body.texto, adjuntos)
+    except gmail_borrador.ErrorBorrador as exc:
+        raise HTTPException(status_code=exc.status, detail={"mensaje": exc.mensaje}) from exc

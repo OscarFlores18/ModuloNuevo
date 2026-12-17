@@ -19,6 +19,7 @@ AMARILLO = "FEF3C7"    # «A revisar», «Qué hacer», la diferencia
 VERDE = "DCFCE7"       # en Xubio con el mismo total
 ROJO = "FEE2E2"        # «Error», «Grave», en Xubio distinto o que no está
 CELESTE = "E0F2FE"     # «Info»
+AZUL_IVA = "CCE8FF"    # mismo total con otro IVA, igual que en el Excel del control
 INSIGNIA = {"a revisar": AMARILLO, "error": ROJO, "grave": ROJO, "info": CELESTE}
 
 
@@ -110,6 +111,8 @@ def excel_hallazgos(bloques: list[dict], periodo: str = "") -> bytes:
                     xubio, total = ws.cell(r, i_xubio).value, ws.cell(r, i_total).value if i_total else None
                     igual = isinstance(xubio, (int, float)) and isinstance(total, (int, float)) and abs(abs(xubio) - abs(total)) <= 1
                     pintar(r, VERDE if igual else ROJO, i_xubio, i_xubio)
+                if "IVA" in columnas:
+                    pintar(r, AZUL_IVA, 1, len(columnas))
 
     for i, ancho in anchos.items():
         ws.column_dimensions[get_column_letter(i)].width = ancho

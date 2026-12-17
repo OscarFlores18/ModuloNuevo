@@ -67,6 +67,30 @@ export interface Ajustes {
   xubio: { usuario: string; tiene_clave: boolean; recordar: boolean; del_servidor: boolean };
 }
 
+/** La cuenta de Gmail donde se guardan los borradores a los clientes. */
+export interface EstadoGmail {
+  /** Solo con el backend en esta PC. */
+  disponible: boolean;
+  /** La app tiene el cliente de Google (viene con el instalador). */
+  credenciales: boolean;
+  /** Hay una casilla conectada. */
+  configurado: boolean;
+  cuenta: string;
+  /** «Enviar como» (p. ej. un grupo); vacío: salen de la casilla. */
+  remitente: string;
+  /** Cuándo se tocó «Permitir» (ms): cambia con cada conexión. */
+  conectado_en: number;
+}
+
+/** Un mail para dejar en «Borradores» de Gmail. Los adjuntos, en base64. */
+export interface BorradorMail {
+  para: string;
+  asunto: string;
+  html: string;
+  texto: string;
+  adjuntos: { nombre: string; contenido: string }[];
+}
+
 /** La clave de Gemini del Conversor (GET/PUT/DELETE /api/ajustes/gemini). */
 export interface EstadoGemini {
   configurada: boolean;
@@ -415,6 +439,7 @@ export type TipoError =
   | 'cuit_distinto'
   | 'numero_distinto'
   | 'importe_distinto'
+  | 'iva_distinto'
   | 'total_no_cierra'
   | 'paso_error';
 

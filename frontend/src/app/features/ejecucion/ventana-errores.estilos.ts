@@ -127,6 +127,9 @@ export const ESTILOS = `
     .ve-boton.ve-boton-gmail:hover:not(:disabled) { background: var(--color-acento-fondo); border-color: #2563eb; }
     .ve-mail-todos { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; margin: 0 0 12px; }
     .ve-mail-todos[hidden] { display: none; }
+    .ve-gmail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--color-info-borde); border-radius: 10px; background: var(--color-info-suave); color: var(--color-suave); font-size: 13.5px; }
+    .ve-boton.ve-boton-guardado { background: var(--color-ok-suave); border-color: var(--color-ok-borde); color: var(--color-ok-texto) !important; }
+    .ve-boton[aria-busy='true'] { opacity: .7; cursor: progress; }
     .ve-mail-con-pista { display: inline-flex; align-items: stretch; }
     .ve-mail-con-pista > .ve-boton-gmail { border-top-right-radius: 0; border-bottom-right-radius: 0; }
     .ve-mail-pista { font-size: 12.5px; font-weight: 500; color: var(--color-tenue); }
@@ -221,6 +224,10 @@ export const ESTILOS = `
     .ve-grilla th.num { text-align: right; }
     /* «Columnas no suman»: los títulos de ARCA van enteros (en dos renglones si hace falta). */
     .ve-grilla table.ve-suma th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
+    /* Diferencias de IVA: fondo azul, el mismo color que tienen en el Excel. */
+    .ve-grilla tbody.ve-par[data-clase='iva'] td { background: var(--color-iva); }
+    .ve-grilla tbody.ve-par[data-clase='iva'] td.marca { box-shadow: inset 0 0 0 1.5px #2b7ab8; }
+    .ve-grilla tbody.ve-par[data-clase='iva'] .ve-valor-error { background: #2b6cb0; }
     .ve-grilla th.h-corr { color: var(--color-error-texto); border-left: 1px solid var(--color-borde); }
     .ve-grilla td { padding: 8px 10px; border-bottom: 1px solid var(--color-borde); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ve-grilla tbody:last-child tr:last-child td { border-bottom: 0; }

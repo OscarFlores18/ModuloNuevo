@@ -203,6 +203,11 @@ FRONT_DIST = _path_env(
 )
 
 
+# El cliente OAuth de Google para guardar borradores en Gmail que trae la app
+# instalada (build_app.ps1). Corriendo desde el código, el de DATA_DIR.
+GMAIL_CREDENCIALES_INCLUIDAS = Path(getattr(sys, "_MEIPASS", "")) / "gmail-credenciales.json" if EMPAQUETADO else None
+
+
 def cors_origins() -> list[str]:
     crudo = os.getenv("MODULONUEVO_CORS", "")
     if not crudo:

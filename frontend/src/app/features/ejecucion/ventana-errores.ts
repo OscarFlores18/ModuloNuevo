@@ -1,6 +1,7 @@
 import Swal from 'sweetalert2';
+import { cantidadAr, importeAr } from '../../core/formato';
 import { sinXubio } from './sin-xubio';
-import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel, IvaAlicuota } from '../../core/models';
+import { ResumenOperacion, Advertencia, CambioElegido, CampoCambio, CeldaVista, ComprobanteLetraDistinta, FilaConError, FilaFaltanteExcel, IvaAlicuota, mensajeDeError } from '../../core/models';
 import { claveCambio, claveFila, destildarPorDefecto, elegirParaAplicar, estaIncluida, incluir, paraAplicar } from './seleccion';
 import { aCorregir, cantidadComprobantes, ordenDe } from './tareas';
 
@@ -53,6 +54,8 @@ export interface FilaFaltante {
   cuit: string;
   razon: string;
   total: string;
+  /** IVA y total con signo (las notas de crédito restan), para sumar. */
+  montos: Montos;
   /** Por qué no hace falta cargarla, o que ya figura en «Error» (solo con la hoja del Excel). */
   nota?: string;
 }
@@ -90,6 +93,7 @@ const NOTA_EN_ERROR: Record<string, string> = {
   letra_distinta: 'Ver «Error»: letra distinta',
   tipo_distinto: 'Ver «Error»: tipo distinto',
   importe_distinto: 'Ver «Error»: importe distinto',
+  iva_distinto: 'Ver «Error»: IVA distinto',
   cuit_distinto: 'Ver «Error»: CUIT distinto',
   numero_distinto: 'Ver «Error»: número distinto',
 };
@@ -186,6 +190,7 @@ export function filasDelExcel(filas: readonly FilaFaltanteExcel[], errores: read
     cuit: cuit(f.cuit),
     razon: f.razon,
     total: importe(f.total),
+    montos: montosConSigno({ origen: 'ARCA', datos: datosDeExcel(f), ivaDetalle: f.iva_detalle }),
     nota: notas.get(claveComprobante(f.cuit, f.comprobante))?.texto,
   }));
 }
@@ -223,6 +228,7 @@ export function faltantesParaCargar(a: Advertencia): FilaFaltante[] {
         cuit: cuit(d['CUIT']),
         razon: texto(d['Razón social']),
         total: importe(d['Total']),
+        montos: montosConSigno({ origen: 'ARCA', datos: d, ivaDetalle: desgloseDeFila(f.mail ?? f.fila) }),
       };
     });
 }
@@ -238,7 +244,7 @@ interface FilaVista {
   comprobante?: string;
   marca?: 'error' | 'ok' | 'aviso';
   /** En qué columna está la diferencia (por defecto, el comprobante). */
-  marcaEn?: 'Comprobante' | 'Tipo' | 'CUIT' | 'Total';
+  marcaEn?: 'Comprobante' | 'Tipo' | 'CUIT' | 'Total' | 'IVA';
   /** Por qué no hay que hacer nada con esta fila (columna «Observación»). */
   nota?: NotaFila;
   /** Las alícuotas que forman el IVA (tooltip de la columna IVA en «Subir a Xubio»). */
@@ -389,6 +395,8 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
   const conTilde = conHecho || conSubir || conAplicar;
   // «Subir a Xubio»: el IVA antes del total (NC en negativo) y los totales de lo tildado al pie.
   const conMontos = conSubir;
+  // «IVA distinto»: el IVA de ARCA y el de Xubio, uno arriba del otro.
+  const conIva = conMontos || grupos.some((g) => g.clase === 'iva');
   const bloqueo = marcado && !marcado.canEdit ? ` disabled title="${BLOQUEADO}"` : '';
   const todas = grupos.every((g) => !g.subir || g.subir.incluida);
   const todosAplicar = grupos.some((g) => g.aplicar) && grupos.every((g) => !g.aplicar || g.aplicar.tildado);
@@ -402,10 +410,10 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<col class="c-cuit">',
     '<col>',
     conNota && '<col class="c-nota">',
-    conMontos && '<col class="c-total">',
+    conIva && '<col class="c-total">',
     '<col class="c-total">',
     // El importe (con la diferencia) necesita más lugar que letra o tipo.
-    conCorr && `<col class="c-corr${grupos.some((g) => g.clase === 'importe') ? ' c-corr-ancha' : ''}">`,
+    conCorr && `<col class="c-corr${grupos.some((g) => g.clase === 'importe' || g.clase === 'iva') ? ' c-corr-ancha' : ''}">`,
   ]
     .filter(Boolean)
     .join('');
@@ -423,7 +431,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     '<th class="h-cuit">CUIT</th>',
     '<th>Razón social</th>',
     conNota && '<th>Observación</th>',
-    conMontos && '<th class="num">IVA</th>',
+    conIva && '<th class="num">IVA</th>',
     '<th class="num">Total</th>',
     conCorr && '<th class="h-corr">Corrección en Xubio</th>',
   ]
@@ -431,7 +439,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
     .join('');
   const fila = (f: FilaVista, inicio: string, corr: string) => {
     const marcaEn = f.marcaEn ?? 'Comprobante';
-    const marca = (col: Columna) => (f.marca && col === marcaEn ? ` marca ${f.marca}` : '');
+    const marca = (col: Columna | 'IVA') => (f.marca && col === marcaEn ? ` marca ${f.marca}` : '');
     const tipo = texto(f.datos['Tipo']);
     const razon = texto(f.datos['Razón social']);
     const nro = texto(f.datos['Comprobante']);
@@ -449,7 +457,7 @@ function grilla(grupos: Grupo[], marcado?: Marcado): string {
       <td class="cuit${marca('CUIT')}${copiar(cuitTexto)}">${esc(cuitTexto)}</td>
       <td class="razon" title="${esc(razon)}">${esc(razon)}</td>
       ${conNota ? `<td>${f.nota ? `<span class="ve-nota ve-nota-${f.nota.tono}">${esc(f.nota.texto)}</span>` : ''}</td>` : ''}
-      ${conMontos ? celdaIva(f) : ''}
+      ${conMontos ? celdaIva(f) : conIva ? `<td class="num${marca('IVA')}">${esc(importe(f.datos['IVA'])) || '-'}</td>` : ''}
       ${conMontos ? celdaConSigno(montosConSigno(f).total, marca('Total')) : `<td class="num${marca('Total')}">${esc(importe(f.datos['Total']))}</td>`}
       ${corr}
     </tr>`;
@@ -590,18 +598,19 @@ function filasDe(e: Advertencia): FilaVista[] {
 
 // --- Bloque «Error»: los mal cargados en Xubio, de a pares ----------------------------
 
-type ClaseError = 'letra' | 'tipo' | 'importe' | 'cuit' | 'numero' | 'duplicado';
+type ClaseError = 'letra' | 'tipo' | 'importe' | 'iva' | 'cuit' | 'numero' | 'duplicado';
 
 const CLASE_ERROR: Partial<Record<Advertencia['tipo'], ClaseError>> = {
   letra_distinta: 'letra',
   tipo_distinto: 'tipo',
   importe_distinto: 'importe',
+  iva_distinto: 'iva',
   cuit_distinto: 'cuit',
   numero_distinto: 'numero',
   duplicado: 'duplicado',
 };
-const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'cuit', 'numero', 'duplicado'];
-const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', cuit: 'CUIT', numero: 'Número', duplicado: 'Repetido' };
+const ORDEN_ERROR: readonly ClaseError[] = ['letra', 'tipo', 'importe', 'iva', 'cuit', 'numero', 'duplicado'];
+const NOMBRE_ERROR: Record<ClaseError, string> = { letra: 'Letra', tipo: 'Tipo', importe: 'Importe', iva: 'IVA', cuit: 'CUIT', numero: 'Número', duplicado: 'Repetido' };
 
 /** «Letra: A → C», con el valor de Xubio en rojo y el de ARCA en verde. `antes` y `despues` ya escapados. */
 function cambio(etiqueta: string, antes: string, despues: string, extra = ''): string {
@@ -649,7 +658,7 @@ function gruposError(e: Advertencia): Grupo[] {
       };
     });
   }
-  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : clase === 'numero' ? 'Comprobante' : 'Total';
+  const marcaEn: FilaVista['marcaEn'] = clase === 'tipo' ? 'Tipo' : clase === 'cuit' ? 'CUIT' : clase === 'numero' ? 'Comprobante' : clase === 'iva' ? 'IVA' : 'Total';
   return paresDe(e).map(({ arca, xubio }) => {
     let correccion: string;
     if (clase === 'tipo') {
@@ -658,6 +667,10 @@ function gruposError(e: Advertencia): Grupo[] {
       correccion = cambio('CUIT', esc(cuit(xubio['CUIT'])), esc(cuit(arca['CUIT'])));
     } else if (clase === 'numero') {
       correccion = cambio('Número', esc(texto(xubio['Comprobante'])), esc(texto(arca['Comprobante'])));
+    } else if (clase === 'iva') {
+      const nx = Math.abs(aNumero(xubio['IVA']) ?? 0);
+      const na = Math.abs(aNumero(arca['IVA']) ?? 0);
+      correccion = cambio('IVA', esc(pesos(nx)), esc(pesos(na)), ` <span class="ve-diferencia">(${esc(pesos(na - nx))})</span>`);
     } else {
       const nx = aNumero(xubio['Total']);
       // En otra moneda se compara (y se corrige) con el total en pesos.
@@ -712,7 +725,8 @@ const NRO_COMPROBANTE = /([A-Za-z])[-\s]*(\d+)[-\s]*(\d+)/;
 /** El cambio de un par (letra, tipo, importe o CUIT); null si no se puede armar. */
 function cambioDe(e: Advertencia, g: Grupo): CambioPar | null {
   // El número distinto es una sospecha: se confirma con la factura, no se aplica solo.
-  if (!g.clase || g.clase === 'duplicado' || g.clase === 'numero' || g.filas.length < 2 || !e.operacion) return null;
+  // El IVA tampoco: hay que ver qué alícuota y qué neto corresponden.
+  if (!g.clase || g.clase === 'duplicado' || g.clase === 'numero' || g.clase === 'iva' || g.filas.length < 2 || !e.operacion) return null;
   const campo: CampoCambio = g.clase;
   const arca = g.filas[0].datos;
   const xubio = g.filas[1].datos;
@@ -826,6 +840,12 @@ export interface ContextoVentana {
   cuenta?: string;
   /** Con el backend en esta PC: le pide que apriete Ctrl+V en Gmail cuando se abra. */
   pegarEnGmail?: () => Promise<void>;
+  /** Con Gmail conectado: deja el mail en «Borradores» (con el Excel, si va) y devuelve la cuenta. */
+  guardarBorrador?: (m: MailArmado, adjunto?: { cliente: string; operacion: string | null }) => Promise<{ cuenta: string; aviso: string }>;
+  /** La cuenta donde quedan los borradores (vacía si no está conectada). */
+  cuentaBorradores?: string;
+  /** Abre la ventana para conectar Gmail (solo con el backend en esta PC). */
+  configurarGmail?: () => void;
   /** El momento con el que se arman los saludos: la hora para el de arriba, el día para el final (por defecto, ahora). */
   hoy?: Date;
   /**
@@ -938,7 +958,7 @@ function celdaMail(columna: string, v: CeldaVista['valor'] | undefined): string 
   if (COLUMNAS_IMPORTE.test(columna)) {
     const n = aNumero(v);
     if (n === null) return String(v);
-    return n === 0 ? '-' : n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return n === 0 ? '-' : importeAr(n);
   }
   // Punto de venta, número, CAE y CUIT: enteros, sin separadores de miles.
   if (typeof v === 'number') return String(v);
@@ -1179,7 +1199,7 @@ export async function copiarMailConFormato(m: Pick<MailArmado, 'html' | 'texto'>
 }
 
 /** Aviso discreto abajo a la derecha, por encima de la ventana de hallazgos. */
-export function avisoMail(texto: string, tipo: 'ok' | 'error' = 'ok'): HTMLElement {
+export function avisoMail(texto: string, tipo: 'ok' | 'error' = 'ok', enlace?: { texto: string; url: string }): HTMLElement {
   document.querySelector('.ve-aviso-mail')?.remove();
   const aviso = document.createElement('div');
   aviso.className = 've-aviso-mail';
@@ -1189,8 +1209,17 @@ export function avisoMail(texto: string, tipo: 'ok' | 'error' = 'ok'): HTMLEleme
     'position:fixed;right:20px;bottom:20px;z-index:2000;max-width:min(420px,calc(100vw / var(--zoom) - 40px));padding:12px 16px;' +
     'border-radius:10px;font:600 14px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 8px 24px rgba(15,23,42,.3);' +
     `background:${tipo === 'ok' ? 'var(--color-ok)' : 'var(--color-error-texto)'}`;
+  if (enlace) {
+    const a = document.createElement('a');
+    a.textContent = enlace.texto;
+    a.href = enlace.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.cssText = 'display:inline-block;margin-left:10px;color:#fff;text-decoration:underline;white-space:nowrap';
+    aviso.append(a);
+  }
   document.body.appendChild(aviso);
-  setTimeout(() => aviso.remove(), 6000);
+  setTimeout(() => aviso.remove(), enlace ? 12000 : 6000);
   return aviso;
 }
 
@@ -1232,6 +1261,38 @@ export async function abrirMail(m: MailArmado, pegar?: () => Promise<void>, adju
   window.open(m.urlConTexto ?? m.url, '_blank', 'noopener,noreferrer');
 }
 
+/** El asunto con el que se armó el mail. */
+export function asuntoDe(m: Pick<MailArmado, 'url'>): string {
+  return new URL(m.url).searchParams.get('su') ?? '';
+}
+
+/**
+ * Con Gmail conectado: deja el mail en «Borradores» sin salir de la app. El botón dice
+ * cómo va y queda marcado; si se toca de nuevo se guarda otro borrador.
+ */
+export async function guardarEnBorradores(m: MailArmado, boton: HTMLElement, guardar: () => Promise<{ cuenta: string; aviso: string }>): Promise<void> {
+  if (boton.getAttribute('aria-busy') === 'true') return;
+  const texto = (boton.dataset['texto'] ??= boton.textContent ?? '');
+  boton.setAttribute('aria-busy', 'true');
+  boton.textContent = 'Guardando borrador…';
+  try {
+    const { cuenta, aviso } = await guardar();
+    boton.textContent = `✓ En Borradores · ${texto.replace(/^✉ /, '')}`;
+    boton.title = 'Ya está en Borradores. Si lo tocás de nuevo se guarda otro.';
+    boton.classList.add('ve-boton-guardado');
+    const listo = m.para ? `Borrador guardado para ${m.para}.` : 'Borrador guardado sin destinatario: completalo en Gmail (o cargá el email en Clientes).';
+    avisoMail(aviso ? `${listo} ${aviso}` : listo, aviso ? 'error' : 'ok', {
+      texto: 'Abrir Borradores',
+      url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(cuenta)}#drafts`,
+    });
+  } catch (e) {
+    boton.textContent = texto;
+    avisoMail(`${mensajeDeError(e, 'No se pudo guardar el borrador.')} Mientras tanto podés usar «Solo copiar».`, 'error');
+  } finally {
+    boton.removeAttribute('aria-busy');
+  }
+}
+
 /**
  * La opción manual, para los casos especiales: copia el mail con la tabla y NO abre
  * Gmail. Se pega donde haga falta (otra cuenta, Outlook, un mail ya empezado) y se
@@ -1242,7 +1303,7 @@ export async function copiarSinAbrir(m: MailArmado, adjunto = ''): Promise<boole
     avisoMail('No se pudo copiar el correo. Probá con «Consultar al cliente», que abre Gmail con el texto.', 'error');
     return false;
   }
-  const asunto = new URL(m.url).searchParams.get('su') ?? '';
+  const asunto = asuntoDe(m);
   const datos = [m.para && `Para: ${m.para}`, asunto && `Asunto: ${asunto}`].filter(Boolean).join(' · ');
   avisoMail(`Correo con tabla copiado. Pegalo con Ctrl + V donde lo vayas a mandar y editalo antes de enviarlo.${datos ? ` ${datos.replace(/\.?$/, '.')}` : ''}${adjunto}`);
   return true;
@@ -1254,17 +1315,23 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
   const nombre = aviso === 'cargadas' ? 'Avisar que se cargaron' : aviso === 'a_cargar' ? 'Pedir que las carguen' : 'Consultar al cliente';
   const texto = `✉ ${nombre}${conOperacion && e.operacion ? ` · ${esc(e.operacion)}` : ''}`;
   if (!canEdit) return `<button type="button" class="ve-boton ve-boton-gmail" disabled title="${BLOQUEADO}">${texto}</button>`;
-  const destino = contexto.emails[e.cliente]
-    ? `Abre Gmail con un mail a ${contexto.emails[e.cliente]}`
-    : 'El cliente no tiene email cargado: se abre Gmail sin destinatario (cargalo en Clientes)';
+  const email = contexto.emails[e.cliente];
+  const aBorradores = !!contexto.guardarBorrador;
+  const destino = aBorradores
+    ? email
+      ? `Guarda en Borradores de Gmail un mail para ${email}`
+      : 'Guarda el mail en Borradores de Gmail, sin destinatario: el cliente no tiene email cargado (cargalo en Clientes)'
+    : email
+      ? `Abre Gmail con un mail a ${email}`
+      : 'El cliente no tiene email cargado: se abre Gmail sin destinatario (cargalo en Clientes)';
   const m = armarMail(e, contexto, tabla, aviso);
   const queDice =
     aviso === 'cargadas'
       ? 'Avisa que ya las cargamos en Xubio y pide percepciones, centro de costo y forma de pago'
       : aviso === 'a_cargar'
-        ? 'Le pide al cliente que las cargue él en Xubio y descarga el Excel de las partidas para adjuntarlo'
+        ? `Le pide al cliente que las cargue él en Xubio${aBorradores ? ', con el Excel de las partidas adjunto' : ' y descarga el Excel de las partidas para adjuntarlo'}`
         : '';
-  const ayuda = `${queDice ? `${queDice}. ` : ''}${destino}. El mail con la tabla queda copiado: pegalo en Gmail con Ctrl + V.`;
+  const ayuda = `${queDice ? `${queDice}. ` : ''}${destino}. ${aBorradores ? 'No se envía: lo revisás y lo mandás vos.' : 'El mail con la tabla queda copiado: pegalo en Gmail con Ctrl + V.'}`;
   const id = String(mailsArmados.size + 1);
   mailsArmados.set(id, m);
   // Al pedir que las carguen, va con el Excel de las partidas (se descarga para adjuntarlo).
@@ -1283,7 +1350,7 @@ function botonMail(e: Advertencia, canEdit: boolean, tabla?: TablaMail, conOpera
 const BARRA_MAIL_TODOS =
   '<div class="ve-mail-todos" data-mail-todos hidden>' +
   '<span class="ve-mail-pista">¿Varios avisos para el mismo cliente? Mandalos juntos.</span>' +
-  '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail y lo copia: pegalo en Gmail con Ctrl + V (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Todo en un solo mail</button>' +
+  '<button type="button" class="ve-boton ve-boton-gmail" data-mail-todos-btn title="Junta todos los avisos del cliente en un solo mail (salvo «Partidas de ARCA no encontradas», que van con sus botones)">✉ Todo en un solo mail</button>' +
   '</div>';
 
 /**
@@ -1735,7 +1802,7 @@ function conteoCliente(errores: readonly Advertencia[], hojas: HojasExcel | unde
 /** «ARCA 52 · Libro IVA Ventas 51 · diferencia 1»: para ver enseguida si no trajeron lo mismo. */
 export function textoCantidades(r: ResumenOperacion): string {
   const fuera = r.fuera_de_arca ?? 0;
-  const libro = `ARCA <b>${r.arca}</b> · ${libroDe([r.operacion])} <b>${r.xubio}</b>${fuera ? ` (${fuera} no ${fuera === 1 ? 'va' : 'van'} en ARCA: tiques y extractos)` : ''}`;
+  const libro = `ARCA <b>${cantidadAr(r.arca)}</b> · ${libroDe([r.operacion])} <b>${cantidadAr(r.xubio)}</b>${fuera ? ` (${fuera} no ${fuera === 1 ? 'va' : 'van'} en ARCA: tiques y extractos)` : ''}`;
   // Sin ese dato (controles viejos) la diferencia incluiría los tiques: no se muestra.
   if (r.fuera_de_arca === undefined) return libro;
   const diferencia = Math.abs(r.arca - (r.xubio - fuera));
@@ -1900,6 +1967,14 @@ export function mostrarVentanaDeErrores(
     )
     .join('');
 
+  // Dónde quedan los mails, y cómo cambiarlo. Solo si hay alguno para mandar.
+  const avisoGmail =
+    canEdit && ctx.configurarGmail && mailsArmados.size
+      ? ctx.cuentaBorradores
+        ? `<p class="ve-gmail"><span>✉ Los mails se guardan en <strong>Borradores de ${esc(ctx.cuentaBorradores)}</strong>. No se envían solos.</span><button type="button" class="ve-limpiar" data-gmail>Cambiar</button></p>`
+        : '<p class="ve-gmail"><span>✉ Los mails se abren en Gmail para pegarlos. Podés hacer que queden guardados en <strong>Borradores</strong>, con el Excel adjunto.</span><button type="button" class="ve-limpiar" data-gmail>Conectar Gmail</button></p>'
+      : '';
+
   // Todos los clientes de la ventana sin Xubio (MATERIALES): se habla de su Libro IVA.
   const textos = porCliente.size && ctx.libroPropio && [...porCliente.keys()].every(ctx.libroPropio) ? sinXubio : (t: string) => t;
   let sacarTooltipIva = () => {};
@@ -1926,6 +2001,7 @@ export function mostrarVentanaDeErrores(
         ${guia}
         ${barra}
         ${vacio}
+        ${avisoGmail}
         ${lista}
       </div>`),
     width: 'min(1480px, 94vw)',
@@ -1937,6 +2013,11 @@ export function mostrarVentanaDeErrores(
     focusConfirm: true,
     didOpen: (popup) => {
       sacarTooltipIva = instalarTooltipIva(popup);
+      popup.querySelector('[data-gmail]')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        Swal.close();
+        contexto.configurarGmail?.();
+      });
       // «Subir a Xubio»: cierra la ventana y sube.
       for (const b of popup.querySelectorAll<HTMLButtonElement>('button[data-subir]')) {
         b.addEventListener('click', (ev) => {
@@ -2181,6 +2262,11 @@ export function mostrarVentanaDeErrores(
         if (!boton || !m) return;
         ev.preventDefault();
         const adjunto = adjuntos.get(id);
+        const aBorradores = contexto.guardarBorrador;
+        if (aBorradores && !boton.dataset['mailCopiar']) {
+          void guardarEnBorradores(m, boton, () => aBorradores(m, adjunto));
+          return;
+        }
         const descargar = adjunto && contexto.descargarExcelFaltantes;
         const avisoAdjunto = descargar ? ' El Excel de las partidas se descargó: adjuntalo al mail.' : '';
         if (boton.dataset['mailCopiar']) void copiarSinAbrir(m, avisoAdjunto);
@@ -2203,7 +2289,9 @@ export function mostrarVentanaDeErrores(
             .map((a) => mailsArmados.get(a.dataset['mail'] ?? ''))
             .filter((m): m is MailArmado => !!m);
           const m = unirMails(mails, contexto);
-          if (m) void abrirMail(m, contexto.pegarEnGmail, ` Van ${mails.length} avisos en un solo mail.`);
+          const aBorradores = contexto.guardarBorrador;
+          if (m && aBorradores) void guardarEnBorradores(m, boton, () => aBorradores(m));
+          else if (m) void abrirMail(m, contexto.pegarEnGmail, ` Van ${mails.length} avisos en un solo mail.`);
         });
       }
       // Copia rápida: clic en el comprobante o la CUIT.
