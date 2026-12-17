@@ -109,6 +109,14 @@ class SesionXubioAbierta(SesionXubio):
             raise
         return self
 
+    def cerrar(self) -> None:
+        """Se desconecta; no cierra ninguna pestaña. Si falla no importa: lo que
+        contestó Xubio ya se leyó y no tiene que parecer que la carga salió mal."""
+        try:
+            super().cerrar()
+        except Exception as exc:
+            self.log(f"      [INFO]: Al desconectarse de Chrome: {exc}")
+
     def _mostrar(self, page: Page) -> None:
         """Trae la pestaña al frente. Además la mantiene activa aunque otra ventana
         la tape: tapada, Chrome deja de dibujarla y los clicks no avanzan."""

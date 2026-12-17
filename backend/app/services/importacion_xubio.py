@@ -2,13 +2,13 @@
 
 Usa la pestaña de Xubio que la persona tiene abierta en su Chrome (con
 ``MODULONUEVO_XUBIO_CHROME_ABIERTO=0``, y en el servidor, abre un Chrome propio e
-inicia sesión), entra a la empresa del cliente y, en Compras/Ventas > Comprobantes > Acciones > Importar > Desde Mis Comprobantes
-(ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo
+inicia sesión), entra a la empresa del cliente y, en Compras/Ventas >
+Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo
 que contesta Xubio. El Chrome de la persona nunca se cierra; el propio del bot, sí
 (si Xubio no dijo que importó, queda abierto para que la persona mire).
 
 Solo con ``MODULONUEVO_XUBIO_IMPORTAR=0`` frena antes de «Importar» y deja que lo
-apriete la persona (se cierra cuando la cierra o a los 15 minutos).
+apriete la persona (la ventana propia se cierra cuando la cierra o a los 15 minutos).
 """
 
 from __future__ import annotations
