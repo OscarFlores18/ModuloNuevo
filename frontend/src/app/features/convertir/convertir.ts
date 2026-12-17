@@ -184,7 +184,7 @@ interface ArchivoElegido {
     <section class="mf-panel" aria-labelledby="t-resultado" data-tour="resultado">
       <div class="fx-cab-der">
         <div class="min-w-0 flex-1">
-          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» abre Xubio en esta PC, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo. Si Xubio no confirma, la ventana queda abierta para revisarlo." /></h2>
+          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» usa la pestaña de Xubio que tenés abierta en Chrome: carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo. La pestaña queda abierta para revisarlo." /></h2>
           <p class="mf-sub m-0 mt-1">El bot los carga en Xubio por vos, o descargás el archivo para importarlo a mano.</p>
         </div>
         @if (precarga(); as p) {
@@ -278,7 +278,7 @@ interface ArchivoElegido {
                   <li class="fx-paso">
                     <span class="fx-num" aria-hidden="true">3</span>
                     <div class="min-w-0">
-                      <h3>Subilos<app-ayuda texto="Se abre Xubio en esta PC, el bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar». Si Xubio no confirma que importó, la ventana de Chrome queda abierta para que lo revises." /></h3>
+                      <h3>Subilos<app-ayuda texto="Tené Xubio abierto en Chrome con tu sesión iniciada. El bot usa esa pestaña: carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar». La primera vez hay que darle permiso en Chrome: entrá a chrome://inspect/#remote-debugging y tildá «Allow remote debugging for this browser instance»." /></h3>
                       <div class="fx-subir-lista">
                         @for (op of operacionesConZip(r); track op) {
                           @let clave = i + '-' + op;
@@ -305,7 +305,7 @@ interface ArchivoElegido {
                             <p class="m-0 text-sm" [style.color]="est.ok ? 'var(--color-ok-texto)' : 'var(--color-error)'">{{ est.texto }}</p>
                           }
                         }
-                        <span class="mf-tenue text-sm">El bot carga el archivo en Xubio y aprieta «Importar» solo.</span>
+                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome y aprieta «Importar» solo.</span>
                       </div>
                     </div>
                   </li>
@@ -483,8 +483,9 @@ export class ConvertirPantalla {
       `Se van a importar ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
       'Subir a Xubio',
       [
-        'El bot abre Xubio en esta PC, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo: no toques la ventana mientras trabaja.',
-        'Si Xubio no confirma que importó, la ventana de Chrome queda abierta para que lo revises.',
+        'Tené Xubio abierto en Chrome, con tu sesión iniciada. Si tenés algo sin guardar en esa pestaña, guardalo antes.',
+        'Si Chrome pregunta si permitís la conexión, tocá «Permitir».',
+        'El bot usa esa pestaña, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo: no la toques mientras trabaja.',
         'Si ya los importaste, no lo hagas de nuevo (quedarían repetidos).',
       ],
     );
@@ -522,21 +523,21 @@ export class ConvertirPantalla {
         this.cargados.update((m) => ({ ...m, [clave]: true }));
         this.estadoXubio.update((m) => ({
           ...m,
-          [clave]: { ok: false, texto: `${op}: se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana de Chrome quedó abierta) antes de volver a subirlo.` },
+          [clave]: { ok: false, texto: `${op}: se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en la pestaña de Xubio antes de volver a subirlo.` },
         }));
         this.toast.aviso('Revisá en Xubio', `No se pudo confirmar si ${op} se importó.`);
         anotar('revisar');
       } else if (!res.boton_importar_habilitado) {
         this.estadoXubio.update((m) => ({
           ...m,
-          [clave]: { ok: false, texto: `${op}: Xubio no habilitó «Importar» con este archivo. Revisá la ventana de Chrome.` },
+          [clave]: { ok: false, texto: `${op}: Xubio no habilitó «Importar» con este archivo. Revisá la pestaña de Xubio.` },
         }));
       } else {
-        this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: false, texto: `${op}: Xubio no lo importó.${dijo} Revisá la ventana de Chrome.` } }));
+        this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: false, texto: `${op}: Xubio no lo importó.${dijo} Revisá la pestaña de Xubio.` } }));
         this.toast.error('Xubio no lo importó', res.mensaje || op);
       }
     } catch (err) {
-      this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: false, texto: mensajeDeError(err, 'No se pudo abrir Xubio.') } }));
+      this.estadoXubio.update((m) => ({ ...m, [clave]: { ok: false, texto: mensajeDeError(err, 'No se pudo usar Xubio.') } }));
     } finally {
       this.cargandoXubio.set(null);
     }

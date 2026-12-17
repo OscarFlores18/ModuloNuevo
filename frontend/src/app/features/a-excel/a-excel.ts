@@ -1549,7 +1549,7 @@ export class PasarAExcel implements OnDestroy {
     const sinProducto = this.agrupado() ? 0 : l.items.filter((_, i) => !this.productoDe(i)).length;
     const errores = this.aMirar().filter((v) => v.nivel === 'error').length;
     const avisos = [
-      `El bot abre Xubio, entra a ${f.empresa}, carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo.`,
+      `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa}, carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo.`,
       'Al terminar te avisa lo que contestó Xubio.',
       'Importar no se deshace: si ya la subiste, no lo hagas de nuevo (quedaría repetida).',
     ];
@@ -1579,10 +1579,10 @@ export class PasarAExcel implements OnDestroy {
         this.registrarEnHistorial(l, 'xubio');
         this.toast.ok('Importada en Xubio', `${f.operacion} · ${f.empresa}`);
       } else if (r.importado === null) {
-        poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana quedó abierta) antes de subirla de nuevo.`);
+        poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en la pestaña de Xubio antes de subirla de nuevo.`);
         this.toast.aviso('Revisá en Xubio', 'No se pudo confirmar si se importó.');
       } else {
-        poner(false, `Xubio no la importó.${dijo} Revisá la ventana de Chrome.`);
+        poner(false, `Xubio no la importó.${dijo} Revisá la pestaña de Xubio.`);
         this.toast.error('Xubio no la importó', r.mensaje || f.operacion);
       }
     } catch (err) {
@@ -1666,7 +1666,7 @@ export class PasarAExcel implements OnDestroy {
       [
         ...lote.avisos,
         `Va un solo Excel con ${n} facturas separadas (una por tique, cada una con su número): Xubio no las junta.`,
-        `El bot abre Xubio, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo. Al terminar te avisa lo que contestó Xubio.`,
+        `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo. Al terminar te avisa lo que contestó Xubio.`,
         'Importar no se deshace: si alguno ya está subido, quedaría repetido.',
       ],
     );
@@ -1690,10 +1690,10 @@ export class PasarAExcel implements OnDestroy {
         registrar();
         this.toast.ok(`${n} tiques importados en Xubio`, `${f.operacion} · ${f.empresa}`);
       } else if (r.importado === null) {
-        poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en Xubio (la ventana quedó abierta) antes de subirlos de nuevo.`);
+        poner(false, `Se apretó «Importar» pero no se pudo confirmar el resultado.${dijo} Fijate en la pestaña de Xubio antes de subirlos de nuevo.`);
         this.toast.aviso('Revisá en Xubio', 'No se pudo confirmar si se importaron.');
       } else {
-        poner(false, `Xubio no los importó.${dijo} Revisá la ventana de Chrome.`);
+        poner(false, `Xubio no los importó.${dijo} Revisá la pestaña de Xubio.`);
         this.toast.error('Xubio no los importó', r.mensaje || f.operacion);
       }
     } catch (err) {
