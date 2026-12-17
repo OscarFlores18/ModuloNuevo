@@ -1,10 +1,11 @@
 """Botón «Subir a Xubio» de la pestaña Subir a Xubio.
 
-Abre Xubio en la PC del backend, entra a la empresa del cliente y, en
-Compras/Ventas > Comprobantes > Acciones > Importar > Desde Mis Comprobantes
+Usa la pestaña de Xubio que la persona tiene abierta en su Chrome (con
+``MODULONUEVO_XUBIO_CHROME_ABIERTO=0``, y en el servidor, abre un Chrome propio e
+inicia sesión), entra a la empresa del cliente y, en Compras/Ventas > Comprobantes > Acciones > Importar > Desde Mis Comprobantes
 (ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo
-que contesta Xubio (si dice que importó, Chrome se cierra solo; si no, la ventana
-queda abierta para que la persona mire).
+que contesta Xubio. El Chrome de la persona nunca se cierra; el propio del bot, sí
+(si Xubio no dijo que importó, queda abierto para que la persona mire).
 
 Solo con ``MODULONUEVO_XUBIO_IMPORTAR=0`` frena antes de «Importar» y deja que lo
 apriete la persona (se cierra cuando la cierra o a los 15 minutos).
@@ -22,6 +23,8 @@ from pathlib import Path
 
 from ..auditor.csv_arca import PREFIJO_CSV
 from ..bots.xubio import SesionXubio
+from ..bots.xubio_abierto import SesionXubioAbierta
+from ..core import config
 from ..core.storage import ClientesRepository, CredencialesXubioRepository
 from . import ejecuciones as ejecuciones_srv
 from .credenciales import ServicioCredenciales
@@ -158,12 +161,14 @@ def _correr(
     credenciales: CredencialesXubioRepository,
     log,
 ) -> dict:
-    cred = ServicioCredenciales(clientes, credenciales).xubio()
+    # En el Chrome de la persona la sesión ya está iniciada: no hacen falta las credenciales.
+    abierto = config.XUBIO_CHROME_ABIERTO
+    cred = None if abierto else ServicioCredenciales(clientes, credenciales).xubio()
 
     # Se suelta el mismo objeto que se tomó (aunque después se reemplace el global).
     bloqueo = _en_curso
     if not bloqueo.acquire(blocking=False):
-        raise ErrorImportacion("Ya hay una carga en Xubio abierta: cerrá esa ventana de Chrome primero.", 409)
+        raise ErrorImportacion("Ya hay una carga en Xubio en curso: esperá a que termine (o cerrá la ventana de Chrome que abrió el bot).", 409)
 
     try:
         carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
@@ -184,11 +189,23 @@ def _correr(
 
     importar = importa_solo()
 
+    def nueva_sesion() -> SesionXubio:
+        if abierto:
+            return SesionXubioAbierta(log=anotar)
+        # En la PC la ventana de Chrome siempre se ve: la persona mira cómo el bot
+        # sube a Xubio. En el servidor de la página no hay pantalla: va oculto.
+        return SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True if os.name == "nt" else None)
+
+    def borrar_archivo() -> None:
+        try:
+            ruta_zip.unlink(missing_ok=True)
+            carpeta.rmdir()
+        except OSError:
+            pass
+
     def trabajar() -> None:
         try:
-            # En la PC la ventana de Chrome siempre se ve: la persona mira cómo el bot
-            # sube a Xubio. En el servidor de la página no hay pantalla: va oculto.
-            with SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True if os.name == "nt" else None) as sesion:
+            with nueva_sesion() as sesion:
                 sesion.cambiar_empresa(cliente)
                 if importar:
                     salida.update(getattr(sesion, accion)(operacion, str(ruta_zip)))
@@ -202,6 +219,8 @@ def _correr(
                         else "Xubio no habilitó «Importar» con este archivo: revisalo en la ventana de Chrome."
                     ))
                     anotar(f"      [INFO]: {salida['mensaje']}")
+                if abierto:
+                    return  # el bot se desconecta y la pestaña queda como está
                 listo.set()
                 if salida.get("importado") is True:
                     # Que se alcance a ver lo que contestó Xubio antes de cerrar.
@@ -218,13 +237,15 @@ def _correr(
         except Exception as exc:
             salida["error"] = str(exc) or exc.__class__.__name__
         finally:
-            listo.set()
-            try:
-                ruta_zip.unlink(missing_ok=True)
-                carpeta.rmdir()
-            except OSError:
-                pass
+            if abierto and salida.get("frenado"):
+                # Chrome lee el archivo recién cuando la persona aprieta «Importar».
+                espera = threading.Timer(VENTANA_ABIERTA_S, borrar_archivo)
+                espera.daemon = True
+                espera.start()
+            else:
+                borrar_archivo()
             bloqueo.release()
+            listo.set()
 
     try:
         threading.Thread(target=trabajar, name="xubio-importar", daemon=True).start()

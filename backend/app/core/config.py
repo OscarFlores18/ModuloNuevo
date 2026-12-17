@@ -131,6 +131,10 @@ def _bandera(nombre: str, default: bool) -> bool:
 # (DNS rebinding o un formulario que hace POST a 127.0.0.1). En un servidor
 # (Docker/Render, o con BASIC_AUTH) queda apagado: el dominio es otro.
 SOLO_LOCAL = _bandera("MODULONUEVO_SOLO_LOCAL", os.name == "nt" and not BASIC_AUTH and not LOGIN)
+# «Subir a Xubio» usa la pestaña de Xubio que la persona tiene abierta en su Chrome
+# (ver bots/xubio_abierto.py). En 0, el bot abre su propia ventana e inicia sesión:
+# es lo único posible en un servidor, que no llega al Chrome de nadie.
+XUBIO_CHROME_ABIERTO = _bandera("MODULONUEVO_XUBIO_CHROME_ABIERTO", SOLO_LOCAL)
 # Nombres de host extra aceptados en modo local (separados por coma).
 HOSTS_EXTRA = tuple(
     h.strip().lower() for h in os.getenv("MODULONUEVO_HOSTS", "").split(",") if h.strip()

@@ -94,6 +94,9 @@ def _nunca_xubio_de_verdad(monkeypatch):
         raise AssertionError("Un test intentó abrir Xubio de verdad: usá un bot falso.")
 
     monkeypatch.setattr(importacion_xubio, "SesionXubio", _prohibido)
+    monkeypatch.setattr(importacion_xubio, "SesionXubioAbierta", _prohibido)
+    # Los tests del Chrome de la persona lo prenden ellos.
+    monkeypatch.setattr(importacion_xubio.config, "XUBIO_CHROME_ABIERTO", False)
 
 
 @pytest.fixture(autouse=True)
