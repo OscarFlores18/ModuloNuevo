@@ -36,8 +36,8 @@ from pathlib import Path
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from ..auditor import procesar_cruce
-from ..auditor.auxiliar_blanco import PREFIJO as PREFIJO_AUXILIAR_BLANCO
-from ..auditor.auxiliar_blanco import crear_auxiliar_blanco, nombre_auxiliar_blanco
+from ..auditor.auxiliar_blanco import PREFIJO as PREFIJO_AUXILIAR
+from ..auditor.auxiliar_blanco import crear_auxiliar, nombre_auxiliar
 from ..auditor.corregir_libro import LibroIlegible, corregir_libro
 from ..bots.arca import FiltroNoDisponible
 from ..bots.sesiones import GestorSesiones
@@ -1022,7 +1022,7 @@ def listar_archivos(carpeta: Path, desde_ts: float | None = None) -> list[dict]:
                 "auditoria"
                 if a.name.startswith(("AUX - ", "Control de facturas "))
                 else "auxiliar_blanco"
-                if a.name.startswith(PREFIJO_AUXILIAR_BLANCO)
+                if a.name.startswith(PREFIJO_AUXILIAR)
                 else "arca"
                 if a.name.startswith("Mis comprobantes")
                 else "xubio"
@@ -1054,13 +1054,15 @@ _NO_SE_REINTENTA = (
 )
 
 
-def _dejar_auxiliar_blanco(ej: Ejecucion, cliente: str, operacion: str, desde: str, carpeta: Path) -> None:
-    """El FO 04-01 en blanco, con sus fórmulas, al lado del AUX: para cargar o revisar
-    a mano. Si no se puede armar, el control sigue igual."""
+def _dejar_auxiliar(ej: Ejecucion, cliente: str, operacion: str, desde: str, carpeta: Path, datos: list[dict]) -> None:
+    """El FO 04-01 con los datos que se cruzaron y sus fórmulas, al lado del AUX: para
+    revisar o seguir a mano. Si no se puede armar, el control sigue igual."""
+    if not datos:
+        return
     try:
-        crear_auxiliar_blanco(carpeta / nombre_auxiliar_blanco(operacion, desde, cliente), operacion)
+        crear_auxiliar(carpeta / nombre_auxiliar(operacion, desde, cliente), operacion, datos[-1])
     except Exception as exc:
-        ej.registrar(f"      [AVISO] No se pudo dejar el auxiliar en blanco de {operacion}: {exc}", "aviso")
+        ej.registrar(f"      [AVISO] No se pudo dejar el auxiliar FO 04-01 de {operacion}: {exc}", "aviso")
 
 
 def _correr_paso(ej: Ejecucion, paso: Paso, funcion) -> BaseException | None:
@@ -1537,6 +1539,7 @@ def _correr(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudad
                 # porque no tenía registros («Sin registros»), no un error.
                 xubio_sin_registros = any(x.id == "xubio" and x.estado in ("ok", "aviso") for x in cli.pasos)
                 errores_auditoria: list[dict] = []
+                datos_cruce: list[dict] = []
                 _correr_paso(
                     ej,
                     paso,
@@ -1549,6 +1552,7 @@ def _correr(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudad
                         log=ej.registrar,
                         avisar_errores=errores_auditoria.extend,
                         avisar_resumen=lambda r, _c=cli.nombre: ej.resumenes.append({**r, "cliente": _c}),
+                        avisar_datos=datos_cruce.append,
                         libro_xubio_vacio=xubio_sin_registros,
                     ),
                 )
@@ -1558,7 +1562,7 @@ def _correr(ej: Ejecucion, xubio_clave, servicio: ServicioCredenciales, reanudad
                 for e in errores_auditoria:
                     ej.advertencias.append({**e, "cliente": cli.nombre})
                 if paso.estado == "ok":
-                    _dejar_auxiliar_blanco(ej, cli.nombre, operacion, p["desde"], carpeta)
+                    _dejar_auxiliar(ej, cli.nombre, operacion, p["desde"], carpeta, datos_cruce)
 
             # Pasos que fallaron (login, empresa de Xubio, descargas...): también
             # van a la ventana de errores, con qué revisar.
@@ -1989,6 +1993,7 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
 
     errores: list[dict] = []
     resumenes: list[dict] = []
+    datos_cruce: list[dict] = []
     log: list[str] = []
     try:
         procesar_cruce(
@@ -2003,6 +2008,7 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
             log=log.append,
             avisar_errores=errores.extend,
             avisar_resumen=resumenes.append,
+            avisar_datos=datos_cruce.append,
         )
     except ArchivoEnUso as exc:
         deshacer_libro()
@@ -2034,6 +2040,9 @@ def _aplicar_en(ej: Ejecucion, indice: int, operacion: str, cambios: list[dict])
         except OSError:
             pass
     nombres = {a["nombre"] for a in cli.archivos if not es_corregido(a["nombre"])}
+    desde = parametros_de(ej.parametros, cli.nombre)["desde"]
+    if nombre_auxiliar(operacion, desde, cli.nombre) in nombres:
+        _dejar_auxiliar(ej, cli.nombre, operacion, desde, carpeta, datos_cruce)
     cli.archivos = [a for a in listar_archivos(carpeta) if a["nombre"] in nombres]
     previo = cli.corregidos.get(operacion) or {}
     cli.corregidos[operacion] = {
