@@ -109,6 +109,7 @@ def _ejecucion(tmp_path, con_csv: bool = True, viejo: bool = False):
     return ej, carpeta
 
 
+<<<<<<< HEAD
 def _csv_del_zip(datos: bytes) -> tuple[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
         (nombre,) = z.namelist()
@@ -117,6 +118,10 @@ def _csv_del_zip(datos: bytes) -> tuple[str, bytes]:
 
 @pytest.mark.parametrize("viejo", [False, True])
 def test_endpoint_sube_solo_los_tildados_con_el_zip_de_arca(entorno, tmp_path, viejo):
+=======
+@pytest.mark.parametrize("viejo", [False, True])
+def test_endpoint_devuelve_el_zip_de_arca_sin_tocar(entorno, tmp_path, viejo):
+>>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
     client, _ = entorno
     ej, carpeta = _ejecucion(tmp_path, viejo=viejo)
     nombre = "Mis comprobantes - Recibidos - Acme - 03-2025 al 03-2025.csv" if viejo else ZIP_ARCA
@@ -124,6 +129,7 @@ def test_endpoint_sube_solo_los_tildados_con_el_zip_de_arca(entorno, tmp_path, v
     r = client.post(f"/api/ejecuciones/{ej.id}/clientes/0/csv-xubio", json={"operacion": "Compras"})
     assert r.status_code == 200, r.text
     item = r.json()["resultados"][0]
+<<<<<<< HEAD
     assert item["error"] is None and item["partidas"] == {"Compras": 2}
     z = item["zips"]["Compras"]
     assert z["original"] is True and z["nombre"] == ZIP_ARCA
@@ -149,6 +155,13 @@ def test_endpoint_con_archivo_entero_lo_sube_sin_tocar(entorno, tmp_path, monkey
     item = r.json()["resultados"][0]
     assert item["partidas"] == {"Compras": 3}
     assert base64.b64decode(item["zips"]["Compras"]["contenido"]) == original  # byte por byte
+=======
+    assert item["error"] is None and item["partidas"] == {"Compras": 3}
+    z = item["zips"]["Compras"]
+    assert z["original"] is True and z["nombre"] == ZIP_ARCA
+    assert base64.b64decode(z["contenido"]) == original  # byte por byte
+    assert len(item["filas"]["Compras"]) == 2
+>>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
 
 
 def test_endpoint_sin_csv_pide_volver_a_correr(entorno, tmp_path):
@@ -172,3 +185,18 @@ def test_subir_original_no_rearma_el_zip(monkeypatch):
 def test_aplicar_cambios_sigue_tomando_el_excel_de_arca(tmp_path):
     ej, _ = _ejecucion(tmp_path)
     assert srv._archivo_de(ej.clientes[0], "Mis comprobantes - Recibidos - ").endswith(".xlsx")
+
+
+def test_vista_previa_del_zip_de_arca_y_del_excel(entorno, tmp_path):
+    client, _ = entorno
+    ej, _ = _ejecucion(tmp_path)
+    base = f"/api/ejecuciones/{ej.id}/clientes/0/archivos"
+    r = client.get(f"{base}/{ZIP_ARCA}/vista-previa")
+    assert r.status_code == 200, r.text
+    (hoja,) = r.json()["hojas"]
+    assert r.json()["adentro"] == [ZIP_ARCA[:-4] + ".csv"]
+    assert hoja["total"] == 4 and hoja["filas"][0][0] == "Fecha de Emisión" and hoja["filas"][2][3] == "00000010"
+    aux = "AUX - Control de facturas Compras con AFIP - 03-25 - Acme - 1er control.xlsx"
+    r = client.get(f"{base}/{aux}/vista-previa")
+    assert r.status_code == 200 and r.json()["hojas"]
+    assert client.get(f"{base}/otro.xlsx/vista-previa").status_code == 404

@@ -427,6 +427,7 @@
                     <ul class="ej-archivos">
                       @for (a of g.archivos; track a.nombre) {
                         @let clave = c.indice + '/' + a.nombre;
+<<<<<<< HEAD
                         <li class="ej-archivo" [attr.data-tipo]="a.tipo">
                           <span class="ej-archivo-icono" aria-hidden="true">{{ a.nombre.slice(a.nombre.lastIndexOf('.') + 1) }}</span>
                           <span class="ej-archivo-texto">
@@ -448,6 +449,16 @@
                               {{ descargando() === clave ? 'Descargando…' : 'Descargar' }}
                             </button>
                           </span>
+=======
+                        <li>
+                          <span class="mf-badge" [class.mf-badge-ok]="a.tipo === 'auditoria'" [class.mf-badge-acento]="a.tipo === 'arca' || a.tipo === 'xubio'">{{ etiquetaArchivo[a.tipo] }}</span>
+                          <span class="min-w-0 flex-1 truncate font-semibold" [title]="a.nombre">{{ a.nombre }}</span>
+                          <span class="tabular-nums">{{ tamanoLegible(a.tamano) }}</span>
+                          <button type="button" class="mf-btn mf-btn-suave mf-btn-chico" (click)="verPrevia(c, a)" [attr.aria-label]="'Vista previa de ' + a.nombre" title="Ver el archivo acá, sin descargarlo">Vista previa</button>
+                          <button type="button" class="mf-btn mf-btn-chico" [class.mf-btn-suave]="a.tipo !== 'auditoria'" (click)="descargar(c, a)" [disabled]="descargando() === clave" [attr.aria-label]="'Descargar ' + a.nombre">
+                            {{ descargando() === clave ? 'Descargando…' : 'Descargar' }}
+                          </button>
+>>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
                         </li>
                       }
                     </ul>
@@ -518,4 +529,10 @@
 }
 </div>
 
+<<<<<<< HEAD
 <app-vista-archivo [abierta]="vistaAbierta()" [nombre]="vistaNombre()" [vista]="vistaDatos()" [cargando]="vistaCargando()" (cerrado)="vistaAbierta.set(false)" />
+=======
+@if (previa(); as pv) {
+  <app-vista-previa [titulo]="pv.nombre" [vista]="pv.vista" [cargando]="pv.cargando" [error]="pv.error" (cerrar)="previa.set(null)" />
+}
+>>>>>>> cfaa59e81d49f89dd106f48c556d989b6c79ff75
