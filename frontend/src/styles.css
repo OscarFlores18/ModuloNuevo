@@ -1249,15 +1249,6 @@ input[type='checkbox'] {
 
 /* --- Monitoreo de la ejecución (dashboard) --------------------------------- */
 
-.mf-btn-rojo {
-  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.3);
-}
-
-.mf-btn-rojo:hover:not(:disabled) {
-  box-shadow: 0 8px 20px rgba(185, 28, 28, 0.38);
-}
-
 .ej-pildora {
   padding: 5px 14px;
   font-size: 0.9rem;
@@ -1305,83 +1296,52 @@ input[type='checkbox'] {
   font-size: 0.98rem;
 }
 
-/* Mientras corre: quién se procesa y cuánto falta. */
-.ej-avance-texto {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 14px;
-  margin-bottom: 6px;
-  font-size: 0.88rem;
-}
-
-.ej-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
-  margin: 16px 0 0;
-}
-
-@media (max-width: 640px) {
-  .ej-kpis {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-}
-
-.ej-kpi {
+/* Mientras corre: quién se procesa, cuántos van y la barra, en un recuadro. */
+.ej-vivo {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+  margin-top: 14px;
   padding: 14px 16px;
   border: 1px solid var(--color-borde);
   border-radius: 12px;
   background: var(--color-panel-alt);
 }
 
-.ej-kpi dt {
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+.ej-vivo .mf-barra {
+  height: 9px;
+  border: 0;
+  background: var(--color-borde);
 }
 
-.ej-kpi dd {
-  margin: 0;
-  min-height: 2.4rem;
+.ej-vivo-fila {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 1.9rem;
-  font-weight: 800;
-  line-height: 1.1;
+  gap: 8px 14px;
 }
 
-.ej-kpi dd small {
-  font-size: 1rem;
-  font-weight: 600;
+.ej-vivo-fila > .ej-spinner {
+  flex: none;
+  color: var(--color-acento);
 }
 
-.ej-kpi-error {
-  border-color: var(--color-error-borde);
-  background: var(--color-error-suave);
-  color: var(--color-error-texto);
+.ej-vivo-texto {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
 }
 
-.ej-kpi-ok {
-  border-color: rgba(21, 128, 61, 0.35);
-  background: rgba(21, 128, 61, 0.06);
+.ej-vivo-texto > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* «Haciendo ahora»: texto, no número; más chico para que entre el paso y el cliente. */
-.ej-kpi-ahora dd {
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-
-.ej-kpi-ahora dd small {
-  font-size: 0.85rem;
+.ej-vivo-texto small {
   color: var(--color-tenue);
+  font-size: 0.85rem;
 }
 
 /* Pestañas: «Qué hay que hacer» y «Clientes y archivos», al pie del encabezado. */
@@ -2023,6 +1983,35 @@ details[open] > summary .ej-chevron {
 }
 
 /* --- Ejecuciones ---------------------------------------------------------------- */
+
+/* El historial a la izquierda y el control elegido a la derecha. */
+.ej-grilla {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.ej-resultados-cab {
+  margin: -14px -16px 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-borde);
+}
+
+.ej-resultados-cab h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.ej-resultados-cab p {
+  margin: 0;
+  color: var(--color-tenue);
+  font-size: 0.87rem;
+}
+
+app-ejecucion .mf-panel.ej-resultados {
+  padding: 14px 16px !important;
+}
 
 .ej-detalle {
   display: flex;
@@ -3495,10 +3484,7 @@ h2.mf-titulo-pantalla {
 
 @media (min-width: 1024px) {
   app-root > .mf-main:has(> app-ejecucion) {
-    max-width: none;
     overflow: hidden;
-    padding-left: 16px;
-    padding-right: 24px;
   }
 
   .mf-main > app-ejecucion {
@@ -3506,9 +3492,19 @@ h2.mf-titulo-pantalla {
     min-height: 0;
   }
 
-  /* Se desplaza por dentro; la ventana queda quieta. */
-  app-ejecucion > .ej-detalle {
-    height: 100%;
+  app-ejecucion > .ej-grilla {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  app-ejecucion > .ej-grilla-sola {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Cada columna se desplaza por dentro; la ventana queda quieta. */
+  app-ejecucion .ej-detalle {
     min-height: 0;
     overflow-y: auto;
     padding-right: 6px;
@@ -3516,7 +3512,7 @@ h2.mf-titulo-pantalla {
   }
 
   /* El encabezado queda arriba mientras se baja por las tareas o los archivos. */
-  app-ejecucion > .ej-detalle > .ej-cab {
+  app-ejecucion .ej-detalle > .ej-cab {
     position: sticky;
     top: 0;
     z-index: 3;
@@ -3673,7 +3669,7 @@ h2.mf-titulo-pantalla {
 
 /* --- Ejecuciones más compacta: entra más en la pantalla (mismo diseño, menos aire) -- */
 app-ejecucion .mf-panel.ej-cab { padding: 14px 20px !important; }
-app-ejecucion .ej-cab .mf-titulo-pantalla { font-size: 1.45rem; }
+app-ejecucion .ej-cab .mf-titulo-pantalla { font-size: 1.25rem; }
 app-ejecucion .ej-cab .mf-sub { font-size: 0.9rem; }
 app-ejecucion .ej-pestanas { margin: 12px -20px -14px; padding: 0 10px; }
 app-ejecucion .ej-pestana { padding: 11px 14px; font-size: 0.96rem; }

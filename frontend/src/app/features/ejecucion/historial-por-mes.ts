@@ -20,7 +20,10 @@ export function normalizarBusqueda(s: string): string {
         <summary>
           <svg class="hm-flecha" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
           <strong>{{ m.titulo }}</strong>
-          <span>{{ resumen(m) }}</span>
+          <span class="hm-cuentas">
+            @if (porResolver(m); as n) { <span class="hm-cuenta" data-tipo="pendiente">{{ n }} por resolver</span> }
+            @if (m.clientes.length - porResolver(m); as n) { <span class="hm-cuenta" data-tipo="al_dia">{{ n }} al día</span> }
+          </span>
         </summary>
         <ul>
           <li class="hm-titulos" aria-hidden="true"><span>Cliente</span><span>Ventas</span><span>Compras</span></li>
@@ -33,7 +36,8 @@ export function normalizarBusqueda(s: string): string {
                 @if (o) {
                   <a class="hm-op" [class.activo]="o.id === actual()" [attr.data-estado]="o.tipo" [routerLink]="['/ejecuciones', o.id]" (click)="elegido.emit()" [title]="op + ': abrir el control del ' + fecha(o.creada)">
                     <span class="hm-op-nombre">{{ op }}</span>
-                    <span>{{ o.texto }}@if (o.corte) { <small>{{ o.corte }}</small> }</span>
+                    <span class="hm-chip">{{ o.texto }}</span>
+                    @if (o.corte) { <small>{{ o.corte }}</small> }
                   </a>
                 } @else {
                   <span class="hm-op hm-nada" [attr.aria-label]="op + ': sin controlar'">—</span>
@@ -66,53 +70,59 @@ export function normalizarBusqueda(s: string): string {
     }
   `,
   styles: `
-    .hm-mes { border-bottom: 1px solid var(--color-borde); }
-    .hm-mes > summary { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; gap: 6px; min-height: 42px; background: var(--color-panel); cursor: pointer; list-style: none; }
+    /* Cada mes es una tarjeta; el título queda a la vista al bajar por sus clientes. */
+    .hm-mes { margin-bottom: 8px; border: 1px solid var(--color-borde); border-radius: 12px; background: var(--color-panel); }
+    .hm-mes > summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 14px 6px 12px; border-radius: 11px; background: var(--color-panel); cursor: pointer; list-style: none; }
     .hm-mes > summary::-webkit-details-marker { display: none; }
+    .hm-mes > summary:hover { background: var(--color-acento-fondo); }
+    .hm-mes[open] > summary { border-bottom: 1px solid var(--color-borde); border-radius: 11px 11px 0 0; }
     .hm-mes > summary strong { font-size: 1rem; font-weight: 800; }
-    .hm-mes > summary span { margin-left: auto; color: var(--color-tenue); font-size: 0.86rem; }
     .hm-flecha { flex: none; color: var(--color-tenue); transition: transform 0.15s; }
     .hm-mes[open] > summary .hm-flecha { transform: rotate(90deg); }
+    .hm-cuentas { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; margin-left: auto; }
+    /* Los mismos colores en todo el panel: ámbar pide acción, azul espera, verde está listo. */
+    .hm-cuenta, .hm-chip { padding: 2px 10px; border: 1px solid var(--color-borde); border-radius: 999px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.82rem; font-weight: 700; line-height: 1.4; }
+    .hm-cuenta { white-space: nowrap; }
+    .hm-cuenta[data-tipo='pendiente'], [data-estado='pendiente'] > .hm-chip { border-color: var(--color-aviso-borde); background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+    .hm-cuenta[data-tipo='al_dia'], [data-estado='al_dia'] > .hm-chip { border-color: var(--color-ok-borde); background: var(--color-ok-suave); color: var(--color-ok-texto); }
+    [data-estado='subido'] > .hm-chip, [data-estado='curso'] > .hm-chip { border-color: var(--color-info-borde); background: var(--color-info-suave); color: var(--color-acento-texto); }
     /* Una fila por cliente: nombre, en qué quedó cada operación y, si hay más de un control, cuántos. */
-    ul { margin: 0 0 10px; padding: 0; list-style: none; }
-    li { display: grid; grid-template-columns: minmax(0, 1fr) 190px 190px 40px; align-items: center; column-gap: 4px; border-top: 1px solid var(--color-borde); }
-    .hm-titulos { border: 0; color: var(--color-tenue); font-size: 0.78rem; font-weight: 700; }
-    .hm-titulos span + span { padding-left: 23px; }
-    .hm-nombre { overflow: hidden; font-size: 0.92rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-    /* El color va solo en el punto: ámbar pide acción, azul espera, verde está listo. */
-    .hm-op { display: flex; align-items: baseline; gap: 7px; min-width: 0; min-height: 24px; padding: 7px 8px; border-radius: 7px; color: var(--color-texto); font-size: 0.87rem; line-height: 1.3; text-decoration: none; }
-    .hm-op::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-borde-input); }
-    .hm-op[data-estado='pendiente']::before { background: var(--color-aviso); }
-    .hm-op[data-estado='subido']::before, .hm-op[data-estado='curso']::before { background: #2563eb; }
-    .hm-op[data-estado='al_dia']::before { background: var(--color-ok); }
-    .hm-op[data-estado='pendiente'] { font-weight: 700; }
-    .hm-op[data-estado='al_dia'], .hm-nada { color: var(--color-tenue); }
-    .hm-nada::before { visibility: hidden; }
-    .hm-op small { margin-left: 5px; color: var(--color-tenue); font-size: 0.8rem; font-weight: 400; white-space: nowrap; }
+    ul { margin: 0; padding: 0 8px 0 14px; list-style: none; }
+    li { display: grid; grid-template-columns: minmax(0, 1fr) 168px 168px 44px; align-items: center; column-gap: 6px; padding: 5px 0; }
+    li + li { border-top: 1px solid var(--color-borde); }
+    .hm-titulos { padding: 8px 0 4px; color: var(--color-tenue); font-size: 0.8rem; font-weight: 700; }
+    .hm-titulos + li { border-top: 0; }
+    .hm-titulos span + span { padding-left: 8px; }
+    .hm-nombre { font-size: 0.92rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+    /* relative: el nombre oculto de adentro es absoluto y sin esto le sumaba otra barra al panel. */
+    .hm-op { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 5px 6px; border-radius: 9px; color: var(--color-tenue); text-decoration: none; }
+    .hm-op small { padding-left: 11px; font-size: 0.8rem; white-space: nowrap; }
+    .hm-nada { padding-left: 17px; }
     a.hm-op:hover { background: var(--color-panel-alt); }
-    a.hm-op.activo { background: var(--color-acento-fondo); }
+    a.hm-op:hover .hm-chip { border-color: currentColor; }
+    a.hm-op.activo { background: var(--color-acento-fondo); box-shadow: inset 0 0 0 1px var(--color-info-borde); }
     .hm-op-nombre { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .hm-ver { display: inline-flex; grid-column: 4; align-items: center; justify-content: center; gap: 3px; min-height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--color-tenue); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
-    .hm-ver:hover { background: var(--color-panel-alt); color: var(--color-acento-texto); }
+    .hm-ver { display: inline-flex; grid-column: 4; align-items: center; justify-content: center; gap: 3px; min-height: 32px; padding: 0; border: 1px solid var(--color-borde); border-radius: 8px; background: var(--color-panel); color: var(--color-suave); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+    .hm-ver:hover, .hm-ver[aria-expanded='true'] { border-color: var(--color-info-borde); background: var(--color-acento-fondo); color: var(--color-acento-texto); }
     .hm-ver[aria-expanded='true'] .hm-flecha { transform: rotate(180deg); }
-    .hm-controles { grid-column: 1 / -1; padding: 0 0 8px 12px; }
-    .hm-controles a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--color-suave); font-size: 0.85rem; text-decoration: none; }
-    .hm-controles strong { margin-right: 6px; color: var(--color-texto); font-variant-numeric: tabular-nums; }
-    .hm-controles a:hover { background: var(--color-panel-alt); }
-    .hm-controles a.activo { background: var(--color-acento-fondo); }
-    .hm-sin { margin: 0 0 10px; color: var(--color-tenue); font-size: 0.85rem; }
-    .hm-sin summary { width: fit-content; padding: 4px 0; cursor: pointer; }
+    .hm-controles { grid-column: 1 / -1; margin: 5px 6px 5px 0; padding: 4px; border-radius: 9px; background: var(--color-panel-alt); }
+    .hm-controles a { display: flex; gap: 12px; padding: 5px 8px; border-radius: 6px; color: var(--color-suave); font-size: 0.85rem; text-decoration: none; }
+    .hm-controles strong { flex: none; min-width: 78px; color: var(--color-texto); font-variant-numeric: tabular-nums; }
+    .hm-controles a:hover { background: var(--color-panel); }
+    .hm-controles a.activo { background: var(--color-acento-fondo); box-shadow: inset 0 0 0 1px var(--color-info-borde); }
+    .hm-sin { padding: 6px 14px 8px; border-top: 1px solid var(--color-borde); color: var(--color-tenue); font-size: 0.85rem; }
+    .hm-sin summary { width: fit-content; padding: 4px 0; font-weight: 700; cursor: pointer; }
     .hm-sin summary:hover { color: var(--color-acento-texto); }
-    .hm-sin p { margin: 0; line-height: 1.5; }
-    .hm-vacio { margin: 20px 0; color: var(--color-tenue); }
+    .hm-sin p { margin: 2px 0 4px; line-height: 1.5; }
+    .hm-vacio { margin: 20px 0; color: var(--color-tenue); text-align: center; }
     @media (max-width: 640px) {
       .hm-titulos { display: none; }
-      li { grid-template-columns: 1fr 1fr 40px; padding: 6px 0 4px; }
-      .hm-nombre { grid-column: 1 / 3; }
+      .hm-titulos + li { border-top: 0; }
+      li { grid-template-columns: 1fr 1fr 44px; padding: 8px 0; }
+      .hm-nombre { grid-column: 1 / -1; grid-row: 1; padding-right: 50px; }
       .hm-ver { grid-column: 3; grid-row: 1; }
-      .hm-op { flex-wrap: wrap; padding-left: 0; column-gap: 6px; }
-      .hm-op-nombre { position: static; width: auto; height: auto; clip-path: none; color: var(--color-tenue); font-weight: 400; }
-      .hm-op > span:last-child { flex-basis: 100%; padding-left: 14px; }
+      .hm-op { padding-left: 0; }
+      .hm-op-nombre { position: static; width: auto; height: auto; clip-path: none; font-size: 0.8rem; }
       .hm-nada { visibility: hidden; }
     }
   `,
@@ -168,11 +178,9 @@ export class HistorialPorMes {
     return m.clientes.some((c) => c.controles.some((x) => x.id === this.actual()));
   }
 
-  /** «3 por resolver · 5 al día». */
-  protected resumen(m: MesDelHistorial): string {
-    const alDia = m.clientes.filter((c) => c.operaciones.every((o) => o.tipo === 'al_dia')).length;
-    const faltan = m.clientes.length - alDia;
-    return [faltan && `${faltan} por resolver`, alDia && `${alDia} al día`].filter(Boolean).join(' · ');
+  /** Los clientes del mes a los que todavía les falta algo. */
+  protected porResolver(m: MesDelHistorial): number {
+    return m.clientes.filter((c) => c.operaciones.some((o) => o.tipo !== 'al_dia')).length;
   }
 
   protected fecha(iso: string): string {

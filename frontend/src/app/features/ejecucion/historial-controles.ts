@@ -9,6 +9,7 @@ import { PerspectivaService } from '../../core/services/perspectiva.service';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { ToastService } from '../../core/ui/toast';
 import { HistorialPorMes, normalizarBusqueda } from './historial-por-mes';
+import { clienteDe, estadoDe, horaDe, periodoDe } from './historial-textos';
 
 type Vista = 'mes' | 'dia';
 const CLAVE_VISTA = 'cf-historial-vista';
@@ -25,13 +26,12 @@ function diaDe(iso: string): string {
   const dias = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
   if (dias === 0) return 'Hoy';
   if (dias === 1) return 'Ayer';
-  return mayuscula(DIA_SEMANA.format(d).replace(',', ''));
+  return mayuscula(DIA_SEMANA.format(d).replace(',', '').replace('-', '/'));
 }
 
 /**
- * El historial de controles, en un panel que se abre desde el encabezado de Ejecuciones:
- * la pantalla queda entera para el control que se está mirando. «Por mes» dice en qué
- * quedó cada cliente; «Por día», todos los controles en orden (y deja borrarlos).
+ * El historial completo, en un panel que se abre desde la lista de Ejecuciones: con
+ * buscador, «Por mes» (en qué quedó cada cliente) y «Por día» (todos, y deja borrarlos).
  */
 @Component({
   selector: 'app-historial-controles',
@@ -42,7 +42,7 @@ function diaDe(iso: string): string {
         <header class="hc-cab">
           <h2 id="t-historial">Historial de controles</h2>
           <span>{{ store.historial().length }} {{ store.historial().length === 1 ? 'guardado' : 'guardados' }}</span>
-          <button type="button" class="hc-cerrar" (click)="abierto.set(false)" aria-label="Cerrar el historial">✕</button>
+          <button type="button" class="hc-cerrar" (click)="abierto.set(false)" aria-label="Cerrar el historial"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
         </header>
 
         <div class="hc-filtros">
@@ -88,40 +88,38 @@ function diaDe(iso: string): string {
     </dialog>
   `,
   styles: `
-    .hc { margin: 0 0 0 auto; padding: 0; width: min(700px, calc(100vw / var(--zoom))); max-width: none; height: calc(100vh / var(--zoom)); max-height: none; border: 0; background: var(--color-panel); color: var(--color-texto); box-shadow: -12px 0 40px rgba(15, 23, 42, 0.18); }
+    .hc { margin: 0 0 0 auto; padding: 0; width: min(740px, calc(100vw / var(--zoom))); max-width: none; height: calc(100vh / var(--zoom)); max-height: none; border: 0; background: var(--color-panel); color: var(--color-texto); box-shadow: -12px 0 40px rgba(15, 23, 42, 0.18); }
     .hc::backdrop { background: rgba(15, 23, 42, 0.35); }
     .hc-caja { display: flex; flex-direction: column; height: 100%; }
     .hc-cab { display: flex; align-items: center; gap: 10px; padding: 14px 20px 10px; }
     .hc-cab h2 { margin: 0; font-size: 1.2rem; font-weight: 800; }
     .hc-cab span { color: var(--color-tenue); font-size: 0.88rem; }
-    .hc-cerrar { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 1rem; cursor: pointer; }
+    .hc-cerrar { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--color-panel-alt); color: var(--color-suave); cursor: pointer; }
     .hc-cerrar:hover { background: var(--color-borde); }
-    .hc-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 20px 10px; border-bottom: 1px solid var(--color-borde); }
+    .hc-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 20px 12px; border-bottom: 1px solid var(--color-borde); }
     .hc-filtros .mf-input { flex: 1 1 220px; }
     .hc-vistas { display: flex; padding: 3px; border-radius: 10px; background: var(--color-panel-alt); }
     .hc-vistas button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); font: inherit; font-size: 0.92rem; font-weight: 700; cursor: pointer; }
     .hc-vistas button[aria-pressed='true'] { background: var(--color-panel); color: var(--color-acento-texto); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12); }
     .hc-solo { display: flex; flex-basis: 100%; align-items: center; gap: 8px; color: var(--color-suave); font-size: 0.92rem; cursor: pointer; }
     .hc-solo input { width: 18px; height: 18px; accent-color: var(--color-acento); }
-    .hc-lista { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 24px; }
-    .hc-lista ul { margin: 0; padding: 0; list-style: none; }
-    .hc-lista li { display: flex; align-items: center; border-bottom: 1px solid var(--color-borde); }
-    .hc-dia { position: sticky; top: -4px; z-index: 1; margin: 0; padding: 12px 0 4px; background: var(--color-panel); color: var(--color-suave); font-size: 0.88rem; font-weight: 800; }
+    .hc-lista { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 20px 24px; background: var(--color-panel-alt); }
+    .hc-lista ul { margin: 0 0 10px; padding: 3px 8px; border: 1px solid var(--color-borde); border-radius: 12px; background: var(--color-panel); list-style: none; }
+    .hc-lista li { display: flex; align-items: center; padding: 3px 0; }
+    .hc-lista li + li { border-top: 1px solid var(--color-borde); }
+    .hc-dia { position: sticky; top: 0; z-index: 1; margin: 0; padding: 6px 2px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.88rem; font-weight: 800; }
     .hc-item { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 24px; padding: 7px 6px; border-radius: 8px; color: inherit; text-decoration: none; }
     .hc-item:hover { background: var(--color-panel-alt); }
     .hc-item.activo { background: var(--color-acento-fondo); }
     .hc-hora { flex: none; width: 40px; color: var(--color-tenue); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
     .hc-item strong { flex: 1; min-width: 0; overflow: hidden; font-size: 0.92rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
     .hc-periodo { flex: none; width: 178px; color: var(--color-tenue); font-size: 0.85rem; }
-    /* El color va solo en el punto, como en «Por mes». */
-    .hc-estado { display: flex; flex: none; align-items: baseline; gap: 7px; width: 140px; font-size: 0.87rem; }
-    .hc-estado::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-borde-input); }
-    .hc-estado[data-estado='ok'] { color: var(--color-tenue); }
-    .hc-estado[data-estado='ok']::before { background: var(--color-ok); }
-    .hc-estado[data-estado='mal'], .hc-estado[data-estado='error'] { font-weight: 700; }
-    .hc-estado[data-estado='mal']::before { background: var(--color-aviso); }
-    .hc-estado[data-estado='error']::before { background: var(--color-error); }
-    .hc-estado[data-estado='curso']::before { background: #2563eb; }
+    /* Los mismos colores que en «Por mes». */
+    .hc-estado { flex: none; min-width: 84px; padding: 2px 10px; border: 1px solid var(--color-borde); border-radius: 999px; background: var(--color-panel-alt); color: var(--color-suave); font-size: 0.82rem; font-weight: 700; text-align: center; }
+    .hc-estado[data-estado='ok'] { border-color: var(--color-ok-borde); background: var(--color-ok-suave); color: var(--color-ok-texto); }
+    .hc-estado[data-estado='mal'] { border-color: var(--color-aviso-borde); background: var(--color-aviso-suave); color: var(--color-aviso-texto); }
+    .hc-estado[data-estado='error'] { border-color: var(--color-error-borde); background: var(--color-error-suave); color: var(--color-error-texto); }
+    .hc-estado[data-estado='curso'] { border-color: var(--color-info-borde); background: var(--color-info-suave); color: var(--color-acento-texto); }
     .hc-borrar { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--color-tenue); cursor: pointer; }
     .hc-borrar:hover { background: var(--color-error-suave); color: var(--color-error); }
     .hc-vacio { margin: 20px 0; color: var(--color-tenue); }
@@ -188,38 +186,14 @@ export class HistorialControles {
     if (ev.target === this.dialogo().nativeElement) this.abierto.set(false);
   }
 
-  /** El cliente del control (lo que se busca a ojo); con varios, el primero y cuántos más. */
-  protected clienteDe(h: ResumenEjecucion): string {
-    const nombres = h.nombres ?? [];
-    if (!nombres.length) return h.clientes ? `${h.clientes} ${h.clientes === 1 ? 'cliente' : 'clientes'}` : 'Sin clientes';
-    return nombres.length === 1 ? nombres[0] : `${nombres[0]} y ${nombres.length - 1} más`;
-  }
-
-  protected periodoDe(h: ResumenEjecucion): string {
-    return mayuscula(periodoLegibleDe(h.periodo));
-  }
-
-  protected horaDe(iso: string): string {
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
-  }
-
-  /** Cómo terminó, en pocas palabras. */
-  protected estadoDe(h: ResumenEjecucion): { tipo: 'ok' | 'mal' | 'error' | 'curso' | 'gris'; texto: string } {
-    const { ok, con_errores: mal, pendientes } = h.totales;
-    if (h.estado === 'en_curso') return { tipo: 'curso', texto: 'En curso…' };
-    if (h.estado === 'esperando') return { tipo: 'curso', texto: 'Esperando respuesta' };
-    if (h.estado === 'cancelada') return { tipo: 'gris', texto: 'Cancelado' };
-    if (h.estado === 'error') return { tipo: 'error', texto: 'Se cortó' };
-    if (h.estado === 'frenada') return { tipo: 'mal', texto: pendientes ? `Frenado, faltan ${pendientes}` : 'Frenado' };
-    if (ok + mal + pendientes === 1) return mal ? { tipo: 'mal', texto: 'Con errores' } : pendientes ? { tipo: 'gris', texto: 'Sin hacer' } : { tipo: 'ok', texto: 'Terminado' };
-    if (mal) return { tipo: 'mal', texto: `${mal} con errores` };
-    if (pendientes) return { tipo: 'gris', texto: `${pendientes} sin hacer` };
-    return ok ? { tipo: 'ok', texto: 'Terminado' } : { tipo: 'gris', texto: '—' };
-  }
+  protected readonly clienteDe = clienteDe;
+  protected readonly periodoDe = periodoDe;
+  protected readonly horaDe = horaDe;
+  protected readonly estadoDe = estadoDe;
 
   /** Saca un control del historial. Los Excel y las carpetas del cliente quedan. */
-  protected async borrar(h: ResumenEjecucion): Promise<void> {
+  async borrar(h: ResumenEjecucion): Promise<void> {
+    const desdeElPanel = this.abierto();
     // La confirmación se abre en la página: con este panel abierto quedaría tapada.
     this.abierto.set(false);
     const d = new Date(h.creada);
@@ -241,6 +215,6 @@ export class HistorialControles {
         this.toast.error('No se pudo borrar', mensajeDeError(e));
       }
     }
-    this.abierto.set(true);
+    if (desdeElPanel) this.abierto.set(true);
   }
 }

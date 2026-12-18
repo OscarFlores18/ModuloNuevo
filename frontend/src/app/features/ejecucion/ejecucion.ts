@@ -10,6 +10,7 @@ import { EjecucionStore } from '../../core/services/ejecucion.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
 import { auxDe } from '../../core/services/subida-xubio.service';
 import { Alerta } from '../../core/ui/alerta';
+import { Encabezado } from '../../core/ui/encabezado';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { ToastService } from '../../core/ui/toast';
 import { VistaArchivo, VistaDeArchivo } from '../../core/ui/vista-archivo';
@@ -36,6 +37,7 @@ import { CorreccionElegida, elegirParaAplicar, estaIncluida, excluidasDe, guarda
 import { GRUPOS, Tarea, aCorregir, tareasDe } from './tareas';
 import { sinXubio } from './sin-xubio';
 import { HistorialControles } from './historial-controles';
+import { HistorialLista } from './historial-lista';
 import { BorradorGmail } from './borrador-gmail';
 import { RegistroControl } from './registro-control';
 import { ClientesStore } from '../../core/services/clientes.store';
@@ -92,7 +94,7 @@ function problemasDe(pasos: readonly PasoEjecucion[]): Problema[] {
  */
 @Component({
   selector: 'app-ejecucion',
-  imports: [RouterLink, Alerta, VistaArchivo, HistorialControles, RegistroControl, BorradorGmail],
+  imports: [RouterLink, Alerta, VistaArchivo, Encabezado, HistorialControles, HistorialLista, RegistroControl, BorradorGmail],
   templateUrl: './ejecucion.html',
 })
 export class EjecucionPantalla {

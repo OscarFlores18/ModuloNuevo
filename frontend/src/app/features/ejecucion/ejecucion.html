@@ -1,5 +1,13 @@
 @let e = ej();
 
+<app-encabezado titulo="Ejecuciones" bajada="Cada control que corrés queda acá: su avance, qué encontró y los Excel de cada cliente.">
+  @if (perspectiva.canEdit()) { <a routerLink="/control" class="mf-btn">Nuevo control</a> }
+</app-encabezado>
+
+<div class="ej-grilla" [class.ej-grilla-sola]="!store.historial().length && !e">
+@if (store.historial().length || e) {
+  <app-historial-lista [actual]="e?.id ?? id()" (buscar)="historial.abrir()" />
+}
 <div class="ej-detalle">
 @if (store.error(); as err) { <app-alerta nivel="error" titulo="No se pudo consultar la ejecución." [mensajes]="[err]" /> }
 
@@ -32,35 +40,19 @@
       <div class="ej-cab-info">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h2 id="t-ejecucion" class="mf-titulo-pantalla m-0 first-letter:uppercase">{{ titulo() }}</h2>
-          @if (!activa()) { <span [class]="ins.clase" class="ej-pildora"><span class="mf-punto" [class.mf-latido]="ins.latido" aria-hidden="true"></span>{{ ins.texto }}</span> }
+          <span [class]="ins.clase" class="ej-pildora"><span class="mf-punto" [class.mf-latido]="ins.latido" aria-hidden="true"></span>{{ ins.texto }}</span>
         </div>
         <p class="mf-sub m-0 mt-1">{{ bajada() }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-      @if (store.historial().length) {
-        <button type="button" class="mf-btn mf-btn-suave inline-flex items-center gap-2" (click)="historial.abrir()" aria-haspopup="dialog" data-tour="historial" title="Ver y abrir los controles anteriores">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9 9 0 00-7.5 4M3 4v4h4M12 7v5l3 2" /></svg>
-          Historial
-        </button>
-      }
-      @if (activa()) {
-        <button type="button" class="mf-btn mf-btn-suave inline-flex items-center gap-2" (click)="frenar()" [disabled]="e.frenar_pedido || e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Para al terminar el paso en curso. Después lo podés reanudar.'">
-          @if (e.frenar_pedido && !e.cancelar_pedido) {
-            <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
-          }
-          {{ e.frenar_pedido ? 'Frenando…' : 'Frenar' }}
-        </button>
-        <button type="button" class="mf-btn mf-btn-rojo inline-flex items-center gap-2" (click)="detener()" [disabled]="e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">
-          @if (e.cancelar_pedido) {
-            <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true"></span>
-          }
-          {{ e.cancelar_pedido ? 'Cancelando…' : 'Cancelar control' }}
-        </button>
-      } @else if (perspectiva.canEdit() && reintento()) {
+      @if (!activa() && perspectiva.canEdit() && reintento()) {
         @let r = reintento()!;
         <button type="button" class="mf-btn mf-btn-suave" (click)="reintentar()" [title]="'Arma un control nuevo con: ' + r.clientes.join(', ')">
           ↻ Reintentar {{ r.clientes.length === 1 ? 'el que falló' : 'los ' + r.clientes.length + ' que fallaron' }}
         </button>
+      }
+      @if (!activa() && perspectiva.canEdit()) {
+        <button type="button" class="mf-btn mf-btn-peligro" (click)="historial.borrar(e)" title="Lo saca del historial. Los Excel quedan en las carpetas.">Borrar</button>
       }
       </div>
     </div>
@@ -80,45 +72,42 @@
       </div>
     }
 
-    <!-- Mientras corre: las cajas de siempre (estado, avance, qué se está haciendo, errores) y la barra -->
+    <!-- Mientras corre: a quién se procesa, cuántos van y la barra, con Frenar y Cancelar al lado -->
     @if (activa()) {
-      <dl class="ej-kpis" aria-live="polite">
-        <div class="ej-kpi">
-          <dt>Estado</dt>
-          <dd><span [class]="ins.clase" class="ej-pildora"><span class="mf-punto" [class.mf-latido]="ins.latido" aria-hidden="true"></span>{{ ins.texto }}</span></dd>
-        </div>
-        <div class="ej-kpi">
-          <dt>Progreso</dt>
-          <dd>{{ procesados() }} <small>de {{ e.clientes }} {{ e.clientes === 1 ? 'cliente' : 'clientes' }}</small></dd>
-        </div>
-        <div class="ej-kpi ej-kpi-ahora">
-          <dt>Haciendo ahora</dt>
-          <dd>
+      <div class="ej-vivo">
+        <div class="ej-vivo-fila">
+          <span class="ej-spinner" aria-hidden="true"></span>
+          <p class="ej-vivo-texto" aria-live="polite">
             @if (clienteEnCurso(); as cc) {
-              <span class="min-w-0">
-                <span class="block truncate" [title]="cc">{{ pasoEnCurso() ?? 'Preparando…' }}</span>
-                <small class="block truncate" [title]="cc">{{ cc }}</small>
-              </span>
+              <span>Procesando a <strong>{{ cc }}</strong></span>
+              <small>{{ pasoEnCurso() ?? 'Preparando el siguiente paso…' }}</small>
             } @else {
-              <small>{{ e.pausa ? 'Pausa entre clientes' : e.frenar_pedido ? 'Frenando…' : 'Arrancando…' }}</small>
+              <span>{{ e.pausa ? 'Pausa entre clientes' : e.frenar_pedido ? 'Frenando…' : 'Arrancando…' }}</span>
             }
-          </dd>
+          </p>
+          @if (errores(); as n) { <span class="mf-badge mf-badge-error">{{ n }} {{ n === 1 ? 'paso con error' : 'pasos con error' }}</span> }
+          <strong class="tabular-nums" [title]="procesados() + ' de ' + e.clientes + (e.clientes === 1 ? ' cliente terminado' : ' clientes terminados')">{{ procesados() }} / {{ e.clientes }}</strong>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="mf-btn mf-btn-suave mf-btn-chico inline-flex items-center gap-2" (click)="frenar()" [disabled]="e.frenar_pedido || e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo() ?? 'Para al terminar el paso en curso. Después lo podés reanudar.'">
+              @if (e.frenar_pedido && !e.cancelar_pedido) {
+                <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+              }
+              {{ e.frenar_pedido ? 'Frenando…' : 'Frenar' }}
+            </button>
+            <button type="button" class="mf-btn mf-btn-peligro mf-btn-chico inline-flex items-center gap-2" (click)="detener()" [disabled]="e.cancelar_pedido || !perspectiva.canEdit()" [attr.title]="perspectiva.motivoBloqueo()">
+              @if (e.cancelar_pedido) {
+                <span class="inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+              }
+              {{ e.cancelar_pedido ? 'Cancelando…' : 'Cancelar control' }}
+            </button>
+          </div>
         </div>
-        <div class="ej-kpi" [class.ej-kpi-error]="errores() > 0">
-          <dt>Pasos con error</dt>
-          <dd>{{ errores() }}</dd>
+        <div class="mf-barra" role="progressbar" [attr.aria-valuenow]="progreso()" aria-valuemin="0" aria-valuemax="100" aria-label="Avance del control">
+          <div class="mf-barra-relleno" [style.width.%]="progreso()"></div>
         </div>
-      </dl>
-
-      <div class="ej-avance-texto mt-4">
-        <span class="mf-tenue">Avance del control</span>
-        <strong class="tabular-nums ml-auto">{{ progreso() }}%</strong>
+        <!-- Lo último que hizo el bot, en una línea discreta -->
+        <app-registro-control [lineas]="store.log()" />
       </div>
-      <div class="mf-barra" role="progressbar" [attr.aria-valuenow]="progreso()" aria-valuemin="0" aria-valuemax="100" aria-label="Avance del control">
-        <div class="mf-barra-relleno" [style.width.%]="progreso()"></div>
-      </div>
-      <!-- Lo último que hizo el bot, en una línea discreta -->
-      <app-registro-control class="mt-2" [lineas]="store.log()" />
     }
 
     <!-- 2. Pestañas: lo que hay que hacer primero; los clientes y sus Excel al lado -->
@@ -348,8 +337,13 @@
 
   <!-- Clientes: una fila por cliente con sus tres etapas, sus tareas y sus Excel -->
   @if (vista() === 'clientes') {
-  <section [attr.aria-labelledby]="hayTareas() ? 'tab-clientes' : 't-clientes-ej'" id="t-clientes" [attr.role]="hayTareas() ? 'tabpanel' : null" [attr.data-tour]="hayTareas() ? null : 'clientes-ej'">
-    @if (!hayTareas()) { <h2 id="t-clientes-ej" class="m-0 mb-2 text-lg font-bold">Clientes</h2> }
+  <section class="mf-panel ej-resultados" [attr.aria-labelledby]="hayTareas() ? 'tab-clientes' : 't-clientes-ej'" id="t-clientes" [attr.role]="hayTareas() ? 'tabpanel' : null" [attr.data-tour]="hayTareas() ? null : 'clientes-ej'">
+    @if (!hayTareas()) {
+      <header class="ej-resultados-cab">
+        <h2 id="t-clientes-ej">Resultados por cliente</h2>
+        <p>{{ activa() ? 'Los archivos aparecen acá a medida que el bot termina cada paso.' : 'Los pasos de cada cliente y los Excel que dejó el control.' }}</p>
+      </header>
+    }
     @if (errorDescarga(); as err) { <app-alerta class="mb-2 block" nivel="error" [mensajes]="[err]" [descartable]="true" (cerrado)="errorDescarga.set(null)" /> }
     <ul class="ej-clientes">
       @for (c of clientes(); track c.nombre) {
@@ -483,6 +477,7 @@
 
 }
 
+</div>
 </div>
 
 <app-historial-controles #historial [actual]="e?.id" (borradoActual)="irAlUltimo()" />
