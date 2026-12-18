@@ -11,15 +11,16 @@ corregir este único archivo en vez de dos copias que pueden desalinearse.
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from collections.abc import Callable
 from datetime import datetime
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from ..core import config
-from ..core.errors import EmpresaNoEncontrada, SelectorEmpresaNoDisponible
+from ..core.errors import BotError, EmpresaNoEncontrada, LoginError, SelectorEmpresaNoDisponible
 from .navegador import capturas_permitidas, como_fuente, inyectar
 
 
@@ -38,6 +39,104 @@ def crear_matar_popup(page):
         except Exception:  # el popup no está o desapareció: nada que cerrar
             pass
     return matar_popup
+
+
+# Después de mandar la contraseña: cuánto se espera a Xubio en total, a los cuántos
+# segundos se avisa y cuánto puede estar trabado ya dentro de Xubio antes de recargarlo.
+ESPERA_ENTRAR_S = 60
+AVISO_ENTRAR_S = 20
+RECARGA_ENTRAR_S = 20
+URL_ADENTRO = "https://xubio.com/NXV/ventas/comprobantes-de-venta"
+
+# Lo que muestra el ingreso (Visma, en castellano o inglés) cuando no deja entrar.
+_RECHAZO_CLAVE = re.compile(
+    r"(incorrect|inválid|invalid|wrong|no coincide|not match).{0,60}|locked|bloquead", re.IGNORECASE
+)
+_PIDE_PERSONA = re.compile(
+    r"no soy un robot|not a robot|demasiados intentos|too many|código de verificación|"
+    r"verification code|two-step|dos pasos|cambi\w+ (tu|su|la) contraseña|change your password",
+    re.IGNORECASE,
+)
+
+# Lo que se ve en la pantalla, sin leer nunca el valor de un campo (la contraseña).
+_JS_PANTALLA = r"""() => {
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const limpio = (el) => (el.innerText || '').replace(/\s+/g, ' ').trim();
+  const mensajes = [...document.querySelectorAll('[role=alert], .alert, [class*=error], [class*=validation]')]
+    .filter(visible).map(limpio).filter((s) => s && s.length < 300);
+  const captcha = [...document.querySelectorAll('iframe')].some((f) => {
+    const r = f.getBoundingClientRect();
+    // La insignia del captcha invisible mide 256x60 y no pide nada; el de «No soy un robot», 304x78.
+    const enPantalla = r.bottom > 0 && r.right > 0 && getComputedStyle(f).visibility !== 'hidden';
+    return enPantalla && r.width > 280 && r.height > 70 && /recaptcha|hcaptcha|challenges\.cloudflare/.test(f.src || '');
+  });
+  return { mensajes: [...new Set(mensajes)].slice(0, 3), captcha,
+    texto: document.body ? limpio(document.body).slice(0, 220) : '' };
+}"""
+
+
+def _pantalla(page) -> dict:
+    try:
+        return page.evaluate(_JS_PANTALLA) or {}
+    except Exception:  # la página está navegando
+        return {}
+
+
+def _esperar_adentro(page, log: Callable[[str], None]) -> None:
+    """Espera a Xubio después de mandar la contraseña.
+
+    Si el ingreso rechaza los datos o pide algo a la persona, corta enseguida
+    (`LoginError`: no se reintenta, para no sumar intentos). Si queda en blanco ya
+    dentro de Xubio, lo recarga una vez. Si no entra, deja dicho dónde quedó.
+    """
+    adentro = page.locator("#resaltarCompania")
+    continuar = page.locator('button:has-text("Continuar inicio")')
+    inicio = time.monotonic()
+    avisado = recargado = False
+    en_xubio_desde: float | None = None
+    while True:
+        try:
+            adentro.or_(continuar).locator("visible=true").first.wait_for(state="visible", timeout=3000)
+            if adentro.first.is_visible():
+                return
+            continuar.first.click(timeout=3000)
+            page.wait_for_timeout(1000)
+        except Exception:
+            if page.is_closed():
+                raise
+        pantalla = _pantalla(page)
+        partes = urlsplit(page.url or "")
+        en_ingreso = (partes.hostname or "").endswith(("visma.com", "visma.net"))
+        if en_ingreso:
+            mensajes = pantalla.get("mensajes") or []
+            rechazo = next((m for m in mensajes if _RECHAZO_CLAVE.search(m)), None)
+            if rechazo:
+                raise LoginError(f"Xubio no dejó entrar: «{rechazo}». Revisá el usuario y la contraseña de Xubio.")
+            if pantalla.get("captcha") or _PIDE_PERSONA.search(pantalla.get("texto") or ""):
+                raise LoginError(
+                    "Xubio pidió un captcha o un paso extra para iniciar sesión. Entrá a Xubio a mano "
+                    "una vez con ese usuario, completalo y volvé a correr el control."
+                )
+        pasaron = time.monotonic() - inicio
+        if pasaron > ESPERA_ENTRAR_S:
+            log(f"      [INFO]: Xubio quedó en {partes.hostname}{partes.path}: «{pantalla.get('texto') or 'pantalla en blanco'}»")
+            raise BotError(
+                f"Xubio no terminó de abrir a tiempo (se esperó {ESPERA_ENTRAR_S} s). "
+                "Puede estar lento: volvé a correr el control en unos minutos."
+            )
+        if pasaron > AVISO_ENTRAR_S and not avisado:
+            avisado = True
+            log("      [AVISO]: Xubio está tardando en abrir. Se sigue esperando...")
+        if not (partes.hostname or "").endswith("xubio.com"):
+            en_xubio_desde = None
+        elif en_xubio_desde is None:
+            en_xubio_desde = time.monotonic()
+        elif not recargado and time.monotonic() - en_xubio_desde > RECARGA_ENTRAR_S:
+            recargado = True
+            try:
+                page.goto(URL_ADENTRO, wait_until="domcontentloaded", timeout=20000)
+            except Exception:
+                pass
 
 
 def login_xubio(page, usuario, password, matar_popup, log: Callable[[str], None] = print):
@@ -73,13 +172,7 @@ def login_xubio(page, usuario, password, matar_popup, log: Callable[[str], None]
     inyectar(page, "#Password", fuente, es_jit)
     page.click(".form-login-button-password")
 
-    # Se espera lo que llegue primero: «Continuar inicio» (a veces) o Xubio ya adentro.
-    adentro = page.locator("#resaltarCompania")
-    continuar = page.locator('button:has-text("Continuar inicio")')
-    adentro.or_(continuar).first.wait_for(timeout=60000)
-    if continuar.is_visible():
-        continuar.click()
-    adentro.first.wait_for(state="visible", timeout=60000)
+    _esperar_adentro(page, log)
     matar_popup()
 
 

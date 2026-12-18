@@ -17,6 +17,7 @@ from ...core.storage import CredencialesXubioRepository
 from ...core.usuarios import Usuario, usuario_actual, usuario_por_defecto
 from ...services import actualizacion as actualizacion_srv
 from ...services import ejecuciones as ejecuciones_srv
+from ...services.importacion_xubio import importa_solo
 from ...version import COMPILADO, VERSION, instalacion
 from ..deps import exigir_acceso_clientes, get_credenciales_xubio
 from ._local import solo_local
@@ -243,7 +244,12 @@ class UsuarioEntrada(BaseModel):
 @router.get("/sesion/modo")
 def sesion_modo() -> dict:
     """Qué pantalla mostrar: con login (la web) o directo a la app (en la PC)."""
-    return {"login": config.LOGIN, "contadorweb": config.LOGIN and bool(ingreso.secreto_contadorweb())}
+    return {
+        "login": config.LOGIN,
+        "contadorweb": config.LOGIN and bool(ingreso.secreto_contadorweb()),
+        # «Subir a Xubio» deja el archivo cargado y «Importar» lo aprieta la persona.
+        "xubio_frena": not importa_solo(),
+    }
 
 
 @router.post("/sesion/ingresar")

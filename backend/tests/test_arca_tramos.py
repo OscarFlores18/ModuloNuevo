@@ -97,3 +97,46 @@ def test_si_no_entrega_ni_un_dia_corta_con_un_error_claro(monkeypatch, tmp_path:
     with pytest.raises(TimeoutDescarga, match="del 01/04/2026, ni pidiendo ese día solo"):
         sesion.descargar(_Servicio({"01/04/2026": 1}, tope=0), "Emitidos", "01/04/2026", "30/04/2026", "C", str(tmp_path))
     assert pedidos[-1] == "01/04/2026 - 01/04/2026" and len(pedidos) == 6
+
+
+def test_un_anio_con_muchos_comprobantes_no_vuelve_a_pedir_todo_lo_que_falta(monkeypatch, tmp_path: Path):
+    """Un monotributista con ~20 por día: tras achicar, los tramos siguen de un largo parecido."""
+    sesion, pedidos = _sesion(monkeypatch)
+    inicio = datetime(2025, 1, 1)
+    por_dia = {(inicio + timedelta(days=i)).strftime("%d/%m/%Y"): 20 for i in range(365)}
+
+    resultado = sesion.descargar(_Servicio(por_dia), "Emitidos", "01/01/2025", "31/12/2025", "CLIENTE", str(tmp_path))
+
+    tabla = pd.read_excel(resultado.archivos[0], skiprows=1)
+    assert tabla["Fecha"].value_counts().to_dict() == por_dia
+    assert len(pedidos) < 45
+
+
+def test_con_resultados_y_sin_excel_no_espera_el_tiempo_entero():
+    from backend.app.bots import arca
+    from backend.app.core import config
+
+    esperas: list[int] = []
+
+    class Resultados:
+        def wait_for_selector(self, selector, *, timeout, **_):
+            if selector == arca.BOTON_EXCEL:
+                esperas.append(timeout)
+                raise RuntimeError("Timeout")
+            return self
+
+    sesion = SesionArca("20111111112", "x", log=lambda _m: None)
+    for dias in (30, 1):
+        with pytest.raises(arca.DemasiadosComprobantes):
+            sesion._esperar_excel(Resultados(), dias)
+    assert esperas == [arca.ESPERA_EXCEL_MS, config.PLAYWRIGHT_ESPERA_MS]
+
+
+def test_perfil_que_no_esta_no_se_reintenta_y_manda_a_corregir_el_ingreso():
+    from backend.app.core.errors import PerfilNoEncontrado
+    from backend.app.services.ejecuciones import _NO_SE_REINTENTA, Paso, _acciones_de_paso
+
+    assert issubclass(PerfilNoEncontrado, _NO_SE_REINTENTA)
+    paso = Paso(id="arca_ventas", etiqueta="ARCA · Ventas", estado="error",
+                mensaje="ARCA no muestra el CUIT 20-11111111-2 entre los perfiles del CUIT de ingreso.")
+    assert _acciones_de_paso(paso)[1] == ["Corregir clave de ARCA"]

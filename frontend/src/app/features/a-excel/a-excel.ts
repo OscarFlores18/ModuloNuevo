@@ -20,6 +20,7 @@ import {
   TIPOS_SIN_IVA_SI_NO_DISCRIMINA, TIPOS_XUBIO, enPositivo, esNotaCredito, tipoXubio,
 } from './logica';
 import { LecturaEnCursoService } from '../../core/services/lectura-en-curso.service';
+import { SesionService } from '../../core/services/sesion.service';
 import { borrarTodo } from './guardado';
 import { EstadoHistorial, HistorialConversor, RegistroHistorial, fechaCorta, textoEstados } from './historial';
 import { FotoDelHistorial, HistorialPanel } from './historial-panel';
@@ -806,6 +807,7 @@ export class PasarAExcel implements OnDestroy {
   private readonly api = inject(ApiService);
   private readonly toast = inject(ToastService);
   private readonly alertas = inject(AlertasService);
+  private readonly sesion = inject(SesionService);
   private readonly sanitizer = inject(DomSanitizer);
   protected readonly historial = inject(HistorialConversor);
 
@@ -1540,7 +1542,14 @@ export class PasarAExcel implements OnDestroy {
     }
   }
 
-  /** Arma el .xls y el bot lo importa en Xubio (Compras o Ventas > Importar > Desde Excel). */
+  /** Qué pasa con «Importar» cuando el bot ya cargó el archivo: lo aprieta la persona o, en el servidor, el bot. */
+  private avisosImportar(): string[] {
+    return this.sesion.xubioFrena()
+      ? ['El bot frena antes de «Importar»: lo revisás y lo apretás vos en Chrome.', 'Si en Xubio quedó una carga anterior sin importar, apretá «Importar» ahí antes de seguir: el bot usa la misma pestaña.']
+      : ['El bot aprieta «Importar» solo. Al terminar te avisa lo que contestó Xubio.'];
+  }
+
+  /** Arma el .xls y el bot lo carga en Xubio (Compras o Ventas > Importar > Desde Excel). */
   protected async subirAXubio(): Promise<void> {
     const l = this.actual();
     const f = this.estudio();
@@ -1549,8 +1558,8 @@ export class PasarAExcel implements OnDestroy {
     const sinProducto = this.agrupado() ? 0 : l.items.filter((_, i) => !this.productoDe(i)).length;
     const errores = this.aMirar().filter((v) => v.nivel === 'error').length;
     const avisos = [
-      `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa}, carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo.`,
-      'Al terminar te avisa lo que contestó Xubio.',
+      `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel.`,
+      ...this.avisosImportar(),
       'Importar no se deshace: si ya la subiste, no lo hagas de nuevo (quedaría repetida).',
     ];
     if (errores) avisos.unshift(`Quedan ${errores} ${errores === 1 ? 'dato mal leído' : 'datos mal leídos'} sin corregir.`);
@@ -1666,7 +1675,8 @@ export class PasarAExcel implements OnDestroy {
       [
         ...lote.avisos,
         `Va un solo Excel con ${n} facturas separadas (una por tique, cada una con su número): Xubio no las junta.`,
-        `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel y aprieta «Importar» solo. Al terminar te avisa lo que contestó Xubio.`,
+        `Tené Xubio abierto en Chrome, con tu sesión iniciada. El bot usa esa pestaña, entra a ${f.empresa} y carga el archivo en ${f.operacion} > Importar > Desde Excel.`,
+        ...this.avisosImportar(),
         'Importar no se deshace: si alguno ya está subido, quedaría repetido.',
       ],
     );

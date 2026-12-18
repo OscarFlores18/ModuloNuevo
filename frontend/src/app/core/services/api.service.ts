@@ -125,7 +125,7 @@ export class ApiService {
       this.http.post<ProductosXubio>(`${this.url}/a-excel/xubio/productos`, { cliente }).pipe(errorLegible('No se pudieron traer los productos de Xubio.')),
     );
   }
-  /** El .xls del Conversor a Xubio: Compras o Ventas > Importar > Desde Excel, y aprieta «Importar». */
+  /** El .xls del Conversor a Xubio: Compras o Ventas > Importar > Desde Excel (frena antes de «Importar», salvo en el servidor). */
   subirExcelAXubio(cliente: string, operacion: 'Compras' | 'Ventas', nombre: string, contenido: string): Promise<ResultadoCargaXubio> {
     return firstValueFrom(
       this.http.post<ResultadoCargaXubio>(`${this.url}/a-excel/xubio/subir`, { cliente, operacion, nombre, contenido }).pipe(errorLegible('No se pudo subir a Xubio.')),
@@ -149,7 +149,7 @@ export class ApiService {
     );
   }
 
-  /** Abre Xubio, carga el .zip en «Importar desde Mis Comprobantes (ARCA)», aprieta «Importar» y devuelve lo que dijo Xubio. */
+  /** Abre Xubio, carga el .zip en «Importar desde Mis Comprobantes (ARCA)» y frena antes de «Importar» (en el servidor lo aprieta y devuelve lo que dijo Xubio). */
   /** «Subir a Xubio» desde un control: el CSV que bajó ARCA, solo con las partidas faltantes (sin reescribirlas). */
   csvXubio(id: string, indice: number, operacion: 'Ventas' | 'Compras', excluir: string[]): Promise<{ resultados: ResultadoConversion[] }> {
     return firstValueFrom(

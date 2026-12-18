@@ -7,6 +7,7 @@ import { ArchivoLeido, ComprobanteExtraido, ResultadoConversion, mensajeDeError 
 import { ApiService } from '../../core/services/api.service';
 import { ClientesStore } from '../../core/services/clientes.store';
 import { PerspectivaService } from '../../core/services/perspectiva.service';
+import { SesionService } from '../../core/services/sesion.service';
 import { AlertasService } from '../../core/ui/alertas.service';
 import { Alerta } from '../../core/ui/alerta';
 import { Ayuda } from '../../core/ui/ayuda';
@@ -185,7 +186,7 @@ interface ArchivoElegido {
     <section class="mf-panel" aria-labelledby="t-resultado" data-tour="resultado">
       <div class="fx-cab-der">
         <div class="min-w-0 flex-1">
-          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» usa la pestaña de Xubio que tenés abierta en Chrome: carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo. La pestaña queda abierta para revisarlo." /></h2>
+          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» usa la pestaña de Xubio que tenés abierta en Chrome: carga el archivo en «Importar desde Mis Comprobantes (ARCA)». La pestaña queda abierta para revisarlo." /></h2>
           <p class="mf-sub m-0 mt-1">El bot los carga en Xubio por vos, o descargás el archivo para importarlo a mano.</p>
         </div>
         @if (precarga(); as p) {
@@ -279,7 +280,7 @@ interface ArchivoElegido {
                   <li class="fx-paso">
                     <span class="fx-num" aria-hidden="true">3</span>
                     <div class="min-w-0">
-                      <h3>Subilos<app-ayuda texto="Tené Xubio abierto en Chrome con tu sesión iniciada. El bot usa esa pestaña: carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar». La primera vez hay que darle permiso en Chrome: entrá a chrome://inspect/#remote-debugging y tildá «Allow remote debugging for this browser instance»." /></h3>
+                      <h3>Subilos<app-ayuda texto="Tené Xubio abierto en Chrome con tu sesión iniciada. El bot usa esa pestaña: carga el archivo en «Importar desde Mis Comprobantes (ARCA)». La primera vez hay que darle permiso en Chrome: entrá a chrome://inspect/#remote-debugging y tildá «Allow remote debugging for this browser instance»." /></h3>
                       <div class="fx-subir-lista">
                         @for (op of operacionesConZip(r); track op) {
                           @let clave = i + '-' + op;
@@ -306,7 +307,7 @@ interface ArchivoElegido {
                             <p class="m-0 text-sm" [style.color]="est.ok ? 'var(--color-ok-texto)' : 'var(--color-error)'">{{ est.texto }}</p>
                           }
                         }
-                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome y aprieta «Importar» solo.</span>
+                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome{{ sesion.xubioFrena() ? ' y frena antes de «Importar»: lo revisás y lo apretás vos' : ' y aprieta «Importar» solo' }}.</span>
                       </div>
                     </div>
                   </li>
@@ -356,6 +357,7 @@ export class ConvertirPantalla {
   protected readonly clientes = inject(ClientesStore);
   /** Empleado: convierte y descarga, pero «Cargar en Xubio» queda bloqueado. */
   protected readonly perspectiva = inject(PerspectivaService);
+  protected readonly sesion = inject(SesionService);
 
   protected readonly elegidos = signal<ArchivoElegido[]>([]);
   protected readonly encima = signal(false);
@@ -471,22 +473,23 @@ export class ConvertirPantalla {
     }
   }
 
-  /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)», aprieta «Importar» y avisa lo que dijo Xubio. */
+  /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y frena antes de «Importar» (en el servidor lo aprieta y avisa lo que dijo Xubio). */
   protected async cargarEnXubio(r: ResultadoConversion, i: number, op: 'Ventas' | 'Compras'): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
     const empresa = this.empresaDe(r, i);
     const zip = r.zips[op];
     const clave = `${i}-${op}`;
     if (!zip || !empresa || this.cargandoXubio() || this.cargados()[clave]) return;
-    // El bot carga el archivo y aprieta «Importar» solo (salvo que el backend tenga el freno puesto).
+    const frena = this.sesion.xubioFrena();
     const seguir = await this.alertas.confirmar(
       `Subir ${op} a Xubio`,
-      `Se van a importar ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
+      `Se van a ${frena ? 'cargar' : 'importar'} ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
       'Subir a Xubio',
       [
         'Tené Xubio abierto en Chrome, con tu sesión iniciada. Si tenés algo sin guardar en esa pestaña, guardalo antes.',
         'Si Chrome pregunta si permitís la conexión, tocá «Permitir».',
-        'El bot usa esa pestaña, carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y aprieta «Importar» solo: no la toques mientras trabaja.',
+        `El bot usa esa pestaña y carga el archivo en «Importar desde Mis Comprobantes (ARCA)»: no la toques mientras trabaja. ${frena ? 'Frena antes de «Importar»: lo revisás y lo apretás vos.' : 'Aprieta «Importar» solo.'}`,
+        ...(frena ? ['Si en Xubio quedó una carga anterior sin importar, apretá «Importar» ahí antes de seguir: el bot usa la misma pestaña.'] : []),
         'Si ya los importaste, no lo hagas de nuevo (quedarían repetidos).',
       ],
     );

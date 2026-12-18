@@ -1120,6 +1120,8 @@ def _acciones_de_paso(paso: Paso) -> tuple[str, list[str]]:
         return "La PC se quedó sin internet.", ["Volver a correr"]
     if "no hubo conexión" in m:
         return f"No hubo conexión con {portal}.", ["Volver a correr"]
+    if portal == "ARCA" and "entre los perfiles" in m:
+        return "El CUIT de ingreso a ARCA no representa a este cliente.", ["Corregir clave de ARCA"]
     if "está abierto en otro programa" in m:
         return "Un archivo del control estaba abierto en otro programa.", ["Volver a correr"]
     # «No apareció el campo de la clave en 45 s (… o ARCA muy lenta)»: no se sabe

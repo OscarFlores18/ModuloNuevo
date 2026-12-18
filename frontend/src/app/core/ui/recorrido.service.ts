@@ -154,7 +154,7 @@ const RECORRIDOS: Record<string, PasoRecorrido[]> = {
     {
       objetivo: 'resultado',
       titulo: 'Subilos',
-      texto: 'Confirmá la empresa y tocá «Subir a Xubio»: el bot carga el archivo, aprieta «Importar» y te avisa lo que contestó Xubio.',
+      texto: 'Confirmá la empresa y tocá «Subir a Xubio»: el bot carga el archivo en Xubio y te avisa si falta que aprietes «Importar».',
       puntos: ['Si preferís, descargá el archivo y lo importás a mano en Xubio.'],
     },
   ],

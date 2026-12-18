@@ -32,7 +32,7 @@ import openpyxl
 from playwright.sync_api import Page, sync_playwright
 
 from ..core import config
-from ..core.errors import BotError, LoginError, SesionVencida, TimeoutDescarga
+from ..core.errors import BotError, LoginError, PerfilNoEncontrado, SesionVencida, TimeoutDescarga
 from ..core.models import BotResult
 from .navegador import (
     capturas_permitidas,
@@ -99,6 +99,23 @@ _JS_PANTALLA_LOGIN = r"""() => {
 }"""
 
 
+# Los botones de exportar de los resultados. `visible=true`: los de una consulta
+# anterior pueden seguir en la página, ocultos.
+BOTON_EXCEL = "button.buttons-excel >> visible=true"
+BOTON_EXPORTAR = (
+    'button.buttons-excel, button[title="Exportar como CSV"], button:has-text("CSV") >> visible=true'
+)
+# Con los resultados ya en pantalla, cuánto se espera «Excel» antes de achicar el tramo.
+ESPERA_EXCEL_MS = 5000
+
+# Cuánto se esperan las tarjetas de «Elegí una persona para ingresar».
+ESPERA_PERFILES_MS = 10000
+
+
+class DemasiadosComprobantes(TimeoutDescarga):
+    """ARCA mostró los resultados sin el botón «Excel» (más de unos 500 comprobantes)."""
+
+
 class PeriodoEquivocado(TimeoutDescarga):
     """ARCA devolvió comprobantes de otro período que el pedido (varias veces)."""
 
@@ -131,12 +148,6 @@ def nombre_arca_sin_comprobantes(nombre: str) -> str:
     cabeza, _, periodo = nombre.rpartition(" - ")
     return f"{cabeza} - (sin movimientos) - {periodo}" if cabeza else nombre
 
-def restar_un_mes(fecha_str):
-    d = datetime.strptime(fecha_str, "%d/%m/%Y")
-    primer_dia_mes_actual = d.replace(day=1)
-    ultimo_dia_mes_anterior = primer_dia_mes_actual - timedelta(days=1)
-    return ultimo_dia_mes_anterior.strftime("%d/%m/%Y")
-
 def limitar_a_hoy(fecha_str: str, hoy: datetime | None = None) -> str:
     """«30/11/2026» -> la fecha de hoy si todavía no llegó; si no, igual."""
     hoy = (hoy or datetime.now()).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -147,6 +158,16 @@ def limitar_a_hoy(fecha_str: str, hoy: datetime | None = None) -> str:
 def sumar_un_dia(fecha_str):
     d = datetime.strptime(fecha_str, "%d/%m/%Y") + timedelta(days=1)
     return d.strftime("%d/%m/%Y")
+
+def _dias(desde: str, hasta: str) -> int:
+    """Días del tramo, contando los dos extremos."""
+    return (datetime.strptime(hasta, "%d/%m/%Y") - datetime.strptime(desde, "%d/%m/%Y")).days + 1
+
+
+def _hasta_con_dias(desde: str, dias: int) -> str:
+    """El último día de un tramo de `dias` que empieza en `desde`."""
+    return (datetime.strptime(desde, "%d/%m/%Y") + timedelta(days=dias - 1)).strftime("%d/%m/%Y")
+
 
 def contar_comprobantes(ruta) -> int:
     """Filas con datos debajo del título y los encabezados del Excel de ARCA."""
@@ -557,9 +578,15 @@ class SesionArca:
             tarjetas = servicio.locator(
                 f"a:has-text('{cuit_formateado}'), a:has-text('{cuit_limpio}')"
             )
-            if tarjetas.count() == 0:
-                raise RuntimeError(
-                    f"ARCA no muestra el CUIT {cuit_formateado} entre los perfiles."
+            try:
+                tarjetas.first.wait_for(state="attached", timeout=ESPERA_PERFILES_MS)
+            except Exception:
+                pass
+            if tarjetas.count() == 0 and titulo_eleccion.is_visible():
+                raise PerfilNoEncontrado(
+                    f"ARCA no muestra el CUIT {cuit_formateado} entre los perfiles del CUIT de "
+                    "ingreso. Revisá en Clientes el CUIT de ingreso (un monotributista suele entrar "
+                    "con su propio CUIT y clave fiscal) o que tenga delegado «Mis Comprobantes»."
                 )
             # La tarjeta a veces nunca queda «visible y estable» para Playwright
             # (animación del panel o un duplicado oculto) y el clic esperaba 30 s
@@ -581,6 +608,13 @@ class SesionArca:
             servicio.wait_for_timeout(500)
         except LookupError:
             pass
+        except PerfilNoEncontrado:
+            # Esperar «Emitidos» o reintentar no lo arregla: se avisa enseguida.
+            try:
+                servicio.close()
+            except Exception:
+                pass
+            raise
         except Exception as exc:
             self.log(
                 f"      [INFO]: Selección de perfil no aplicó o no se pudo "
@@ -751,6 +785,20 @@ class SesionArca:
             detalle={"rango": rango_fechas},
         )
 
+    def _esperar_excel(self, servicio: Page, dias: int):
+        """El botón «Excel» de los resultados.
+
+        Con más de unos 500 comprobantes (458 bajan, 523 no) ARCA no lo muestra:
+        si ya están los otros botones, no se espera el tiempo entero. Con un solo
+        día sí, porque no hay un tramo más corto para pedir.
+        """
+        servicio.wait_for_selector(BOTON_EXPORTAR, state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS)
+        espera = ESPERA_EXCEL_MS if dias > 1 else config.PLAYWRIGHT_ESPERA_MS
+        try:
+            return servicio.wait_for_selector(BOTON_EXCEL, state="visible", timeout=espera)
+        except Exception as exc:
+            raise DemasiadosComprobantes("ARCA mostró los resultados sin el botón «Excel».") from exc
+
     def descargar(
         self,
         servicio: Page,
@@ -794,6 +842,9 @@ class SesionArca:
         originales_csv: list[str] = []
         primer_vuelta = True
         reintentos_periodo = 0
+        # Después de achicar un tramo, los que siguen no arrancan por todo lo que
+        # falta: hasta el doble de días del último que bajó.
+        hubo_corte = False
 
         while datetime.strptime(fecha_desde_actual, "%d/%m/%Y") <= datetime.strptime(
             fecha_hasta, "%d/%m/%Y"
@@ -856,9 +907,7 @@ class SesionArca:
                 continue
 
             try:
-                boton_excel = servicio.wait_for_selector(
-                    "button.buttons-excel", state="visible", timeout=config.PLAYWRIGHT_ESPERA_MS
-                )
+                boton_excel = self._esperar_excel(servicio, _dias(fecha_desde_actual, fecha_hasta_actual))
 
                 with servicio.expect_download(timeout=config.PLAYWRIGHT_DESCARGA_MS) as download_info:
                     boton_excel.click()
@@ -918,8 +967,11 @@ class SesionArca:
                             raise SesionVencida("ARCA pidió volver a iniciar sesión durante la descarga.") from exc
                         self.log(f"      [AVISO]: No se pudo bajar el CSV de ARCA (para Xubio): {exc}")
 
+                dias_ok = _dias(fecha_desde_actual, fecha_hasta_actual)
                 fecha_desde_actual = sumar_un_dia(fecha_hasta_actual)
                 fecha_hasta_actual = fecha_hasta
+                if hubo_corte and _dias(fecha_desde_actual, fecha_hasta) > dias_ok * 2:
+                    fecha_hasta_actual = _hasta_con_dias(fecha_desde_actual, dias_ok * 2)
 
                 if datetime.strptime(fecha_desde_actual, "%d/%m/%Y") > datetime.strptime(
                     fecha_hasta, "%d/%m/%Y"
@@ -937,25 +989,24 @@ class SesionArca:
                         "ARCA pidió volver a iniciar sesión durante la descarga."
                     ) from exc
 
-                d_desde = datetime.strptime(fecha_desde_actual, "%d/%m/%Y")
-                d_hasta = datetime.strptime(fecha_hasta_actual, "%d/%m/%Y")
-                dias_rango = (d_hasta - d_desde).days + 1
+                dias_rango = _dias(fecha_desde_actual, fecha_hasta_actual)
+                hubo_corte = True
 
-                # Con más de unos 500 comprobantes ARCA no muestra el botón «Excel»
-                # (458 bajan, 523 no): se pide en tramos cada vez más cortos.
+                # Se pide en tramos cada vez más cortos, hasta un solo día.
                 if dias_rango > 1:
-                    self.log(
-                        f"      [INFO]: ARCA no entregó el Excel de {dias_rango} días (son muchos "
-                        "comprobantes o está lento). Se pide en un tramo más corto..."
+                    causa = (
+                        "son más de unos 500 comprobantes"
+                        if isinstance(exc, DemasiadosComprobantes)
+                        else "son muchos comprobantes o está lento"
                     )
-                if dias_rango > 31:
-                    fecha_hasta_actual = restar_un_mes(fecha_hasta_actual)
-                elif 15 < dias_rango <= 31:
-                    mitad_mes = d_desde + timedelta(days=14)
-                    fecha_hasta_actual = mitad_mes.strftime("%d/%m/%Y")
+                    self.log(
+                        f"      [INFO]: ARCA no entregó el Excel de {dias_rango} días ({causa}). "
+                        "Se pide en un tramo más corto..."
+                    )
+                if 15 < dias_rango <= 31:
+                    fecha_hasta_actual = _hasta_con_dias(fecha_desde_actual, 15)
                 elif dias_rango > 1:
-                    mitad = d_desde + timedelta(days=(dias_rango + 1) // 2 - 1)
-                    fecha_hasta_actual = mitad.strftime("%d/%m/%Y")
+                    fecha_hasta_actual = _hasta_con_dias(fecha_desde_actual, (dias_rango + 1) // 2)
                 else:
                     raise TimeoutDescarga(
                         f"ARCA no entregó los comprobantes {tipo_comprobante} del {fecha_desde_actual}, ni "

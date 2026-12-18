@@ -99,7 +99,7 @@ def test_sin_sesion_no_contesta_ninguna_ruta(web):
         assert c.get("/api/yo", headers={"X-Usuario-Nivel": "200", "X-Usuario-Id": "1"}).status_code == 401
         assert c.get("/api/yo", headers={"Authorization": "Bearer inventado"}).status_code == 401
         assert c.get("/health").json() == {"status": "ok"}
-        assert c.get("/api/sesion/modo").json() == {"login": True, "contadorweb": True}
+        assert c.get("/api/sesion/modo").json().items() >= {"login": True, "contadorweb": True}.items()
 
 
 def test_entrar_y_salir(web):
@@ -341,7 +341,7 @@ def test_un_control_no_escribe_fuera_de_la_carpeta_de_salidas(web, tmp_path):
 
 def test_en_la_pc_no_hay_login_ni_base(entorno):
     c, _ = entorno
-    assert c.get("/api/sesion/modo").json() == {"login": False, "contadorweb": False}
+    assert c.get("/api/sesion/modo").json().items() >= {"login": False, "contadorweb": False}.items()
     assert c.get("/api/yo").json()["roles"] == ["opera", "mira"]
     assert c.get("/api/usuarios").status_code == 404
     assert c.post("/api/sesion/ingresar", json={"usuario": "a", "clave": "b"}).status_code == 404

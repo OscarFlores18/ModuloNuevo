@@ -383,7 +383,7 @@ def subir_excel_a_xubio(
     creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
 ) -> dict:
     """Carga el .xls en Compras o Ventas > Acciones > Importar > Desde Excel y
-    aprieta «Importar». La persona confirma antes, en la app."""
+    frena antes de «Importar» (ver `importa_solo`). La persona confirma antes, en la app."""
     try:
         datos = base64.b64decode(body.contenido, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -420,7 +420,7 @@ def cargar_en_xubio(
     creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
 ) -> dict:
     """Abre Xubio, va a «Importar desde Mis Comprobantes (ARCA)» de la operación,
-    carga el archivo y aprieta «Importar». Devuelve lo que contestó Xubio."""
+    carga el archivo y frena antes de «Importar» (ver `importa_solo`)."""
     try:
         datos = base64.b64decode(body.zip, validate=True)
     except (binascii.Error, ValueError) as exc:

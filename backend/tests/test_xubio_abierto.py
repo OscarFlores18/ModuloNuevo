@@ -70,7 +70,7 @@ def test_no_pide_credenciales_ni_abre_su_navegador(monkeypatch):
         def listar_publico(self):
             return {"Acme": {}}
 
-    monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
+    monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", "1")
     monkeypatch.setattr(srv.config, "XUBIO_CHROME_ABIERTO", True)
     monkeypatch.setattr(srv, "SesionXubioAbierta", Sesion)
     monkeypatch.setattr(srv.ServicioCredenciales, "xubio", lambda self: pytest.fail("no hacen falta"))

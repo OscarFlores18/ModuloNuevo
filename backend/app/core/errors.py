@@ -62,6 +62,12 @@ class EmpresaNoEncontrada(BotError):
     code = "empresa_no_encontrada"
 
 
+class PerfilNoEncontrado(EmpresaNoEncontrada):
+    """El CUIT de ingreso a ARCA no representa al del cliente en Mis Comprobantes."""
+
+    code = "perfil_no_encontrado"
+
+
 class SelectorEmpresaNoDisponible(BotError):
     """No se pudo abrir el desplegable de compañías de Xubio."""
 

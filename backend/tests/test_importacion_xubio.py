@@ -40,8 +40,8 @@ def test_endpoint_rechaza_cliente_desconocido(cliente_demo):
 
 
 def test_endpoint_corre_el_bot_e_importa(cliente_demo, monkeypatch):
-    """Por defecto (sin la variable): entra a la empresa, carga el .zip, importa y devuelve lo que dijo Xubio."""
-    monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
+    """Con la variable en 1: entra a la empresa, carga el .zip, importa y devuelve lo que dijo Xubio."""
+    monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", "1")
     llamadas = []
 
     class SesionFalsa:
@@ -181,8 +181,13 @@ def _bot_falso(monkeypatch, llamadas):
 XLS = bytes.fromhex("D0CF11E0") + b"resto"
 
 
-def test_subir_excel_con_la_variable_en_0_frena_antes_de_importar(monkeypatch):
-    monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", "0")
+@pytest.mark.parametrize("valor", [None, "0"])
+def test_subir_excel_frena_antes_de_importar_por_defecto(monkeypatch, valor):
+    """Sin la variable, en la PC el bot nunca aprieta «Importar»."""
+    if valor is None:
+        monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
+    else:
+        monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", valor)
     llamadas = []
     _bot_falso(monkeypatch, llamadas)
     r = srv.subir_excel("Acme", "Ventas", "Factura A.xls", XLS, _Clientes(), None)
@@ -190,13 +195,8 @@ def test_subir_excel_con_la_variable_en_0_frena_antes_de_importar(monkeypatch):
     assert llamadas == [("empresa", "Acme"), ("cargar", "Ventas", "Factura A.xls", XLS[:4])]
 
 
-@pytest.mark.parametrize("valor", [None, "1"])
-def test_subir_excel_importa_solo_por_defecto(monkeypatch, valor):
-    """Sin la variable (la app instalada) el bot aprieta «Importar» solo."""
-    if valor is None:
-        monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
-    else:
-        monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", valor)
+def test_subir_excel_importa_solo_con_la_variable_en_1(monkeypatch):
+    monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", "1")
     llamadas = []
     _bot_falso(monkeypatch, llamadas)
     r = srv.subir_excel("Acme", "Compras", "Factura A.xls", XLS, _Clientes(), None)
@@ -225,10 +225,23 @@ def test_lee_la_lista_de_productos_de_xubio():
     assert leer_productos("<root/>") == []
 
 
-@pytest.mark.parametrize("valor,esperado", [(None, True), ("", True), ("1", True), ("0", False), ("no", False), ("false", False)])
-def test_importa_solo_salvo_que_lo_apaguen(monkeypatch, valor, esperado):
+@pytest.mark.parametrize("valor,esperado", [(None, False), ("", False), ("1", True), ("sí", True), ("0", False), ("no", False), ("cualquiera", False)])
+def test_frena_salvo_que_lo_prendan(monkeypatch, valor, esperado):
+    monkeypatch.setattr(srv.config, "XUBIO_CHROME_ABIERTO", True)
     if valor is None:
         monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
     else:
         monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", valor)
     assert srv.importa_solo() is esperado
+
+
+def test_en_el_servidor_importa_solo(monkeypatch):
+    """Ahí Chrome corre oculto: nadie podría apretar «Importar»."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(srv.config, "XUBIO_CHROME_ABIERTO", False)
+    entorno = {}
+    monkeypatch.setattr(srv, "os", SimpleNamespace(name="posix", getenv=lambda k, d="": entorno.get(k, d)))
+    assert srv.importa_solo() is True
+    entorno["MODULONUEVO_XUBIO_IMPORTAR"] = "0"
+    assert srv.importa_solo() is False

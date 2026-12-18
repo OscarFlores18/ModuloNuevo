@@ -3,12 +3,13 @@
 Usa la pestaña de Xubio que la persona tiene abierta en su Chrome (con
 ``MODULONUEVO_XUBIO_CHROME_ABIERTO=0``, y en el servidor, abre un Chrome propio e
 inicia sesión), entra a la empresa del cliente y, en Compras/Ventas >
-Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo
-que contesta Xubio. El Chrome de la persona nunca se cierra; el propio del bot, sí
-(si Xubio no dijo que importó, queda abierto para que la persona mire).
+Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación y **frena antes de «Importar»**:
+lo revisa y lo aprieta la persona. El Chrome de la persona nunca se cierra; el propio del bot, sí
+cuando la persona lo cierra o a los 15 minutos.
 
-Solo con ``MODULONUEVO_XUBIO_IMPORTAR=0`` frena antes de «Importar» y deja que lo
-apriete la persona (la ventana propia se cierra cuando la cierra o a los 15 minutos).
+Con ``MODULONUEVO_XUBIO_IMPORTAR=1`` el bot aprieta «Importar» y lee lo que contesta
+Xubio. También en el servidor de la página (salvo con la variable en 0): ahí Chrome
+corre oculto y nadie podría apretarlo.
 """
 
 from __future__ import annotations
@@ -41,8 +42,12 @@ _en_curso = threading.Lock()
 
 
 def importa_solo() -> bool:
-    """¿El bot aprieta «Importar»? Sí, siempre; solo con la variable en 0 frena con el archivo cargado."""
-    return os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower() not in ("0", "false", "no")
+    """¿El bot aprieta «Importar»? En la PC no: frena con el archivo cargado, salvo
+    con la variable en 1. Sin la variable, solo donde nadie ve el Chrome (el servidor)."""
+    valor = os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower()
+    if valor:
+        return valor in ("1", "true", "si", "sí", "yes")
+    return not (config.XUBIO_CHROME_ABIERTO or os.name == "nt")
 
 
 class ErrorImportacion(Exception):
@@ -132,8 +137,8 @@ def subir_excel(
     log=logger.info,
 ) -> dict:
     """El .xls del Conversor (modelo de Xubio) en Compras o Ventas > Importar >
-    Desde Excel, en la empresa del cliente. Como la carga de ARCA: aprieta «Importar»
-    (salvo con MODULONUEVO_XUBIO_IMPORTAR=0)."""
+    Desde Excel, en la empresa del cliente. Como la carga de ARCA: frena antes
+    de «Importar» (ver `importa_solo`)."""
     _validar(cliente, operacion, clientes)
     if not xls.startswith(bytes.fromhex("D0CF11E0")):
         raise ErrorImportacion("Xubio pide el Excel en formato 2003 (.xls): generalo de nuevo desde el Conversor.")

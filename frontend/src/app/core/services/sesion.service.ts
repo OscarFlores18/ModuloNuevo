@@ -88,6 +88,8 @@ export class SesionService {
   readonly necesitaIngresar = signal(false);
   /** También se puede entrar desde ContadorWeb. */
   readonly contadorweb = signal(false);
+  /** «Subir a Xubio» frena antes de «Importar» (lo aprieta la persona). Sin saberlo, se avisa que lo aprieta el bot. */
+  readonly xubioFrena = signal(false);
   private conLogin = false;
   /** Por qué no hay sesión (pase vencido, sin acceso...): se muestra en lugar de las pantallas. */
   readonly sinSesion = signal<string | null>(null);
@@ -107,9 +109,10 @@ export class SesionService {
     if (!this.navegador) return;
     const pase = this.sacarPaseDeLaDireccion();
     try {
-      const modo = await firstValueFrom(this.http.get<{ login: boolean; contadorweb: boolean }>(`${environment.apiUrl}/sesion/modo`).pipe(timeout(ESPERA_MS)));
+      const modo = await firstValueFrom(this.http.get<{ login: boolean; contadorweb: boolean; xubio_frena?: boolean }>(`${environment.apiUrl}/sesion/modo`).pipe(timeout(ESPERA_MS)));
       this.conLogin = modo.login;
       this.contadorweb.set(modo.contadorweb);
+      this.xubioFrena.set(modo.xubio_frena ?? false);
     } catch {
       // Sin backend todavía: lo que sigue avisa.
     }
