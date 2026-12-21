@@ -19,6 +19,8 @@ from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
 from ..core import config
 from ..core.errors import BotError, EmpresaNoEncontrada, LoginError, SelectorEmpresaNoDisponible
 from .navegador import capturas_permitidas, como_fuente, inyectar
@@ -46,12 +48,18 @@ def crear_matar_popup(page):
 ESPERA_ENTRAR_S = 60
 AVISO_ENTRAR_S = 20
 RECARGA_ENTRAR_S = 20
+# Xubio a veces contesta «Email o contraseña incorrectos» con los datos bien y entra al
+# volver a apretar «Iniciar sesión». Tope bajo: con la clave mal, cada intento suma para el bloqueo.
+INTENTOS_CLAVE = 3
+PAUSA_REINTENTO_MS = 2000
 URL_ADENTRO = "https://xubio.com/NXV/ventas/comprobantes-de-venta"
 
 # Lo que muestra el ingreso (Visma, en castellano o inglés) cuando no deja entrar.
 _RECHAZO_CLAVE = re.compile(
     r"(incorrect|inválid|invalid|wrong|no coincide|not match).{0,60}|locked|bloquead", re.IGNORECASE
 )
+# La cuenta ya está bloqueada: insistir lo empeora.
+_BLOQUEADA = re.compile(r"locked|bloquead", re.IGNORECASE)
 _PIDE_PERSONA = re.compile(
     r"no soy un robot|not a robot|demasiados intentos|too many|código de verificación|"
     r"verification code|two-step|dos pasos|cambi\w+ (tu|su|la) contraseña|change your password",
@@ -75,6 +83,10 @@ _JS_PANTALLA = r"""() => {
 }"""
 
 
+class _ClaveRechazada(LoginError):
+    """El ingreso contestó que el usuario o la contraseña están mal: se puede volver a probar."""
+
+
 def _pantalla(page) -> dict:
     try:
         return page.evaluate(_JS_PANTALLA) or {}
@@ -85,8 +97,8 @@ def _pantalla(page) -> dict:
 def _esperar_adentro(page, log: Callable[[str], None]) -> None:
     """Espera a Xubio después de mandar la contraseña.
 
-    Si el ingreso rechaza los datos o pide algo a la persona, corta enseguida
-    (`LoginError`: no se reintenta, para no sumar intentos). Si queda en blanco ya
+    Si el ingreso rechaza los datos (`_ClaveRechazada`: `login_xubio` prueba de nuevo
+    unas pocas veces) o pide algo a la persona, corta enseguida. Si queda en blanco ya
     dentro de Xubio, lo recarga una vez. Si no entra, deja dicho dónde quedó.
     """
     adentro = page.locator("#resaltarCompania")
@@ -110,12 +122,16 @@ def _esperar_adentro(page, log: Callable[[str], None]) -> None:
         if en_ingreso:
             mensajes = pantalla.get("mensajes") or []
             rechazo = next((m for m in mensajes if _RECHAZO_CLAVE.search(m)), None)
-            if rechazo:
+            if rechazo and _BLOQUEADA.search(rechazo):
                 raise LoginError(f"Xubio no dejó entrar: «{rechazo}». Revisá el usuario y la contraseña de Xubio.")
             if pantalla.get("captcha") or _PIDE_PERSONA.search(pantalla.get("texto") or ""):
                 raise LoginError(
                     "Xubio pidió un captcha o un paso extra para iniciar sesión. Entrá a Xubio a mano "
                     "una vez con ese usuario, completalo y volvé a correr el control."
+                )
+            if rechazo:
+                raise _ClaveRechazada(
+                    f"Xubio no dejó entrar: «{rechazo}». Revisá el usuario y la contraseña de Xubio."
                 )
         pasaron = time.monotonic() - inicio
         if pasaron > ESPERA_ENTRAR_S:
@@ -139,6 +155,32 @@ def _esperar_adentro(page, log: Callable[[str], None]) -> None:
                 pass
 
 
+def _mandar_clave(page, usuario, fuente, es_jit, aceptar_cookies) -> None:
+    """Completa el ingreso y aprieta «Iniciar sesión», desde el paso en que esté la
+    pantalla: después de un rechazo puede quedar en el del email o en el de la contraseña."""
+    clave = page.locator("#Password")
+    email = page.locator("#Username")
+    clave.or_(email).locator("visible=true").first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
+    aceptar_cookies()
+    if not clave.is_visible():
+        email.fill(usuario)
+        try:
+            page.click(".form-login-button-email", timeout=5000)
+        except Exception:
+            # El cartel de cookies llegó tarde y tapa el botón.
+            aceptar_cookies()
+            page.click(".form-login-button-email")
+        clave.wait_for(state="visible")
+    inyectar(page, "#Password", fuente, es_jit)
+    # Se espera a que la página conteste: si no, en un reintento se leería el
+    # rechazo anterior, que sigue en pantalla, como si fuera el nuevo.
+    try:
+        with page.expect_navigation(wait_until="commit", timeout=20000):
+            page.click(".form-login-button-password")
+    except PlaywrightTimeout:
+        pass  # No navegó o tarda: lo resuelve _esperar_adentro.
+
+
 def login_xubio(page, usuario, password, matar_popup, log: Callable[[str], None] = print):
     """Login completo contra connect.visma.com / Xubio.
 
@@ -160,19 +202,21 @@ def login_xubio(page, usuario, password, matar_popup, log: Callable[[str], None]
 
     # Sin esperas fijas: se sigue apenas aparece el campo de usuario (o el cartel de cookies).
     page.locator("#Username").or_(cookies).first.wait_for(timeout=config.PLAYWRIGHT_ESPERA_MS)
-    aceptar_cookies()
-    page.fill("#Username", usuario)
-    try:
-        page.click(".form-login-button-email", timeout=5000)
-    except Exception:
-        # El cartel de cookies llegó tarde y tapa el botón.
-        aceptar_cookies()
-        page.click(".form-login-button-email")
-    page.wait_for_selector("#Password", state="visible")
-    inyectar(page, "#Password", fuente, es_jit)
-    page.click(".form-login-button-password")
-
-    _esperar_adentro(page, log)
+    for intento in range(1, INTENTOS_CLAVE + 1):
+        _mandar_clave(page, usuario, fuente, es_jit, aceptar_cookies)
+        try:
+            _esperar_adentro(page, log)
+            break
+        except _ClaveRechazada as exc:
+            if intento == INTENTOS_CLAVE:
+                raise LoginError(
+                    f"{exc.mensaje} Se probó {INTENTOS_CLAVE} veces."
+                ) from exc
+            log(
+                "      [AVISO]: Xubio rechazó el inicio de sesión; a veces pasa con los datos bien. "
+                f"Se vuelve a apretar «Iniciar sesión» ({intento + 1}/{INTENTOS_CLAVE})..."
+            )
+            page.wait_for_timeout(PAUSA_REINTENTO_MS)
     matar_popup()
 
 
