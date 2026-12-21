@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urljoin
 
 from playwright.sync_api import Page, sync_playwright
@@ -22,8 +23,7 @@ from playwright.sync_api import Page, sync_playwright
 from ..core import config
 from ..core.errors import TimeoutDescarga
 from ..core.models import BotResult
-from .explorador import elegir_archivo
-from .navegador import como_fuente, lanzar, nuevo_contexto, oculto
+from .navegador import como_fuente, lanzar, nuevo_contexto
 from .xubio_common import (
     cambiar_empresa,
     crear_matar_popup,
@@ -281,12 +281,21 @@ def _resultado_importacion(marco) -> tuple[bool | None, str] | None:
     return None, f"Importación finalizada. Los primeros {len(filas)} de {total} salieron «Exitosa»: revisá el resto en Xubio."
 
 
-def _poner_archivo(page: Page, entrada, ruta: str, a_mano: bool, log: Callable[[str], None]) -> None:
-    """`a_mano`: por la ventana «Abrir» de Windows. Si no (Chrome oculto), directo al campo."""
-    if a_mano:
-        elegir_archivo(page, entrada, ruta, log=log)
-    else:
-        entrada.set_input_files(ruta)
+# El tipo que declara Chrome en Windows al elegir el archivo a mano. Playwright, conectado
+# al Chrome de la persona, mandaba «application/zip».
+_TIPOS = {".zip": "application/x-zip-compressed", ".xls": "application/vnd.ms-excel"}
+
+
+def _poner_archivo(entrada, ruta: str) -> None:
+    """Deja el archivo en el campo, sin ventanas ni carpetas de la persona: el contenido va
+    directo a la página, así que anda igual en la PC y en el servidor, y el archivo se puede
+    borrar enseguida."""
+    archivo = Path(ruta)
+    entrada.set_input_files({
+        "name": archivo.name,
+        "mimeType": _TIPOS.get(archivo.suffix.lower(), "application/octet-stream"),
+        "buffer": archivo.read_bytes(),
+    })
 
 
 def _tiene_archivo(entrada) -> bool:
@@ -302,7 +311,6 @@ def preparar_importacion_arca(
     ruta_zip: str,
     log: Callable[[str], None] = print,
     captura: str | None = None,
-    a_mano: bool = False,
 ) -> dict:
     """Abre la importación de Mis Comprobantes de la operación, carga el .zip y, en
     Compras, elige «Producto más usado», sin confirmar. Devuelve {"archivo_cargado",
@@ -330,7 +338,7 @@ def preparar_importacion_arca(
     page.wait_for_selector(_IFRAME_ARCA, timeout=config.PLAYWRIGHT_ESPERA_MS)
     marco = page.frame_locator(_IFRAME_ARCA)
     entrada = _abrir_formulario_nuevo(page, marco, log)
-    _poner_archivo(page, entrada, ruta_zip, a_mano, log)
+    _poner_archivo(entrada, ruta_zip)
 
     nombre = os.path.basename(ruta_zip)
     cargado = False
@@ -476,7 +484,6 @@ _SEGUIR_EN_PANTALLA = re.compile(r"^\s*(Confirmar|Aceptar|Continuar|Finalizar)\s
 def _guardar_resultado(page: Page, log: Callable[[str], None]) -> None:
     """Captura y HTML de lo que mostró Xubio al importar (con capturas habilitadas)."""
     from datetime import datetime
-    from pathlib import Path
 
     from .navegador import capturas_permitidas
 
@@ -500,7 +507,6 @@ def importar_arca(
     ruta_zip: str,
     log: Callable[[str], None] = print,
     espera_ms: int = ESPERA_RESULTADO_MS,
-    a_mano: bool = False,
 ) -> dict:
     """El recorrido completo: carga el .zip, aprieta «Importar» y espera lo que
     contesta Xubio. Devuelve lo de `preparar_importacion_arca` más:
@@ -509,7 +515,7 @@ def importar_arca(
       error) o None (no se reconoció la respuesta: hay que mirar en Xubio).
     - ``mensaje``: lo que mostró Xubio.
     """
-    salida = preparar_importacion_arca(page, operacion, ruta_zip, log=log, a_mano=a_mano)
+    salida = preparar_importacion_arca(page, operacion, ruta_zip, log=log)
     salida.update(importado=None, mensaje="")
     if not salida["boton_importar_habilitado"]:
         salida.update(importado=False, mensaje="Xubio no habilitó el botón «Importar» con este archivo.")
@@ -581,7 +587,7 @@ def _carteles(page: Page) -> list[str]:
     return textos
 
 
-def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Callable[[str], None] = print, a_mano: bool = False) -> dict:
+def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Callable[[str], None] = print) -> dict:
     """Abre «Importar > Desde Excel» de la operación y carga el .xls, sin importar."""
     if operacion not in _LISTADOS:
         raise ValueError(f"Operación desconocida: {operacion}")
@@ -598,7 +604,7 @@ def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Call
     page.locator("li:visible", has_text=re.compile(r"Desde Excel", re.IGNORECASE)).first.click(timeout=10000)
     entrada = page.locator("input[name='FILE_importar_xlsFile']").first
     entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    _poner_archivo(page, entrada, ruta_xls, a_mano, log)
+    _poner_archivo(entrada, ruta_xls)
     log(f"      [OK]: Archivo cargado: {os.path.basename(ruta_xls)}")
     boton = page.locator("a[wdgname='AplicacionImportar']:visible").first
     return {"archivo_cargado": True, "boton_importar_habilitado": bool(boton.count())}
@@ -610,11 +616,10 @@ def importar_excel(
     ruta_xls: str,
     log: Callable[[str], None] = print,
     espera_ms: int = ESPERA_RESULTADO_MS,
-    a_mano: bool = False,
 ) -> dict:
     """Carga el .xls en «Importar desde Excel», aprieta «Importar» y lee la
     respuesta. Igual que `importar_arca`: ``importado`` True, False o None."""
-    salida = abrir_importacion_excel(page, operacion, ruta_xls, log=log, a_mano=a_mano)
+    salida = abrir_importacion_excel(page, operacion, ruta_xls, log=log)
     salida.update(importado=None, mensaje="")
     if not salida["boton_importar_habilitado"]:
         salida.update(importado=False, mensaje="Xubio no mostró el botón «Importar».")
@@ -761,8 +766,6 @@ class SesionXubio:
         self.usuario = usuario or ""
         # None = lo que diga la configuración (oculto por defecto).
         self._visible = visible
-        # Con la ventana a la vista en Windows, el archivo se elige en el explorador.
-        self._a_mano = os.name == "nt" and not oculto(visible)
         self._fuente_pass, self._pass_jit = como_fuente(password)
         self.log = log
         # Playwright sync admite uno solo por hilo: si viene de afuera, no es nuestro.
@@ -837,7 +840,7 @@ class SesionXubio:
         carga el .zip, sin confirmar."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return preparar_importacion_arca(self._page, operacion, ruta_zip, log=self.log, captura=captura, a_mano=self._a_mano)
+        return preparar_importacion_arca(self._page, operacion, ruta_zip, log=self.log, captura=captura)
 
     def productos(self, operacion: str) -> list[dict]:
         """En la empresa activa: la lista de Producto/Servicio de Compras o Ventas."""
@@ -861,20 +864,20 @@ class SesionXubio:
         """En la empresa activa: abre «Importar > Desde Excel» y carga el .xls, sin importar."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return abrir_importacion_excel(self._page, operacion, ruta_xls, log=self.log, a_mano=self._a_mano)
+        return abrir_importacion_excel(self._page, operacion, ruta_xls, log=self.log)
 
     def importar_excel(self, operacion: str, ruta_xls: str) -> dict:
         """En la empresa activa: «Importar > Desde Excel» con el .xls, aprieta «Importar»."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return importar_excel(self._page, operacion, ruta_xls, log=self.log, a_mano=self._a_mano)
+        return importar_excel(self._page, operacion, ruta_xls, log=self.log)
 
     def importar_arca(self, operacion: str, ruta_zip: str) -> dict:
         """En la empresa activa: carga el .zip en «Importar desde Mis Comprobantes
         (ARCA)», aprieta «Importar» y devuelve lo que contestó Xubio."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return importar_arca(self._page, operacion, ruta_zip, log=self.log, a_mano=self._a_mano)
+        return importar_arca(self._page, operacion, ruta_zip, log=self.log)
 
     def descargar(
         self,

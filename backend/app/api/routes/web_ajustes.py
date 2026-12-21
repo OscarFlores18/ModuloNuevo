@@ -249,6 +249,8 @@ def sesion_modo() -> dict:
         "contadorweb": config.LOGIN and bool(ingreso.secreto_contadorweb()),
         # «Subir a Xubio» deja el archivo cargado y «Importar» lo aprieta la persona.
         "xubio_frena": not importa_solo("importar_excel"),
+        # En la PC el bot usa el Xubio abierto en el Chrome de la persona; en la web, el suyo.
+        "xubio_chrome_abierto": config.XUBIO_CHROME_ABIERTO,
         "xubio_frena_arca": not importa_solo("importar_arca"),
     }
 

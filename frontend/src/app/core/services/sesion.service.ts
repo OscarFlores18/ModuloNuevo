@@ -92,6 +92,8 @@ export class SesionService {
   readonly xubioFrena = signal(false);
   /** Lo mismo, en «Importar desde Mis Comprobantes (ARCA)». */
   readonly xubioFrenaArca = signal(false);
+  /** El bot usa el Xubio abierto en el Chrome de la persona (en la PC). En la web entra solo, desde el servidor. */
+  readonly xubioChromeAbierto = signal(false);
   private conLogin = false;
   /** Por qué no hay sesión (pase vencido, sin acceso...): se muestra en lugar de las pantallas. */
   readonly sinSesion = signal<string | null>(null);
@@ -111,11 +113,12 @@ export class SesionService {
     if (!this.navegador) return;
     const pase = this.sacarPaseDeLaDireccion();
     try {
-      const modo = await firstValueFrom(this.http.get<{ login: boolean; contadorweb: boolean; xubio_frena?: boolean; xubio_frena_arca?: boolean }>(`${environment.apiUrl}/sesion/modo`).pipe(timeout(ESPERA_MS)));
+      const modo = await firstValueFrom(this.http.get<{ login: boolean; contadorweb: boolean; xubio_frena?: boolean; xubio_frena_arca?: boolean; xubio_chrome_abierto?: boolean }>(`${environment.apiUrl}/sesion/modo`).pipe(timeout(ESPERA_MS)));
       this.conLogin = modo.login;
       this.contadorweb.set(modo.contadorweb);
       this.xubioFrena.set(modo.xubio_frena ?? false);
       this.xubioFrenaArca.set(modo.xubio_frena_arca ?? false);
+      this.xubioChromeAbierto.set(modo.xubio_chrome_abierto ?? false);
     } catch {
       // Sin backend todavía: lo que sigue avisa.
     }

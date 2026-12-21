@@ -68,6 +68,9 @@ interface ArchivoElegido {
     .fx-res-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 14px; font-size: 1rem; }
     .fx-op-titulo { margin: 10px 0 6px; font-size: .82rem; font-weight: 700; color: var(--color-tenue); }
     .fx-op-titulo:first-of-type { margin-top: 0; }
+    .fx-guardar { display: grid; gap: 6px; margin: 0 0 12px; padding: 0; border: 0; }
+    .fx-guardar label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+    .fx-guardar input { margin-top: 4px; accent-color: var(--color-acento); }
     .fx-subir-lista { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .fx-cargando { display: flex; align-items: center; gap: 10px; padding: 40px 0; justify-content: center; color: var(--color-tenue); font-weight: 600; }
     .fx-pasos { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 22px; }
@@ -186,7 +189,7 @@ interface ArchivoElegido {
     <section class="mf-panel" aria-labelledby="t-resultado" data-tour="resultado">
       <div class="fx-cab-der">
         <div class="min-w-0 flex-1">
-          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="«Subir a Xubio» usa la pestaña de Xubio que tenés abierta en Chrome: carga el archivo en «Importar desde Mis Comprobantes (ARCA)». La pestaña queda abierta para revisarlo." /></h2>
+          <h2 id="t-resultado" class="m-0 text-lg font-bold"><span class="mf-paso-num" aria-hidden="true">2</span>Subilos a Xubio<app-ayuda texto="El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y te avisa lo que contestó Xubio." /></h2>
           <p class="mf-sub m-0 mt-1">El bot los carga en Xubio por vos, o descargás el archivo para importarlo a mano.</p>
         </div>
         @if (precarga(); as p) {
@@ -280,7 +283,12 @@ interface ArchivoElegido {
                   <li class="fx-paso">
                     <span class="fx-num" aria-hidden="true">3</span>
                     <div class="min-w-0">
-                      <h3>Subilos<app-ayuda texto="Tené Xubio abierto en Chrome con tu sesión iniciada. El bot usa esa pestaña: carga el archivo en «Importar desde Mis Comprobantes (ARCA)». La primera vez hay que darle permiso en Chrome: entrá a chrome://inspect/#remote-debugging y tildá «Allow remote debugging for this browser instance»." /></h3>
+                      <h3>Subilos<app-ayuda [texto]="sesion.xubioChromeAbierto() ? ayudaChrome : ayudaWeb" /></h3>
+                      <fieldset class="fx-guardar" [disabled]="!!cargandoXubio()">
+                        <legend class="sr-only">Qué hacer con el archivo</legend>
+                        <label><input type="radio" [name]="'guardar-' + i" [checked]="!guardarArchivo()" (change)="guardarArchivo.set(false)" /><span><strong>Subir y borrar el archivo</strong><span class="mf-tenue block text-sm">Se usa solo para la subida y se borra al terminar.</span></span></label>
+                        <label><input type="radio" [name]="'guardar-' + i" [checked]="guardarArchivo()" (change)="guardarArchivo.set(true)" /><span><strong>Subir y guardar el archivo</strong><span class="mf-tenue block text-sm">Además, te queda descargado en tu computadora.</span></span></label>
+                      </fieldset>
                       <div class="fx-subir-lista">
                         @for (op of operacionesConZip(r); track op) {
                           @let clave = i + '-' + op;
@@ -307,7 +315,7 @@ interface ArchivoElegido {
                             <p class="m-0 text-sm" [style.color]="est.ok ? 'var(--color-ok-texto)' : 'var(--color-error)'">{{ est.texto }}</p>
                           }
                         }
-                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome{{ sesion.xubioFrenaArca() ? ' y frena antes de «Importar»: lo revisás y lo apretás vos' : ' y aprieta «Importar» solo' }}.</span>
+                        <span class="mf-tenue text-sm">{{ sesion.xubioChromeAbierto() ? 'El bot usa el Xubio que tenés abierto en Chrome' : 'El bot entra a Xubio por su cuenta' }}{{ sesion.xubioFrenaArca() ? ' y frena antes de «Importar»: lo revisás y lo apretás vos' : ' y aprieta «Importar» solo' }}.</span>
                       </div>
                     </div>
                   </li>
@@ -371,6 +379,11 @@ export class ConvertirPantalla {
   protected readonly cargados = signal<Record<string, true>>({});
   /** Los que ya quedaron como subidos en el historial del control. */
   protected readonly anotados = signal<Record<string, true>>({});
+  protected readonly ayudaChrome =
+    'Tené Xubio abierto en Chrome con tu sesión iniciada: el bot usa esa pestaña. La primera vez hay que darle permiso en Chrome: entrá a chrome://inspect/#remote-debugging y tildá «Allow remote debugging for this browser instance».';
+  protected readonly ayudaWeb = 'El bot entra a Xubio desde el servidor, con el usuario y la contraseña guardados. No usa tu Chrome ni tus carpetas.';
+  /** «Subir y guardar»: además de subirlo, el navegador lo descarga. Si no, no queda copia. */
+  protected readonly guardarArchivo = signal(false);
   protected readonly estadoXubio = signal<Record<string, { ok: boolean; texto: string }>>({});
   /** «⬆ Subir a Xubio» desde un control: lo tildado ahí, ya convertido en el paso 2. */
   protected readonly precarga = signal<Precarga | null>(null);
@@ -481,19 +494,27 @@ export class ConvertirPantalla {
     const clave = `${i}-${op}`;
     if (!zip || !empresa || this.cargandoXubio() || this.cargados()[clave]) return;
     const frena = this.sesion.xubioFrenaArca();
+    const guardar = this.guardarArchivo();
     const seguir = await this.alertas.confirmar(
       `Subir ${op} a Xubio`,
       `Se van a ${frena ? 'cargar' : 'importar'} ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,
       'Subir a Xubio',
       [
-        'Tené Xubio abierto en Chrome, con tu sesión iniciada. Si tenés algo sin guardar en esa pestaña, guardalo antes.',
-        'Si Chrome pregunta si permitís la conexión, tocá «Permitir».',
-        `El bot usa esa pestaña y carga el archivo en «Importar desde Mis Comprobantes (ARCA)»: no la toques mientras trabaja. ${frena ? 'Frena antes de «Importar»: lo revisás y lo apretás vos.' : 'Aprieta «Importar» solo.'}`,
+        ...(this.sesion.xubioChromeAbierto()
+          ? [
+              'Tené Xubio abierto en Chrome, con tu sesión iniciada. Si tenés algo sin guardar en esa pestaña, guardalo antes.',
+              'Si Chrome pregunta si permitís la conexión, tocá «Permitir».',
+              'El bot usa esa pestaña: no la toques mientras trabaja.',
+            ]
+          : ['El bot entra a Xubio por su cuenta, con el usuario guardado: no hace falta que lo tengas abierto.']),
+        guardar ? 'El archivo se descarga en tu computadora.' : 'El archivo se borra al terminar.',
+        `Carga el archivo en «Importar desde Mis Comprobantes (ARCA)». ${frena ? 'Frena antes de «Importar»: lo revisás y lo apretás vos.' : 'Aprieta «Importar» solo.'}`,
         ...(frena ? ['Si en Xubio quedó una carga anterior sin importar, apretá «Importar» ahí antes de seguir: el bot usa la misma pestaña.'] : []),
         'Si ya los importaste, no lo hagas de nuevo (quedarían repetidos).',
       ],
     );
     if (!seguir) return;
+    if (guardar) this.bajar(zip, 'application/zip');
     this.cargandoXubio.set(clave);
     const anotar = (resultado: 'importado' | 'cargado' | 'revisar') =>
       this.subidas.anotar({ empresa, operacion: op, comprobantes: r.partidas[op] ?? 0, periodo: r.periodo ?? '', resultado });
