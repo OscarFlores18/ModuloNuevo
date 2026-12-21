@@ -145,7 +145,7 @@ Queda en <http://localhost:4210> y consume la API de `http://localhost:8000/api`
 | `MODULONUEVO_ARCA_RENOVAR_MIN` | `50` | a los cuántos minutos se renueva el login de ARCA |
 | `MODULONUEVO_HEADLESS` | `1` | los bots corren ocultos; `0` muestra la ventana de Chrome con su recorrido (para ver qué hace un bot o completar un captcha). «Cargar en Xubio» la abre si hay que apretar «Importar» |
 | `MODULONUEVO_XUBIO_CHROME_ABIERTO` | igual que `SOLO_LOCAL` | «Subir a Xubio» usa la pestaña de Xubio que la persona tiene abierta en su Chrome (una vez: `chrome://inspect/#remote-debugging` > «Allow remote debugging for this browser instance»). `0`: el bot abre su propia ventana e inicia sesión |
-| `MODULONUEVO_XUBIO_IMPORTAR` | `0` en la PC; `1` en el servidor (Chrome corre oculto) | `0`: «Subir a Xubio» carga el archivo y frena antes de «Importar», que lo aprieta la persona. `1`: lo aprieta el bot |
+| `MODULONUEVO_XUBIO_IMPORTAR` | Mis Comprobantes (ARCA): `1`. Excel del Conversor: `0` en la PC, `1` en el servidor | `0`: el bot carga el archivo y frena antes de «Importar», que lo aprieta la persona. `1`: lo aprieta el bot. Si se define, vale para los dos |
 | `MODULONUEVO_VIEWPORT` | `1366x768` | resolución fija de la página de los bots |
 | `MODULONUEVO_ESPERA_S` | `30` | cuánto esperan los bots a que ARCA o Xubio carguen una página o abran una pestaña (las descargas, hasta 90 s) |
 | `MODULONUEVO_CHROME_CHANNEL` | `chrome` | canal de Chromium; vacío usa el que instala Playwright |

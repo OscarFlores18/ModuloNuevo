@@ -232,7 +232,9 @@ def test_frena_salvo_que_lo_prendan(monkeypatch, valor, esperado):
         monkeypatch.delenv("MODULONUEVO_XUBIO_IMPORTAR", raising=False)
     else:
         monkeypatch.setenv("MODULONUEVO_XUBIO_IMPORTAR", valor)
-    assert srv.importa_solo() is esperado
+    assert srv.importa_solo("importar_excel") is esperado
+    # Mis Comprobantes (ARCA) importa solo, salvo que la variable diga que no.
+    assert srv.importa_solo("importar_arca") is (esperado or not valor)
 
 
 def test_en_el_servidor_importa_solo(monkeypatch):
@@ -242,6 +244,6 @@ def test_en_el_servidor_importa_solo(monkeypatch):
     monkeypatch.setattr(srv.config, "XUBIO_CHROME_ABIERTO", False)
     entorno = {}
     monkeypatch.setattr(srv, "os", SimpleNamespace(name="posix", getenv=lambda k, d="": entorno.get(k, d)))
-    assert srv.importa_solo() is True
+    assert srv.importa_solo("importar_excel") is True
     entorno["MODULONUEVO_XUBIO_IMPORTAR"] = "0"
-    assert srv.importa_solo() is False
+    assert srv.importa_solo("importar_excel") is False

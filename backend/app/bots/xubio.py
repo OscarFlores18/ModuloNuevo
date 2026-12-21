@@ -203,59 +203,82 @@ _IMPORTACION = {
 }
 
 
-_MAS_USADO = re.compile(r"productos?\s+m[aá]s\s+usado|m[aá]s\s+usado", re.IGNORECASE)
-_ASIGNACION = re.compile(r"asignaci[oó]n\s+de(?:l|\s+los)?\s+productos?", re.IGNORECASE)
+# La pantalla (Angular Material, vista el 2026-12-21) abre el formulario vacío y
+# enseguida lo cambia por el resultado de la última importación, con «Nueva
+# Importación». Lo que se cargue antes de ese cambio se pierde.
+_IFRAME_ARCA = "iframe[src*='importacion-csv-afip']"
+_MAS_USADO = re.compile(r"^\s*Producto m[aá]s usado\s*$", re.IGNORECASE)
+_ASIGNACION = re.compile(r"Asignaci[oó]n de producto", re.IGNORECASE)
 ESPERA_ASIGNACION_S = 10
+ESPERA_ULTIMA_S = 8
 
 
-def _marcar_mas_usado(marco) -> bool:
-    """Un intento de dejar «Producto más usado»: lista, opción con círculo o desplegable propio."""
-    listas = marco.locator("select")
-    for i in range(listas.count()):
-        lista = listas.nth(i)
-        opcion = lista.locator("option", has_text=_MAS_USADO).first
-        if opcion.count():
-            indice = opcion.evaluate("o => o.index")
-            # force: la lista puede estar oculta detrás de un desplegable dibujado.
-            lista.select_option(index=indice, force=True, timeout=5000)
-            return lista.evaluate("s => s.selectedIndex") == indice
-    circulo = marco.get_by_role("radio", name=_MAS_USADO).first
-    if circulo.count():
-        if not circulo.is_checked():
-            circulo.check(force=True, timeout=5000)
-        return circulo.is_checked()
-    opcion = marco.get_by_text(_MAS_USADO).locator("visible=true").first
-    if opcion.count():
-        opcion.click(timeout=5000)
-        return True
-    # Desplegable cerrado: se abre el que sigue al título y se busca la opción.
-    titulo = marco.get_by_text(_ASIGNACION).locator("visible=true").last
-    if titulo.count():
-        control = titulo.locator(
-            "xpath=following::*[@role='combobox' or @aria-haspopup or self::input[not(@type='file' or @type='hidden')]][1]"
-        )
-        if control.count():
-            control.first.click(timeout=5000)
-            opcion.wait_for(timeout=3000)
-            opcion.click(timeout=5000)
-            return True
-    return False
+def _ruta_del_marco(page: Page) -> str:
+    return next((f.url.split("?")[0].rstrip("/") for f in page.frames if "importacion-csv-afip" in (f.url or "")), "")
+
+
+def _boton_nueva(marco):
+    return marco.locator("button:visible", has_text=re.compile(r"Nueva Importaci[oó]n", re.IGNORECASE)).first
+
+
+def _abrir_formulario_nuevo(page: Page, marco, log: Callable[[str], None]):
+    """Espera a que la pantalla quede quieta y deja el formulario vacío. Devuelve el campo del archivo."""
+    entrada = marco.locator("input[type='file']").first
+    entrada.or_(_boton_nueva(marco)).first.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
+    limite = time.monotonic() + ESPERA_ULTIMA_S
+    # «/-1» es el formulario nuevo; sin importaciones anteriores no cambia nada y se sigue.
+    while time.monotonic() < limite and not _ruta_del_marco(page).endswith("/-1"):
+        if _boton_nueva(marco).count():
+            log("      [INFO]: Xubio mostró la importación anterior: se abre «Nueva Importación».")
+            _boton_nueva(marco).click(timeout=10000)
+            _boton_nueva(marco).wait_for(state="hidden", timeout=10000)
+            break
+        page.wait_for_timeout(250)
+    entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
+    return entrada
 
 
 def elegir_producto_mas_usado(page: Page, marco, log: Callable[[str], None] = print) -> bool:
-    """En «Asignación de producto» elige siempre «Producto más usado». False si no se pudo."""
+    """En «Asignación de producto» deja siempre «Producto más usado». False si no se pudo."""
+    lista = marco.get_by_role("combobox", name=_ASIGNACION).first
     limite = time.monotonic() + ESPERA_ASIGNACION_S
     while True:
         try:
-            if _marcar_mas_usado(marco):
+            if _MAS_USADO.match(lista.inner_text(timeout=2000)):
                 log("      [OK]: Asignación de producto: «Producto más usado».")
                 return True
+            if lista.get_attribute("aria-expanded") != "true":
+                lista.click(timeout=3000)
+            marco.get_by_role("option", name=_MAS_USADO).locator("visible=true").first.click(timeout=3000)
         except Exception:
             pass  # La pantalla se estaba redibujando: se prueba de nuevo.
         if time.monotonic() > limite:
-            log("      [AVISO]: No se encontró «Producto más usado» en la asignación de producto.")
+            log("      [AVISO]: No se pudo elegir «Producto más usado» en la asignación de producto.")
             return False
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(300)
+
+
+def _resultado_importacion(marco) -> tuple[bool | None, str] | None:
+    """La tabla de «Importación finalizada»: (True, …) si todos salieron «Exitosa»,
+    (False, …) si ninguno, (None, …) si algunos. None mientras no terminó."""
+    if not marco.get_by_text(re.compile(r"Importaci[oó]n finalizada", re.IGNORECASE)).count():
+        return None
+    filas = marco.locator("body").evaluate(
+        """b => [...b.querySelectorAll('.ag-row')].map(f => ['numerodocumento', 'estado'].map(
+          c => (f.querySelector(`[col-id="${c}"]`)?.innerText || '').split('\\n')[0].trim())).filter(f => f[1])"""
+    )
+    if not filas:
+        return None  # la tabla todavía está cargando
+    progreso = re.search(r"/\s*(\d+)", marco.locator(".nroProgreso").first.inner_text(timeout=2000))
+    total = max(int(progreso[1]) if progreso else 0, len(filas))
+    mal = [f"{numero}: {estado}" for numero, estado in filas if not re.match(r"exitos", estado, re.IGNORECASE)]
+    if not mal and total == len(filas):
+        return True, f"Importación finalizada: {total} de {total} con estado «Exitosa»."
+    if len(mal) == total:
+        return False, "Importación finalizada sin importar ninguno. " + "; ".join(mal)
+    if mal:
+        return None, "Importación finalizada con problemas en: " + "; ".join(mal)
+    return None, f"Importación finalizada. Los primeros {len(filas)} de {total} salieron «Exitosa»: revisá el resto en Xubio."
 
 
 def _poner_archivo(page: Page, entrada, ruta: str, a_mano: bool, log: Callable[[str], None]) -> None:
@@ -304,10 +327,9 @@ def preparar_importacion_arca(
     page.locator("li:visible", has_text=re.compile(r"Desde Mis Comprobantes", re.IGNORECASE)).first.click(timeout=10000)
 
     # El formulario vive en un iframe de app.xubio.com.
-    page.wait_for_selector("iframe[src*='importacion-csv-afip']", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    marco = page.frame_locator("iframe[src*='importacion-csv-afip']")
-    entrada = marco.locator("input[type='file']")
-    entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
+    page.wait_for_selector(_IFRAME_ARCA, timeout=config.PLAYWRIGHT_ESPERA_MS)
+    marco = page.frame_locator(_IFRAME_ARCA)
+    entrada = _abrir_formulario_nuevo(page, marco, log)
     _poner_archivo(page, entrada, ruta_zip, a_mano, log)
 
     nombre = os.path.basename(ruta_zip)
@@ -391,7 +413,7 @@ ESPERA_RESULTADO_MS = 120_000
 
 _JS_TEXTO_VISIBLE = r"""() => {
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const sel = '[role=alert], [role=dialog], .modal, .alert, .toast, .notification, .swal2-popup, '
+  const sel = '[role=alert], [role=dialog], mat-snack-bar-container, .modal, .alert, .toast, .notification, .swal2-popup, '
     + '[class*=mensaje], [class*=message], [class*=result], [class*=resultado], [class*=error], [class*=success], [class*=exito]';
   const textos = [];
   for (const el of document.querySelectorAll(sel)) {
@@ -496,7 +518,7 @@ def importar_arca(
         salida.update(importado=False, mensaje="No se pudo elegir «Producto más usado» en la asignación de producto: no se importó nada.")
         return salida
 
-    marco = page.frame_locator("iframe[src*='importacion-csv-afip']")
+    marco = page.frame_locator(_IFRAME_ARCA)
     boton = marco.locator("button", has_text=re.compile(r"^\s*Importar\s*$")).first
     antes = set(_textos_visibles(page))
     # Un confirm() nativo también se acepta: la persona ya confirmó en la app.
@@ -510,7 +532,11 @@ def importar_arca(
     while time.monotonic() < limite:
         page.wait_for_timeout(700)
         nuevos = [t for t in _textos_visibles(page) if t not in antes]
-        decision = clasificar_respuesta(nuevos)
+        try:
+            decision = _resultado_importacion(marco)
+        except Exception:
+            decision = None  # la pantalla se estaba redibujando
+        decision = decision or clasificar_respuesta(nuevos)
         if decision is not None:
             salida.update(importado=decision[0], mensaje=decision[1])
             break

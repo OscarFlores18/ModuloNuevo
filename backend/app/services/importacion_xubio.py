@@ -3,15 +3,13 @@
 Usa la pestaña de Xubio que la persona tiene abierta en su Chrome (con
 ``MODULONUEVO_XUBIO_CHROME_ABIERTO=0``, y en el servidor, abre un Chrome propio e
 inicia sesión), entra a la empresa del cliente y, en Compras/Ventas >
-Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación y **frena antes de «Importar»**:
-lo revisa y lo aprieta la persona. En la PC el archivo se deja en Descargas y se elige
+Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación, aprieta «Importar» y lee lo que contesta Xubio. En la PC el archivo se deja en Descargas y se elige
 desde ahí en la ventana «Abrir» de Windows, como a mano (`bots/explorador.py`); en
 Compras se marca siempre «Producto más usado». El Chrome de la persona nunca se cierra; el propio del bot, sí
 cuando la persona lo cierra o a los 15 minutos.
 
-Con ``MODULONUEVO_XUBIO_IMPORTAR=1`` el bot aprieta «Importar» y lee lo que contesta
-Xubio. También en el servidor de la página (salvo con la variable en 0): ahí Chrome
-corre oculto y nadie podría apretarlo.
+El Excel del Conversor (Importar > Desde Excel) frena antes de «Importar» en la PC. Con
+``MODULONUEVO_XUBIO_IMPORTAR=0`` frenan los dos; con ``1`` el bot lo aprieta en los dos.
 """
 
 from __future__ import annotations
@@ -44,13 +42,14 @@ VER_RESULTADO_S = 5
 _en_curso = threading.Lock()
 
 
-def importa_solo() -> bool:
-    """¿El bot aprieta «Importar»? En la PC no: frena con el archivo cargado, salvo
-    con la variable en 1. Sin la variable, solo donde nadie ve el Chrome (el servidor)."""
+def importa_solo(accion: str = "importar_arca") -> bool:
+    """¿El bot aprieta «Importar»? La variable manda (1 o 0) para todo. Sin ella, en Mis
+    Comprobantes (ARCA) sí; el Excel del Conversor frena con el archivo cargado, salvo
+    donde nadie ve el Chrome (el servidor)."""
     valor = os.getenv("MODULONUEVO_XUBIO_IMPORTAR", "").strip().lower()
     if valor:
         return valor in ("1", "true", "si", "sí", "yes")
-    return not (config.XUBIO_CHROME_ABIERTO or os.name == "nt")
+    return accion == "importar_arca" or not (config.XUBIO_CHROME_ABIERTO or os.name == "nt")
 
 
 class ErrorImportacion(Exception):
@@ -199,7 +198,7 @@ def _correr(
         registro.append(m)
         log(m)
 
-    importar = importa_solo()
+    importar = importa_solo(accion)
 
     def nueva_sesion() -> SesionXubio:
         if abierto:
@@ -230,10 +229,14 @@ def _correr(
                     salida.update(importado=None, frenado=True, mensaje=(
                         "Archivo cargado en Xubio. Revisalo en la ventana de Chrome y apretá «Importar»."
                         if salida.get("boton_importar_habilitado")
-                        else "Xubio no habilitó «Importar» con este archivo: revisalo en la ventana de Chrome."
+                        else "NO se subió: Xubio no habilitó «Importar». " + (
+                            "El archivo quedó elegido en la pantalla, pero no se importó nada."
+                            if salida.get("archivo_cargado")
+                            else "El archivo tampoco quedó elegido en la pantalla."
+                        )
                     ))
                     if not salida.get("producto_asignado", True):
-                        salida["mensaje"] += " Antes elegí «Producto más usado» en la asignación de producto: el bot no lo encontró."
+                        salida["mensaje"] += " Falta elegir «Producto más usado» en la asignación de producto: el bot no lo encontró."
                     anotar(f"      [INFO]: {salida['mensaje']}")
                 if abierto:
                     return  # el bot se desconecta y la pestaña queda como está

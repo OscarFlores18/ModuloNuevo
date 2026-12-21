@@ -307,7 +307,7 @@ interface ArchivoElegido {
                             <p class="m-0 text-sm" [style.color]="est.ok ? 'var(--color-ok-texto)' : 'var(--color-error)'">{{ est.texto }}</p>
                           }
                         }
-                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome{{ sesion.xubioFrena() ? ' y frena antes de «Importar»: lo revisás y lo apretás vos' : ' y aprieta «Importar» solo' }}.</span>
+                        <span class="mf-tenue text-sm">El bot usa el Xubio que tenés abierto en Chrome{{ sesion.xubioFrenaArca() ? ' y frena antes de «Importar»: lo revisás y lo apretás vos' : ' y aprieta «Importar» solo' }}.</span>
                       </div>
                     </div>
                   </li>
@@ -473,14 +473,14 @@ export class ConvertirPantalla {
     }
   }
 
-  /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» y frena antes de «Importar» (en el servidor lo aprieta y avisa lo que dijo Xubio). */
+  /** El bot carga el archivo en «Importar desde Mis Comprobantes (ARCA)» aprieta «Importar» y avisa lo que dijo Xubio (o frena antes, si está configurado así). */
   protected async cargarEnXubio(r: ResultadoConversion, i: number, op: 'Ventas' | 'Compras'): Promise<void> {
     if (!this.perspectiva.canEdit()) return;
     const empresa = this.empresaDe(r, i);
     const zip = r.zips[op];
     const clave = `${i}-${op}`;
     if (!zip || !empresa || this.cargandoXubio() || this.cargados()[clave]) return;
-    const frena = this.sesion.xubioFrena();
+    const frena = this.sesion.xubioFrenaArca();
     const seguir = await this.alertas.confirmar(
       `Subir ${op} a Xubio`,
       `Se van a ${frena ? 'cargar' : 'importar'} ${r.partidas[op]} ${r.partidas[op] === 1 ? 'comprobante' : 'comprobantes'} de ${op} en la empresa «${empresa}».`,

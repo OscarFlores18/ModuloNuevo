@@ -420,7 +420,7 @@ def cargar_en_xubio(
     creds: CredencialesXubioRepository = Depends(get_credenciales_xubio),
 ) -> dict:
     """Abre Xubio, va a «Importar desde Mis Comprobantes (ARCA)» de la operación,
-    carga el archivo y frena antes de «Importar» (ver `importa_solo`)."""
+    carga el archivo y aprieta «Importar» (ver `importa_solo`)."""
     try:
         datos = base64.b64decode(body.zip, validate=True)
     except (binascii.Error, ValueError) as exc:

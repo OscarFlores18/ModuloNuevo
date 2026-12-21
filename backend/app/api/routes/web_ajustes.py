@@ -248,7 +248,8 @@ def sesion_modo() -> dict:
         "login": config.LOGIN,
         "contadorweb": config.LOGIN and bool(ingreso.secreto_contadorweb()),
         # «Subir a Xubio» deja el archivo cargado y «Importar» lo aprieta la persona.
-        "xubio_frena": not importa_solo(),
+        "xubio_frena": not importa_solo("importar_excel"),
+        "xubio_frena_arca": not importa_solo("importar_arca"),
     }
 
 

@@ -100,6 +100,15 @@ def _nunca_xubio_de_verdad(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _descargas_de_prueba(monkeypatch, tmp_path_factory):
+    """Lo que se sube a Xubio pasa por Descargas: en los tests, a una carpeta de prueba."""
+    from backend.app.bots import explorador
+
+    carpeta = tmp_path_factory.mktemp("descargas")
+    monkeypatch.setattr(explorador, "carpeta_descargas", lambda: carpeta)
+
+
+@pytest.fixture(autouse=True)
 def _internet_sin_salir_a_la_red(monkeypatch):
     """El control prueba si la PC tiene internet: en los tests no se sale a la red."""
     from backend.app.core import mensajes_bot

@@ -16,7 +16,7 @@ import pytest
 
 from backend.app.bots import xubio
 
-PRINCIPAL = """<!doctype html><html><body>
+PRINCIPAL = """<!doctype html><html><meta charset="utf-8"><body>
 <nav><a href="#" id="menu">Compras</a></nav>
 <div id="sub" hidden><a href="#" id="listado">Comprobantes de Compra</a></div>
 <div id="pantalla" hidden>
@@ -35,21 +35,35 @@ PRINCIPAL = """<!doctype html><html><body>
   };
 </script></body></html>"""
 
-# RESULTADO lo reemplaza cada prueba: lo que «Xubio» contesta al importar.
-IFRAME = """<!doctype html><html><body>
-<input type="file" id="archivo">
-<p id="nombre"></p>
-<label>Asignación de producto <select id="asignacion"><option>Elegir</option><option>Producto por defecto</option><option>Producto más usado</option></select></label>
-<button id="importar" disabled>Importar</button>
+# Como la pantalla real (2026-12-21): abre el formulario, al rato lo cambia por la
+# última importación, y «Nueva Importación» trae otro vacío. RESULTADO lo reemplaza
+# cada prueba: un cartel, o «TABLA:estado,estado» para la tabla del final.
+IFRAME = """<!doctype html><html><meta charset="utf-8"><body><div id="app"></div>
 <div id="modal" role="dialog" hidden>¿Desea importar los comprobantes? <button id="si">Aceptar</button></div>
 <div id="res" class="alert" hidden></div>
 <script>
-  archivo.onchange = () => { nombre.textContent = archivo.files[0].name; importar.disabled = false; };
-  importar.onclick = () => { modal.hidden = false; };
+  const tabla = (estados) => `<h5 class="nroProgreso">${estados.length} / ${estados.length}</h5><h6>Importación finalizada</h6>
+    <button id="nueva">Nueva Importación</button>` + estados.map((e, i) => `<div class="ag-row">
+    <div col-id="numerodocumento">FC A-${i}</div><div col-id="estado"><span>${e}</span><br>icono</div></div>`).join('');
+  const mostrar = (estados) => { app.innerHTML = tabla(estados); nueva.onclick = () => { history.pushState({}, '', '/importacion-csv-afip/-1'); formulario(); }; };
+  function formulario() {
+    app.innerHTML = `<input type="file" id="archivo"><span class="filename"></span>
+      <label id="rotulo">Asignación de producto</label>
+      <div role="combobox" id="asignacion" aria-labelledby="rotulo" aria-expanded="false">Producto genérico</div>
+      <div id="ops" role="listbox" hidden><div role="option">Producto genérico</div><div role="option">Producto más usado</div></div>
+      <button id="importar" disabled>Importar</button>`;
+    archivo.onchange = () => { app.querySelector('.filename').textContent = archivo.files[0].name; importar.disabled = false; };
+    asignacion.onclick = () => { ops.hidden = false; asignacion.setAttribute('aria-expanded', 'true'); };
+    for (const o of ops.children) o.onclick = () => { asignacion.textContent = o.textContent; ops.hidden = true; asignacion.setAttribute('aria-expanded', 'false'); };
+    importar.onclick = () => { modal.hidden = false; };
+  }
   si.onclick = () => {
     modal.hidden = true;
-    setTimeout(() => { res.textContent = 'RESULTADO'; res.hidden = false; }, 400);
+    const r = 'RESULTADO';
+    setTimeout(() => { if (r.startsWith('TABLA:')) mostrar(r.slice(6).split(',')); else { res.textContent = r; res.hidden = false; } }, 400);
   };
+  formulario();
+  setTimeout(() => mostrar(['Exitosa']), 1000);
 </script></body></html>"""
 
 
@@ -97,7 +111,18 @@ def test_aprieta_importar_confirma_y_lee_el_resultado(pagina, tmp_path):
     assert r["mensaje"] == "Se importaron 2 comprobantes correctamente."
     assert any("pidió confirmar" in linea for linea in registro)
     marco = pagina.frame_locator("iframe")
-    assert marco.locator("#asignacion").evaluate("s => s.selectedOptions[0].text") == "Producto más usado"
+    assert marco.locator("#asignacion").inner_text() == "Producto más usado"
+
+
+@pytest.mark.parametrize("estados,importado", [("Exitosa,Exitosa", True), ("Exitosa,Fallida", None), ("Fallida", False)])
+def test_lee_la_tabla_del_final(pagina, tmp_path, estados, importado):
+    """El archivo va en «Nueva Importación», no en la pantalla de la importación anterior."""
+    _servir(pagina, f"TABLA:{estados}")
+    pagina.goto("https://xubio.test/NXV/")
+    registro: list[str] = []
+    r = xubio.importar_arca(pagina, "Compras", _zip(tmp_path), log=registro.append, espera_ms=15_000)
+    assert r["importado"] is importado and "Importación finalizada" in r["mensaje"]
+    assert any("Nueva Importación" in linea for linea in registro)
 
 
 def test_sin_producto_mas_usado_no_importa(pagina, tmp_path, monkeypatch):
