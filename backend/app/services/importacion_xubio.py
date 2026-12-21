@@ -4,7 +4,9 @@ Usa la pestaña de Xubio que la persona tiene abierta en su Chrome (con
 ``MODULONUEVO_XUBIO_CHROME_ABIERTO=0``, y en el servidor, abre un Chrome propio e
 inicia sesión), entra a la empresa del cliente y, en Compras/Ventas >
 Comprobantes > Acciones > Importar > Desde Mis Comprobantes (ARCA), carga el .zip con el CSV de esa operación y **frena antes de «Importar»**:
-lo revisa y lo aprieta la persona. El Chrome de la persona nunca se cierra; el propio del bot, sí
+lo revisa y lo aprieta la persona. En la PC el archivo se deja en Descargas y se elige
+desde ahí en la ventana «Abrir» de Windows, como a mano (`bots/explorador.py`); en
+Compras se marca siempre «Producto más usado». El Chrome de la persona nunca se cierra; el propio del bot, sí
 cuando la persona lo cierra o a los 15 minutos.
 
 Con ``MODULONUEVO_XUBIO_IMPORTAR=1`` el bot aprieta «Importar» y lee lo que contesta
@@ -24,6 +26,7 @@ import zipfile
 from pathlib import Path
 
 from ..auditor.csv_arca import PREFIJO_CSV
+from ..bots.explorador import guardar_en_descargas
 from ..bots.xubio import SesionXubio
 from ..bots.xubio_abierto import SesionXubioAbierta
 from ..core import config
@@ -177,9 +180,12 @@ def _correr(
         raise ErrorImportacion("Ya hay una carga en Xubio en curso: esperá a que termine (o cerrá la ventana de Chrome que abrió el bot).", 409)
 
     try:
-        carpeta = Path(tempfile.mkdtemp(prefix="xubio-importar-"))
-        ruta_zip = carpeta / nombre_archivo
-        ruta_zip.write_bytes(contenido)
+        en_descargas = os.name == "nt"
+        if en_descargas:
+            ruta_zip = guardar_en_descargas(nombre_archivo, contenido)
+        else:
+            ruta_zip = Path(tempfile.mkdtemp(prefix="xubio-importar-")) / nombre_archivo
+            ruta_zip.write_bytes(contenido)
     except OSError as exc:
         # Sin esto el bloqueo quedaba tomado y ninguna carga más andaba hasta reiniciar.
         bloqueo.release()
@@ -203,9 +209,11 @@ def _correr(
         return SesionXubio(cred.usuario, cred.clave, log=anotar, visible=True if os.name == "nt" else None)
 
     def borrar_archivo() -> None:
+        if en_descargas:
+            return  # queda en Descargas, como cualquier archivo que baja la persona
         try:
             ruta_zip.unlink(missing_ok=True)
-            carpeta.rmdir()
+            ruta_zip.parent.rmdir()
         except OSError:
             pass
 
@@ -224,6 +232,8 @@ def _correr(
                         if salida.get("boton_importar_habilitado")
                         else "Xubio no habilitó «Importar» con este archivo: revisalo en la ventana de Chrome."
                     ))
+                    if not salida.get("producto_asignado", True):
+                        salida["mensaje"] += " Antes elegí «Producto más usado» en la asignación de producto: el bot no lo encontró."
                     anotar(f"      [INFO]: {salida['mensaje']}")
                 if abierto:
                     return  # el bot se desconecta y la pestaña queda como está

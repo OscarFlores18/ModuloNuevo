@@ -39,6 +39,7 @@ PRINCIPAL = """<!doctype html><html><body>
 IFRAME = """<!doctype html><html><body>
 <input type="file" id="archivo">
 <p id="nombre"></p>
+<label>Asignación de producto <select id="asignacion"><option>Elegir</option><option>Producto por defecto</option><option>Producto más usado</option></select></label>
 <button id="importar" disabled>Importar</button>
 <div id="modal" role="dialog" hidden>¿Desea importar los comprobantes? <button id="si">Aceptar</button></div>
 <div id="res" class="alert" hidden></div>
@@ -95,6 +96,17 @@ def test_aprieta_importar_confirma_y_lee_el_resultado(pagina, tmp_path):
     assert r["importado"] is True
     assert r["mensaje"] == "Se importaron 2 comprobantes correctamente."
     assert any("pidió confirmar" in linea for linea in registro)
+    marco = pagina.frame_locator("iframe")
+    assert marco.locator("#asignacion").evaluate("s => s.selectedOptions[0].text") == "Producto más usado"
+
+
+def test_sin_producto_mas_usado_no_importa(pagina, tmp_path, monkeypatch):
+    monkeypatch.setattr(xubio, "ESPERA_ASIGNACION_S", 1)
+    monkeypatch.setitem(globals(), "IFRAME", IFRAME.replace("Producto más usado", "Otro"))
+    _servir(pagina, "Se importaron 2 comprobantes correctamente.")
+    pagina.goto("https://xubio.test/NXV/")
+    r = xubio.importar_arca(pagina, "Compras", _zip(tmp_path), log=lambda _: None, espera_ms=4_000)
+    assert r["importado"] is False and "Producto más usado" in r["mensaje"]
 
 
 def test_si_xubio_da_error_lo_dice(pagina, tmp_path):

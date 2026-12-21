@@ -79,7 +79,7 @@ class SesionXubioAbierta(SesionXubio):
     """La misma interfaz que `SesionXubio`, sobre la pestaña de Xubio de la persona."""
 
     def __init__(self, log: Callable[[str], None] = print, destino: str = "chrome") -> None:
-        super().__init__("", "", log=log)
+        super().__init__("", "", log=log, visible=True)
         self._destino = destino
 
     def abrir(self) -> "SesionXubioAbierta":

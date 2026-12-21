@@ -22,7 +22,8 @@ from playwright.sync_api import Page, sync_playwright
 from ..core import config
 from ..core.errors import TimeoutDescarga
 from ..core.models import BotResult
-from .navegador import como_fuente, lanzar, nuevo_contexto
+from .explorador import elegir_archivo
+from .navegador import como_fuente, lanzar, nuevo_contexto, oculto
 from .xubio_common import (
     cambiar_empresa,
     crear_matar_popup,
@@ -202,15 +203,87 @@ _IMPORTACION = {
 }
 
 
+_MAS_USADO = re.compile(r"productos?\s+m[aá]s\s+usado|m[aá]s\s+usado", re.IGNORECASE)
+_ASIGNACION = re.compile(r"asignaci[oó]n\s+de(?:l|\s+los)?\s+productos?", re.IGNORECASE)
+ESPERA_ASIGNACION_S = 10
+
+
+def _marcar_mas_usado(marco) -> bool:
+    """Un intento de dejar «Producto más usado»: lista, opción con círculo o desplegable propio."""
+    listas = marco.locator("select")
+    for i in range(listas.count()):
+        lista = listas.nth(i)
+        opcion = lista.locator("option", has_text=_MAS_USADO).first
+        if opcion.count():
+            indice = opcion.evaluate("o => o.index")
+            # force: la lista puede estar oculta detrás de un desplegable dibujado.
+            lista.select_option(index=indice, force=True, timeout=5000)
+            return lista.evaluate("s => s.selectedIndex") == indice
+    circulo = marco.get_by_role("radio", name=_MAS_USADO).first
+    if circulo.count():
+        if not circulo.is_checked():
+            circulo.check(force=True, timeout=5000)
+        return circulo.is_checked()
+    opcion = marco.get_by_text(_MAS_USADO).locator("visible=true").first
+    if opcion.count():
+        opcion.click(timeout=5000)
+        return True
+    # Desplegable cerrado: se abre el que sigue al título y se busca la opción.
+    titulo = marco.get_by_text(_ASIGNACION).locator("visible=true").last
+    if titulo.count():
+        control = titulo.locator(
+            "xpath=following::*[@role='combobox' or @aria-haspopup or self::input[not(@type='file' or @type='hidden')]][1]"
+        )
+        if control.count():
+            control.first.click(timeout=5000)
+            opcion.wait_for(timeout=3000)
+            opcion.click(timeout=5000)
+            return True
+    return False
+
+
+def elegir_producto_mas_usado(page: Page, marco, log: Callable[[str], None] = print) -> bool:
+    """En «Asignación de producto» elige siempre «Producto más usado». False si no se pudo."""
+    limite = time.monotonic() + ESPERA_ASIGNACION_S
+    while True:
+        try:
+            if _marcar_mas_usado(marco):
+                log("      [OK]: Asignación de producto: «Producto más usado».")
+                return True
+        except Exception:
+            pass  # La pantalla se estaba redibujando: se prueba de nuevo.
+        if time.monotonic() > limite:
+            log("      [AVISO]: No se encontró «Producto más usado» en la asignación de producto.")
+            return False
+        page.wait_for_timeout(400)
+
+
+def _poner_archivo(page: Page, entrada, ruta: str, a_mano: bool, log: Callable[[str], None]) -> None:
+    """`a_mano`: por la ventana «Abrir» de Windows. Si no (Chrome oculto), directo al campo."""
+    if a_mano:
+        elegir_archivo(page, entrada, ruta, log=log)
+    else:
+        entrada.set_input_files(ruta)
+
+
+def _tiene_archivo(entrada) -> bool:
+    try:
+        return bool(entrada.evaluate("el => el.files.length", timeout=1000))
+    except Exception:
+        return False
+
+
 def preparar_importacion_arca(
     page: Page,
     operacion: str,
     ruta_zip: str,
     log: Callable[[str], None] = print,
     captura: str | None = None,
+    a_mano: bool = False,
 ) -> dict:
-    """Abre la importación de Mis Comprobantes de la operación y carga el .zip,
-    sin confirmar. Devuelve {"archivo_cargado": bool, "boton_importar_habilitado": bool}."""
+    """Abre la importación de Mis Comprobantes de la operación, carga el .zip y, en
+    Compras, elige «Producto más usado», sin confirmar. Devuelve {"archivo_cargado",
+    "boton_importar_habilitado", "producto_asignado"}."""
     if operacion not in _IMPORTACION:
         raise ValueError(f"Operación desconocida: {operacion}")
     menu, listado, _ = _IMPORTACION[operacion]
@@ -235,19 +308,25 @@ def preparar_importacion_arca(
     marco = page.frame_locator("iframe[src*='importacion-csv-afip']")
     entrada = marco.locator("input[type='file']")
     entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    entrada.set_input_files(ruta_zip)
-    log(f"      [OK]: Archivo cargado: {os.path.basename(ruta_zip)}")
+    _poner_archivo(page, entrada, ruta_zip, a_mano, log)
 
     nombre = os.path.basename(ruta_zip)
     cargado = False
     limite = time.monotonic() + 15
     while time.monotonic() < limite:
-        if marco.get_by_text(nombre, exact=False).count():
+        if marco.get_by_text(nombre, exact=False).count() or _tiene_archivo(entrada):
             cargado = True
             break
         page.wait_for_timeout(250)
+    if cargado:
+        log(f"      [OK]: Archivo cargado: {nombre}")
+    else:
+        log(f"      [AVISO]: Xubio no muestra el archivo {nombre} como cargado.")
+    producto = operacion != "Compras" or elegir_producto_mas_usado(page, marco, log)
     boton = marco.locator("button", has_text=re.compile(r"^\s*Importar\s*$")).first
-    habilitado = bool(boton.count()) and boton.is_enabled()
+    limite = time.monotonic() + 5
+    while not (habilitado := bool(boton.count()) and boton.is_enabled()) and time.monotonic() < limite:
+        page.wait_for_timeout(250)
     if captura:
         try:
             page.screenshot(path=captura)
@@ -255,7 +334,7 @@ def preparar_importacion_arca(
             pass
     if not habilitado:
         log("      [AVISO]: El botón «Importar» no se habilitó: revisá el archivo en la pantalla.")
-    return {"archivo_cargado": cargado, "boton_importar_habilitado": habilitado}
+    return {"archivo_cargado": cargado, "boton_importar_habilitado": habilitado, "producto_asignado": producto}
 
 
 # Lo que dice Xubio después de «Importar». Nunca se vio la pantalla de resultado
@@ -399,6 +478,7 @@ def importar_arca(
     ruta_zip: str,
     log: Callable[[str], None] = print,
     espera_ms: int = ESPERA_RESULTADO_MS,
+    a_mano: bool = False,
 ) -> dict:
     """El recorrido completo: carga el .zip, aprieta «Importar» y espera lo que
     contesta Xubio. Devuelve lo de `preparar_importacion_arca` más:
@@ -407,10 +487,13 @@ def importar_arca(
       error) o None (no se reconoció la respuesta: hay que mirar en Xubio).
     - ``mensaje``: lo que mostró Xubio.
     """
-    salida = preparar_importacion_arca(page, operacion, ruta_zip, log=log)
+    salida = preparar_importacion_arca(page, operacion, ruta_zip, log=log, a_mano=a_mano)
     salida.update(importado=None, mensaje="")
     if not salida["boton_importar_habilitado"]:
         salida.update(importado=False, mensaje="Xubio no habilitó el botón «Importar» con este archivo.")
+        return salida
+    if not salida["producto_asignado"]:
+        salida.update(importado=False, mensaje="No se pudo elegir «Producto más usado» en la asignación de producto: no se importó nada.")
         return salida
 
     marco = page.frame_locator("iframe[src*='importacion-csv-afip']")
@@ -472,7 +555,7 @@ def _carteles(page: Page) -> list[str]:
     return textos
 
 
-def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Callable[[str], None] = print) -> dict:
+def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Callable[[str], None] = print, a_mano: bool = False) -> dict:
     """Abre «Importar > Desde Excel» de la operación y carga el .xls, sin importar."""
     if operacion not in _LISTADOS:
         raise ValueError(f"Operación desconocida: {operacion}")
@@ -489,7 +572,7 @@ def abrir_importacion_excel(page: Page, operacion: str, ruta_xls: str, log: Call
     page.locator("li:visible", has_text=re.compile(r"Desde Excel", re.IGNORECASE)).first.click(timeout=10000)
     entrada = page.locator("input[name='FILE_importar_xlsFile']").first
     entrada.wait_for(state="attached", timeout=config.PLAYWRIGHT_ESPERA_MS)
-    entrada.set_input_files(ruta_xls)
+    _poner_archivo(page, entrada, ruta_xls, a_mano, log)
     log(f"      [OK]: Archivo cargado: {os.path.basename(ruta_xls)}")
     boton = page.locator("a[wdgname='AplicacionImportar']:visible").first
     return {"archivo_cargado": True, "boton_importar_habilitado": bool(boton.count())}
@@ -501,10 +584,11 @@ def importar_excel(
     ruta_xls: str,
     log: Callable[[str], None] = print,
     espera_ms: int = ESPERA_RESULTADO_MS,
+    a_mano: bool = False,
 ) -> dict:
     """Carga el .xls en «Importar desde Excel», aprieta «Importar» y lee la
     respuesta. Igual que `importar_arca`: ``importado`` True, False o None."""
-    salida = abrir_importacion_excel(page, operacion, ruta_xls, log=log)
+    salida = abrir_importacion_excel(page, operacion, ruta_xls, log=log, a_mano=a_mano)
     salida.update(importado=None, mensaje="")
     if not salida["boton_importar_habilitado"]:
         salida.update(importado=False, mensaje="Xubio no mostró el botón «Importar».")
@@ -651,6 +735,8 @@ class SesionXubio:
         self.usuario = usuario or ""
         # None = lo que diga la configuración (oculto por defecto).
         self._visible = visible
+        # Con la ventana a la vista en Windows, el archivo se elige en el explorador.
+        self._a_mano = os.name == "nt" and not oculto(visible)
         self._fuente_pass, self._pass_jit = como_fuente(password)
         self.log = log
         # Playwright sync admite uno solo por hilo: si viene de afuera, no es nuestro.
@@ -725,7 +811,7 @@ class SesionXubio:
         carga el .zip, sin confirmar."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return preparar_importacion_arca(self._page, operacion, ruta_zip, log=self.log, captura=captura)
+        return preparar_importacion_arca(self._page, operacion, ruta_zip, log=self.log, captura=captura, a_mano=self._a_mano)
 
     def productos(self, operacion: str) -> list[dict]:
         """En la empresa activa: la lista de Producto/Servicio de Compras o Ventas."""
@@ -749,20 +835,20 @@ class SesionXubio:
         """En la empresa activa: abre «Importar > Desde Excel» y carga el .xls, sin importar."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return abrir_importacion_excel(self._page, operacion, ruta_xls, log=self.log)
+        return abrir_importacion_excel(self._page, operacion, ruta_xls, log=self.log, a_mano=self._a_mano)
 
     def importar_excel(self, operacion: str, ruta_xls: str) -> dict:
         """En la empresa activa: «Importar > Desde Excel» con el .xls, aprieta «Importar»."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return importar_excel(self._page, operacion, ruta_xls, log=self.log)
+        return importar_excel(self._page, operacion, ruta_xls, log=self.log, a_mano=self._a_mano)
 
     def importar_arca(self, operacion: str, ruta_zip: str) -> dict:
         """En la empresa activa: carga el .zip en «Importar desde Mis Comprobantes
         (ARCA)», aprieta «Importar» y devuelve lo que contestó Xubio."""
         if self._page is None:
             raise RuntimeError("La sesión de Xubio no está abierta.")
-        return importar_arca(self._page, operacion, ruta_zip, log=self.log)
+        return importar_arca(self._page, operacion, ruta_zip, log=self.log, a_mano=self._a_mano)
 
     def descargar(
         self,
